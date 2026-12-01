@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { DriveLogError, parseDriveLog, sessionDurationMs, validateDriveLog } from '../src/schema.js';
 
 function log(overrides = {}) {
@@ -68,4 +69,12 @@ test('rejects a session that ends before it starts', () => {
   const inverted = log();
   inverted.session.endedAtMillis = 1;
   assert.throws(() => validateDriveLog(inverted), (error) => error.reason === 'INVALID_TIME_RANGE');
+});
+
+test('the committed sample log validates against the current schema', () => {
+  const sample = parseDriveLog(readFileSync('samples/sample-drive.json', 'utf8'));
+  assert.equal(sample.samples.length, 640);
+  assert.equal(sessionDurationMs(sample), 640_000);
+  assert.equal(sample.session.trigger.kind, 'car_bluetooth');
+  assert.ok(sample.samples.every((point) => point.lat > 37 && point.lat < 38));
 });

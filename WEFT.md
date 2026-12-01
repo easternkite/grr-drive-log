@@ -46,7 +46,7 @@ module may use `run.thespot.weft:weft-*`. No `shared/` wrapper directory.
 - `./gradlew :androidApp:assembleDebug` → APK built.
 - `./gradlew :core:drivelog:testAndroidHostTest :feature:recording:testAndroidHostTest` → 39 tests.
 - `verifyWeftPlugins`, `verifyWeftDependencies` → pass for all modules.
-- `cd overlay && npm test` → 22 tests; `node tools/render.mjs` → 60 fps VP9 `yuva420p` WebM whose
+- `cd overlay && npm test` → 23 tests; `node tools/render.mjs` → 60 fps VP9 `yuva420p` WebM whose
   decoded frames have alpha 0 at the corners (verified with ffmpeg + Pillow).
 
 ## Recorded deviations

@@ -94,7 +94,7 @@ opaque, then crops square with a small margin and feathers the edge by one pixel
 
 ## Verification
 
-- `npm test` — 22 tests: schema rejection, interpolation, short-arc heading, gap hold, normalized
+- `npm test` — 23 tests: schema rejection, interpolation, short-arc heading, gap hold, normalized
   aspect, scene progress, and real pixel checks on a rendered frame (transparent corners, painted
   minimap, chroma fill).
 - Render check: `docs/sample-overlay.webm` is a 30 s (1,800 frame) 1920×1080 clip at 60 fps; decoded
