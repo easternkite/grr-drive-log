@@ -58,9 +58,10 @@ module may use `run.thespot.weft:weft-*`. No `shared/` wrapper directory.
    local.
 2. **Koin Annotations → Koin runtime DSL.** No KSP in the build; the graph is small enough for the DSL
    and the composition root stays in `GrrApplication`.
-3. **compileSdk 37.1 through the `CompileSdkSpec` DSL.** Compose 1.13.0 Android artifacts require API
-   37.1. AGP 9 exposes minor API levels as `compileSdk { version = release(37) { minorApiLevel = 1 } }`;
-   both conventions use it so the app and the KMP libraries compile against the same platform.
+3. **compileSdk 37.1.** Compose 1.13.0 Android artifacts require API 37.1. The application convention
+   sets `compileSdkMinor = 1`; the KMP library extension does not expose that property, so its
+   convention uses AGP's `compileSdk { version = release(37) { minorApiLevel = 1 } }`. Both modules
+   compile against the same platform, and the KMP AAR metadata check passes.
 4. **Debug keystore in the repository.** The container's JVM `user.home` is not resolvable, which breaks
    AGP's default `~/.android/debug.keystore` path. A throwaway debug key is checked in for reproducible
    local and CI builds; release signing is not configured.

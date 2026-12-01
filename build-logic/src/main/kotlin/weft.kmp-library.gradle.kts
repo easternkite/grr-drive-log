@@ -11,17 +11,17 @@ val moduleNamespace = "com.easternkite.grrdrivelog." +
     project.path.trim(':').replace(':', '.')
 
 val compileSdkLevel = providers.gradleProperty("android.compileSdk").get().toInt()
-val compileSdkMinor = providers.gradleProperty("android.compileSdkMinor").orNull?.toInt()
+val compileSdkMinorLevel = providers.gradleProperty("android.compileSdkMinor").orNull?.toInt()
 
 kotlin {
     android {
         namespace = moduleNamespace
         // AGP 9 supports minor API levels (37.1) only through the CompileSdkSpec DSL; the plain
         // compileSdk property is an Int. Compose 1.13 requires 37.1, so every module uses the spec.
-        if (compileSdkMinor != null) {
+        if (compileSdkMinorLevel != null) {
             compileSdk {
                 version = release(compileSdkLevel) {
-                    minorApiLevel = compileSdkMinor
+                    minorApiLevel = compileSdkMinorLevel
                 }
             }
         } else {
