@@ -6,13 +6,23 @@ plugins {
     id("run.thespot.weft.verify")
 }
 
+val compileSdkLevel = providers.gradleProperty("android.compileSdk").get().toInt()
+val compileSdkMinor = providers.gradleProperty("android.compileSdkMinor").orNull?.toInt()
+
 android {
-    compileSdk = providers.gradleProperty("android.compileSdk").get().toInt()
-    providers.gradleProperty("android.compileSdkMinor").orNull?.let { compileSdkMinor = it.toInt() }
+    if (compileSdkMinor != null) {
+        compileSdk {
+            version = release(compileSdkLevel) {
+                minorApiLevel = compileSdkMinor
+            }
+        }
+    } else {
+        compileSdk = compileSdkLevel
+    }
 
     defaultConfig {
         minSdk = providers.gradleProperty("android.minSdk").get().toInt()
-        targetSdk = providers.gradleProperty("android.compileSdk").get().toInt()
+        targetSdk = providers.gradleProperty("android.targetSdk").orNull?.toInt() ?: compileSdkLevel
     }
 
     compileOptions {
