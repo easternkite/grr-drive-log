@@ -82,6 +82,8 @@ and bearings outside `[0, 360)`.
 
 ![Overlay preview](docs/overlay-preview.png)
 
+[30초 샘플 렌더](docs/sample-overlay.webm) — 1920×1080, 60 fps, VP9 alpha (1,800 frames).
+
 See [overlay/README.md](overlay/README.md). Quick start:
 
 ```bash

@@ -97,5 +97,6 @@ opaque, then crops square with a small margin and feathers the edge by one pixel
 - `npm test` — 22 tests: schema rejection, interpolation, short-arc heading, gap hold, normalized
   aspect, scene progress, and real pixel checks on a rendered frame (transparent corners, painted
   minimap, chroma fill).
-- Render check: an 8 s 1920×1080 clip at 60 fps decoded to `alpha extrema (0, 255)` with all four
-  corners at alpha 0 and 13.6 % of pixels painted.
+- Render check: `docs/sample-overlay.webm` is a 30 s (1,800 frame) 1920×1080 clip at 60 fps; decoded
+  with `-c:v libvpx-vp9` its frames have `alpha extrema (0, 255)` and all four corners at alpha 0.
+  The 8 s pass used for the earlier check painted 13.6 % of pixels.
