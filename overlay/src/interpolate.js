@@ -85,6 +85,12 @@ export function indexAt(track, timeMs) {
 
 const speedAt = (sample, fallback) => (sample.kph != null ? sample.kph : fallback);
 
+/** Interpolates longitude along the short way around the antimeridian. */
+export function lerpLongitude(from, to, ratio) {
+  const delta = ((to - from + 540) % 360) - 180;
+  return (((from + delta * ratio + 540) % 360) + 360) % 360 - 180;
+}
+
 /**
  * Interpolated state at [timeMs]. Time is clamped to the session, so scrubbing past the end holds
  * the final frame instead of throwing.
@@ -162,7 +168,7 @@ export function sampleAt(track, timeMs, options = {}) {
     timeMs: clamped,
     elapsedMs: clamped,
     lat: current.lat + (next.lat - current.lat) * ratio,
-    lon: current.lon + (next.lon - current.lon) * ratio,
+    lon: lerpLongitude(current.lon, next.lon, ratio),
     speedKph: currentSpeed + (nextSpeed - currentSpeed) * ratio,
     headingDeg: lerpAngle(bearings[index], bearings[index + 1], ratio),
     distanceMeters: cumulative[index] + (cumulative[index + 1] - cumulative[index]) * ratio,

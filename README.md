@@ -80,6 +80,8 @@ and bearings outside `[0, 360)`.
 
 ## Overlay
 
+![Overlay preview](docs/overlay-preview.png)
+
 See [overlay/README.md](overlay/README.md). Quick start:
 
 ```bash

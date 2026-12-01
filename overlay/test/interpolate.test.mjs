@@ -67,6 +67,16 @@ test('holds position through a long gap instead of sliding across the map', () =
   assert.equal(arrived.lat, 37.52);
 });
 
+test('interpolates longitude across the antimeridian', () => {
+  const crossing = [
+    { t: 0, lat: 0, lon: 179.999, kph: 10, brg: 90 },
+    { t: 1000, lat: 0, lon: -179.999, kph: 10, brg: 90 },
+  ];
+  const track = createTrack(makeLog(crossing));
+  const middle = sampleAt(track, 500);
+  assert.ok(Math.abs(Math.abs(middle.lon) - 180) < 0.01, `lon ${middle.lon} should stay at the seam`);
+});
+
 test('derives a heading from the track when the device omits bearings', () => {
   const noBearing = [
     { t: 0, lat: 37.5, lon: 127.0, kph: 20 },

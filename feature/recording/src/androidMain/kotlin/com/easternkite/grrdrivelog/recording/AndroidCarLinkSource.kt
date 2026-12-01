@@ -57,7 +57,10 @@ public class AndroidCarLinkSource(
     private val blePrefix: String? = bleNamePrefix?.takeIf { it.isNotBlank() }
     private val blePlugin: BluetoothPlugin? = bluetoothPlugin
 
-    private var classicConnected: Boolean? = null
+    // A head unit usually connects both HEADSET and A2DP; one profile dropping must not clear the
+    // link while the other is still up.
+    private val connectedProfiles: MutableSet<Int> = mutableSetOf()
+    private var classicObserved: Boolean = false
     private var classicDeviceName: String? = null
     private var blePresent: Boolean = false
     private var bleDeviceName: String? = null
@@ -67,6 +70,8 @@ public class AndroidCarLinkSource(
 
     private var receiverRegistered = false
     private var watcherJob: Job? = null
+    private var bleStateJob: Job? = null
+    private var bleScanJob: Job? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -74,7 +79,8 @@ public class AndroidCarLinkSource(
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
                     if (state == BluetoothAdapter.STATE_OFF) {
-                        classicConnected = false
+                        classicObserved = true
+                        connectedProfiles.clear()
                         classicDeviceName = null
                         blePresent = false
                         publish("adapter")
@@ -85,16 +91,23 @@ public class AndroidCarLinkSource(
                 BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
                     val device = intent.bluetoothDevice() ?: return
                     val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                    val profileType = if (intent.action == BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED) {
+                        BluetoothProfile.HEADSET
+                    } else {
+                        BluetoothProfile.A2DP
+                    }
                     when (state) {
                         BluetoothProfile.STATE_CONNECTED -> {
-                            classicConnected = true
+                            classicObserved = true
+                            connectedProfiles += profileType
                             classicDeviceName = device.safeName()
-                            publish(if (intent.action == BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED) "headset" else "a2dp")
+                            publish(if (profileType == BluetoothProfile.HEADSET) "headset" else "a2dp")
                         }
 
                         BluetoothProfile.STATE_DISCONNECTED -> {
-                            classicConnected = false
-                            classicDeviceName = null
+                            classicObserved = true
+                            connectedProfiles -= profileType
+                            if (connectedProfiles.isEmpty()) classicDeviceName = null
                             publish("classic")
                         }
                     }
@@ -110,12 +123,15 @@ public class AndroidCarLinkSource(
     public fun accept(event: CarLinkEvent) {
         when (event.status) {
             CarLinkStatus.CONNECTED -> {
-                classicConnected = true
+                classicObserved = true
+                connectedProfiles += BluetoothProfile.HEADSET
+                connectedProfiles += BluetoothProfile.A2DP
                 classicDeviceName = event.deviceName
             }
 
             CarLinkStatus.DISCONNECTED -> {
-                classicConnected = false
+                classicObserved = true
+                connectedProfiles.clear()
                 classicDeviceName = null
             }
 
@@ -132,7 +148,7 @@ public class AndroidCarLinkSource(
         watcherJob = scope.launch {
             while (true) {
                 delay(BLE_TIMEOUT_CHECK_MILLIS)
-                if (blePresent && !classicConnected.orFalse() &&
+                if (blePresent && !classicConnected().orFalse() &&
                     System.currentTimeMillis() - lastBleSightingMillis > BLE_PRESENCE_TIMEOUT_MILLIS
                 ) {
                     blePresent = false
@@ -148,6 +164,10 @@ public class AndroidCarLinkSource(
     public fun close() {
         watcherJob?.cancel()
         watcherJob = null
+        bleStateJob?.cancel()
+        bleStateJob = null
+        bleScanJob?.cancel()
+        bleScanJob = null
         if (receiverRegistered) {
             runCatching { context.unregisterReceiver(receiver) }
             receiverRegistered = false
@@ -181,9 +201,10 @@ public class AndroidCarLinkSource(
                             val connected = runCatching {
                                 if (hasConnectPermission()) proxy.connectedDevices else emptyList()
                             }.getOrDefault(emptyList())
+                            classicObserved = true
                             val device = connected.firstOrNull()
                             if (device != null) {
-                                classicConnected = true
+                                connectedProfiles += profileType
                                 classicDeviceName = device.safeName()
                                 publish(if (profileType == BluetoothProfile.HEADSET) "headset" else "a2dp")
                             }
@@ -201,7 +222,7 @@ public class AndroidCarLinkSource(
     private fun startBleWatch() {
         val plugin = blePlugin ?: return
         val prefix = blePrefix ?: return
-        scope.launch {
+        bleStateJob = scope.launch {
             plugin.state.collect { state ->
                 if (state == BluetoothAdapterState.POWERED_OFF) {
                     if (blePresent) {
@@ -213,7 +234,7 @@ public class AndroidCarLinkSource(
             }
         }
         if (adapter == null || !hasScanPermission()) return
-        scope.launch {
+        bleScanJob = scope.launch {
             plugin.scan(BluetoothScanFilter(namePrefix = prefix))
                 .catch { /* scanning stops when the adapter turns off; the state flow reports it */ }
                 .collect { device ->
@@ -229,9 +250,9 @@ public class AndroidCarLinkSource(
 
     private fun publish(source: String) {
         val status = when {
-            classicConnected.orFalse() -> CarLinkStatus.CONNECTED
+            classicConnected().orFalse() -> CarLinkStatus.CONNECTED
             blePresent -> CarLinkStatus.CONNECTED
-            classicConnected == false -> CarLinkStatus.DISCONNECTED
+            classicObserved -> CarLinkStatus.DISCONNECTED
             else -> CarLinkStatus.UNKNOWN
         }
         val deviceName = classicDeviceName ?: bleDeviceName
@@ -266,6 +287,8 @@ public class AndroidCarLinkSource(
             @Suppress("DEPRECATION")
             getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
         }
+
+    private fun classicConnected(): Boolean? = if (classicObserved) connectedProfiles.isNotEmpty() else null
 
     private fun Boolean?.orFalse(): Boolean = this == true
 
