@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GRR Drive Log · Overlay Preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0c0e;
+        --panel: #15171b;
+        --panel-2: #1e2127;
+        --line: #2a2e36;
+        --text: #f2f3f5;
+        --dim: #9aa1ac;
+        --amber: #ffc24b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(1200px 600px at 20% -10%, #1b1f26 0%, #0b0c0e 60%);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 18px 24px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        font-family: ui-monospace, Menlo, monospace;
+        font-weight: 700;
+        letter-spacing: 2px;
+        color: var(--amber);
+      }
+      .brand small { display: block; color: var(--dim); font-size: 10px; letter-spacing: 4px; }
+      header .spacer { flex: 1; }
+      .meta { color: var(--dim); font-size: 12px; font-family: ui-monospace, monospace; }
+      .file {
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      main { padding: 24px; display: grid; gap: 16px; justify-items: center; }
+      .stage {
+        width: min(100%, 1280px);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+        background-color: #2a2d33;
+        background-image:
+          linear-gradient(45deg, #3a3e46 25%, transparent 25%),
+          linear-gradient(-45deg, #3a3e46 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #3a3e46 75%),
+          linear-gradient(-45deg, transparent 75%, #3a3e46 75%);
+        background-size: 24px 24px;
+        background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+      }
+      canvas { display: block; width: 100%; height: auto; }
+      .controls {
+        width: min(100%, 1280px);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 16px;
+      }
+      button, select {
+        background: var(--panel-2);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 9px 14px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary { background: var(--amber); color: #1a1206; font-weight: 700; border-color: transparent; }
+      button:disabled { opacity: .45; cursor: not-allowed; }
+      input[type="range"] { flex: 1; min-width: 220px; accent-color: var(--amber); }
+      .clock { font-family: ui-monospace, monospace; font-size: 13px; color: var(--dim); min-width: 120px; text-align: right; }
+      .hint { width: min(100%, 1280px); color: var(--dim); font-size: 12px; line-height: 1.6; }
+      .hint code { color: var(--text); background: var(--panel-2); padding: 2px 6px; border-radius: 6px; }
+      .toast {
+        position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+        background: #1f2329; border: 1px solid var(--line); color: var(--text);
+        padding: 10px 18px; border-radius: 12px; font-size: 13px; opacity: 0;
+        transition: opacity .25s ease; pointer-events: none;
+      }
+      .toast.show { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">GRR<small>DRIVE LOG</small></div>
+      <div class="meta" id="sessionMeta">로그를 불러오는 중…</div>
+      <div class="spacer"></div>
+      <label class="file">
+        JSON 불러오기
+        <input id="fileInput" type="file" accept="application/json,.json" hidden />
+      </label>
+    </header>
+
+    <main>
+      <div class="stage"><canvas id="stage" width="1920" height="1080"></canvas></div>
+
+      <div class="controls">
+        <button id="play" class="primary">▶ 재생</button>
+        <input id="seek" type="range" min="0" max="1000" value="0" step="0.1" />
+        <span class="clock" id="clock">00:00 / 00:00</span>
+        <select id="rate" title="재생 속도">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="2">2x</option>
+          <option value="4">4x</option>
+        </select>
+        <select id="resolution" title="해상도">
+          <option value="1920x1080" selected>1920×1080</option>
+          <option value="1080x1920">1080×1920 (Shorts)</option>
+          <option value="1080x1080">1080×1080</option>
+          <option value="1280x720">1280×720</option>
+        </select>
+        <select id="chroma" title="배경">
+          <option value="none" selected>투명</option>
+          <option value="green">크로마키 초록</option>
+          <option value="magenta">크로마키 마젠타</option>
+        </select>
+        <button id="exportWebm">WebM 내보내기</button>
+        <button id="exportPng">현재 프레임 PNG</button>
+      </div>
+
+      <p class="hint">
+        브라우저 내보내기는 캔버스를 <code>MediaRecorder</code>로 실시간 녹화합니다(재생 1회분 소요).
+        알파 채널이 확실한 결과가 필요하면 CLI 렌더러를 쓰세요:
+        <code>node tools/render.mjs --log samples/sample-drive.json --out out/drive.webm</code>.
+        이 페이지는 <code>npm run preview</code>(http://localhost:8080/src/preview.html)로 열어야 JSON을
+        자동으로 불러옵니다. <code>file://</code>로 열면 파일 선택으로 로그를 지정하세요.
+      </p>
+    </main>
+
+    <div class="toast" id="toast"></div>
+    <script type="module" src="./preview.js"></script>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+package com.easternkite.grrdrivelog.recording
+
+import android.content.Context
+
+/** Persists [RecorderSettings] in the app's private SharedPreferences. */
+public class SharedPreferencesSettingsStore(
+    context: Context,
+) : RecorderSettingsStore {
+    private val preferences = context.getSharedPreferences("recorder-settings", Context.MODE_PRIVATE)
+    private val defaults = RecorderSettings()
+
+    override suspend fun load(): RecorderSettings = preferences.let { prefs ->
+        RecorderSettings(
+            autoStartOnCarBluetooth = prefs.getBoolean("autoStart", defaults.autoStartOnCarBluetooth),
+            autoStopOnCarDisconnect = prefs.getBoolean("autoStop", defaults.autoStopOnCarDisconnect),
+            stopGraceMillis = prefs.getLong("stopGraceMillis", defaults.stopGraceMillis),
+            discardShorterThanMillis = prefs.getLong("discardShorterThanMillis", defaults.discardShorterThanMillis),
+            discardShorterThanMeters = prefs.getFloat("discardShorterThanMeters", defaults.discardShorterThanMeters.toFloat()).toDouble(),
+            checkpointIntervalMillis = prefs.getLong("checkpointIntervalMillis", defaults.checkpointIntervalMillis),
+            vehicleName = prefs.getString("vehicleName", defaults.vehicleName) ?: defaults.vehicleName,
+            markerAsset = prefs.getString("markerAsset", defaults.markerAsset) ?: defaults.markerAsset,
+            minimumSampleIntervalMillis = prefs.getLong("minimumSampleIntervalMillis", defaults.minimumSampleIntervalMillis),
+        )
+    }
+
+    override suspend fun save(settings: RecorderSettings) {
+        preferences.edit()
+            .putBoolean("autoStart", settings.autoStartOnCarBluetooth)
+            .putBoolean("autoStop", settings.autoStopOnCarDisconnect)
+            .putLong("stopGraceMillis", settings.stopGraceMillis)
+            .putLong("discardShorterThanMillis", settings.discardShorterThanMillis)
+            .putFloat("discardShorterThanMeters", settings.discardShorterThanMeters.toFloat())
+            .putLong("checkpointIntervalMillis", settings.checkpointIntervalMillis)
+            .putString("vehicleName", settings.vehicleName)
+            .putString("markerAsset", settings.markerAsset)
+            .putLong("minimumSampleIntervalMillis", settings.minimumSampleIntervalMillis)
+            .apply()
+    }
+}

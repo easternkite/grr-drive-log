@@ -1,0 +1,97 @@
+package com.easternkite.grrdrivelog.recording
+
+import com.easternkite.grrdrivelog.core.DriveStats
+import com.easternkite.grrdrivelog.core.TriggerKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CarTriggerPolicyTest {
+    private val settings = RecorderSettings(
+        autoStartOnCarBluetooth = true,
+        autoStopOnCarDisconnect = true,
+        stopGraceMillis = 45_000L,
+        discardShorterThanMillis = 90_000L,
+        discardShorterThanMeters = 500.0,
+    )
+    private val policy = CarTriggerPolicy { settings }
+
+    private fun event(status: CarLinkStatus, name: String? = "GRANDEUR") =
+        CarLinkEvent(status = status, deviceName = name, deviceAddress = "AA:BB", source = "headset")
+
+    @Test
+    fun connectedCarStartsSessionWhenIdle() {
+        val decision = policy.onCarLink(event(CarLinkStatus.CONNECTED), isRecording = false, nowMillis = 1_000L)
+        val start = assertIs<TriggerDecision.StartSession>(decision)
+        assertEquals(TriggerKind.CAR_BLUETOOTH, start.trigger)
+        assertEquals("GRANDEUR", start.deviceName)
+    }
+
+    @Test
+    fun connectedCarDoesNotStartTwice() {
+        assertEquals(
+            TriggerDecision.CancelScheduledStop,
+            policy.onCarLink(event(CarLinkStatus.CONNECTED), isRecording = true, nowMillis = 1_000L),
+        )
+    }
+
+    @Test
+    fun autoStartOffKeepsManualOnly() {
+        val manualPolicy = CarTriggerPolicy { settings.copy(autoStartOnCarBluetooth = false) }
+        assertEquals(
+            TriggerDecision.None,
+            manualPolicy.onCarLink(event(CarLinkStatus.CONNECTED), isRecording = false, nowMillis = 1_000L),
+        )
+    }
+
+    @Test
+    fun disconnectSchedulesStopAfterGrace() {
+        val decision = policy.onCarLink(event(CarLinkStatus.DISCONNECTED), isRecording = true, nowMillis = 10_000L)
+        val stop = assertIs<TriggerDecision.ScheduleStop>(decision)
+        assertEquals(55_000L, stop.atMillis)
+    }
+
+    @Test
+    fun disconnectDoesNothingWhenNotRecording() {
+        assertEquals(
+            TriggerDecision.None,
+            policy.onCarLink(event(CarLinkStatus.DISCONNECTED), isRecording = false, nowMillis = 10_000L),
+        )
+    }
+
+    @Test
+    fun unknownStatusIsIgnored() {
+        assertEquals(
+            TriggerDecision.None,
+            policy.onCarLink(event(CarLinkStatus.UNKNOWN), isRecording = true, nowMillis = 0L),
+        )
+    }
+
+    @Test
+    fun automaticSessionIsDiscardedWhenTooShortOrStationary() {
+        val short = DriveStats(sampleCount = 4, durationMillis = 30_000L, distanceMeters = 2_000.0, maxSpeedKph = 40.0, averageSpeedKph = 20.0, movingDurationMillis = 30_000L)
+        assertEquals(DiscardReason.TOO_SHORT, policy.discardReason(TriggerKind.CAR_BLUETOOTH, short))
+
+        val parked = DriveStats(sampleCount = 200, durationMillis = 600_000L, distanceMeters = 120.0, maxSpeedKph = 3.0, averageSpeedKph = 0.7, movingDurationMillis = 0L)
+        assertEquals(DiscardReason.TOO_LITTLE_MOVEMENT, policy.discardReason(TriggerKind.CAR_BLUETOOTH, parked))
+
+        val realDrive = DriveStats(sampleCount = 400, durationMillis = 900_000L, distanceMeters = 12_000.0, maxSpeedKph = 92.0, averageSpeedKph = 48.0, movingDurationMillis = 800_000L)
+        assertNull(policy.discardReason(TriggerKind.CAR_BLUETOOTH, realDrive))
+    }
+
+    @Test
+    fun manualSessionIsNeverDiscarded() {
+        val empty = DriveStats.EMPTY
+        assertNull(policy.discardReason(TriggerKind.MANUAL, empty))
+    }
+
+    @Test
+    fun graceIsConfigurable() {
+        val quick = CarTriggerPolicy { settings.copy(stopGraceMillis = 0L) }
+        val decision = quick.onCarLink(event(CarLinkStatus.DISCONNECTED), isRecording = true, nowMillis = 7_000L)
+        assertTrue(decision is TriggerDecision.ScheduleStop)
+        assertEquals(7_000L, (decision as TriggerDecision.ScheduleStop).atMillis)
+    }
+}

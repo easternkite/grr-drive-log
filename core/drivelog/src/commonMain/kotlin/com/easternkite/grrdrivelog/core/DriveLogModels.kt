@@ -1,0 +1,115 @@
+package com.easternkite.grrdrivelog.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** Current on-disk schema. The overlay renderer rejects a log whose version it does not know. */
+public const val DRIVE_LOG_SCHEMA_VERSION: Int = 1
+
+/** How a recording session was started. */
+@Serializable
+public enum class TriggerKind {
+    @SerialName("manual")
+    MANUAL,
+
+    @SerialName("car_bluetooth")
+    CAR_BLUETOOTH,
+}
+
+/** The car the session was recorded in. The marker asset names the top-view image the renderer uses. */
+@Serializable
+public data class VehicleProfile(
+    public val name: String = "Grandeur IG",
+    public val markerAsset: String = "grandeur-ig-marker-black-v2.png",
+)
+
+/** What started (and, for an automatic session, what was expected to stop) the session. */
+@Serializable
+public data class TriggerInfo(
+    public val kind: TriggerKind,
+    public val deviceName: String? = null,
+    public val deviceAddress: String? = null,
+)
+
+/** Session header: identity, wall-clock window, vehicle, and trigger. */
+@Serializable
+public data class SessionMeta(
+    public val id: String,
+    public val startedAtMillis: Long,
+    public val endedAtMillis: Long? = null,
+    public val vehicle: VehicleProfile = VehicleProfile(),
+    public val trigger: TriggerInfo = TriggerInfo(TriggerKind.MANUAL),
+    public val appVersion: String = "1.0.0",
+    public val notes: String? = null,
+)
+
+/**
+ * One location fix.
+ *
+ * [offsetMillis] is relative to [SessionMeta.startedAtMillis] so the overlay can scrub the log
+ * without depending on the device clock. Keys are short because a one-hour drive at 1 Hz is 3600
+ * samples in a file that is shared to a PC by hand.
+ */
+@Serializable
+public data class DriveSample(
+    @SerialName("t") public val offsetMillis: Long,
+    @SerialName("lat") public val lat: Double,
+    @SerialName("lon") public val lon: Double,
+    @SerialName("kph") public val speedKph: Double? = null,
+    @SerialName("brg") public val bearingDegrees: Double? = null,
+    @SerialName("alt") public val altitudeMeters: Double? = null,
+    @SerialName("acc") public val accuracyMeters: Double? = null,
+)
+
+/** A complete drive log file: the header plus the ordered location samples. */
+@Serializable
+public data class DriveLog(
+    public val schemaVersion: Int = DRIVE_LOG_SCHEMA_VERSION,
+    public val session: SessionMeta,
+    public val samples: List<DriveSample> = emptyList(),
+)
+
+/** A log that cannot be trusted: wrong schema, out-of-order samples, or impossible coordinates. */
+public class DriveLogFormatException(
+    public val reason: Reason,
+    message: String,
+) : IllegalArgumentException(message) {
+    /** Why the payload was rejected. */
+    public enum class Reason {
+        INVALID_JSON,
+        UNSUPPORTED_SCHEMA,
+        EMPTY_SESSION_ID,
+        INVALID_TIME_RANGE,
+        INVALID_SAMPLE_ORDER,
+        INVALID_COORDINATE,
+        INVALID_SPEED,
+        INVALID_BEARING,
+    }
+}
+
+/** Compact summary of a stored session, shown in the session list without decoding every sample. */
+public data class DriveLogSummary(
+    public val id: String,
+    public val startedAtMillis: Long,
+    public val endedAtMillis: Long?,
+    public val trigger: TriggerKind,
+    public val vehicleName: String,
+    public val stats: DriveStats,
+)
+
+/** Aggregate numbers derived from the samples of one session. */
+public data class DriveStats(
+    public val sampleCount: Int,
+    public val durationMillis: Long,
+    public val distanceMeters: Double,
+    public val maxSpeedKph: Double,
+    public val averageSpeedKph: Double,
+    public val movingDurationMillis: Long,
+) {
+    public companion object {
+        /** Speed above which a sample counts as moving, in km/h. */
+        public const val MOVING_SPEED_KPH: Double = 3.0
+
+        public val EMPTY: DriveStats = DriveStats(0, 0L, 0.0, 0.0, 0.0, 0L)
+    }
+}

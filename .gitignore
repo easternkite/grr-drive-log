@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+kotlin-js-store/
+node_modules/
+overlay/out/
+overlay/.tmp/

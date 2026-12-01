@@ -1,0 +1,67 @@
+package com.easternkite.grrdrivelog.recording
+
+import com.easternkite.grrdrivelog.core.DriveStats
+import com.easternkite.grrdrivelog.core.TriggerKind
+
+/** What the trigger policy wants the controller to do after a car-link change. */
+public sealed interface TriggerDecision {
+    /** Begin a session now. */
+    public data class StartSession(val trigger: TriggerKind, val deviceName: String?, val deviceAddress: String?) : TriggerDecision
+
+    /** End the session if the link stays down until [atMillis]. */
+    public data class ScheduleStop(val atMillis: Long) : TriggerDecision
+
+    /** The car came back before the grace period elapsed. */
+    public data object CancelScheduledStop : TriggerDecision
+
+    public data object None : TriggerDecision
+}
+
+/** Why a finished session was not kept. */
+public enum class DiscardReason {
+    TOO_SHORT,
+    TOO_LITTLE_MOVEMENT,
+}
+
+/**
+ * Automatic start/stop rules, kept free of coroutines and Android so every branch is unit-testable.
+ *
+ * Manual sessions are never discarded: the user pressed the button, so the file is kept even if the
+ * car stayed in the parking lot. Automatic sessions are discarded because a Bluetooth hand-off on a
+ * parked car is a false trigger, not a drive.
+ */
+public class CarTriggerPolicy(
+    private val settings: () -> RecorderSettings,
+) {
+    public fun onCarLink(event: CarLinkEvent, isRecording: Boolean, nowMillis: Long): TriggerDecision {
+        val current = settings()
+        return when (event.status) {
+            CarLinkStatus.CONNECTED -> when {
+                isRecording && current.autoStopOnCarDisconnect -> TriggerDecision.CancelScheduledStop
+                !isRecording && current.autoStartOnCarBluetooth -> TriggerDecision.StartSession(
+                    trigger = TriggerKind.CAR_BLUETOOTH,
+                    deviceName = event.deviceName,
+                    deviceAddress = event.deviceAddress,
+                )
+                else -> TriggerDecision.None
+            }
+
+            CarLinkStatus.DISCONNECTED ->
+                if (isRecording && current.autoStopOnCarDisconnect) {
+                    TriggerDecision.ScheduleStop(nowMillis + current.stopGraceMillis)
+                } else {
+                    TriggerDecision.None
+                }
+
+            CarLinkStatus.UNKNOWN -> TriggerDecision.None
+        }
+    }
+
+    /** Returns why [stats] from an automatic session should be dropped, or `null` to keep it. */
+    public fun discardReason(trigger: TriggerKind, stats: DriveStats, settings: RecorderSettings = settings()): DiscardReason? {
+        if (trigger != TriggerKind.CAR_BLUETOOTH) return null
+        if (stats.durationMillis < settings.discardShorterThanMillis) return DiscardReason.TOO_SHORT
+        if (stats.distanceMeters < settings.discardShorterThanMeters) return DiscardReason.TOO_LITTLE_MOVEMENT
+        return null
+    }
+}

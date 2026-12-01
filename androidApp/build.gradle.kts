@@ -1,0 +1,46 @@
+plugins {
+    id("weft.android-app")
+}
+
+android {
+    namespace = "com.easternkite.grrdrivelog.android"
+
+    signingConfigs {
+        getByName("debug") {
+            // AGP's default debug keystore lives under the JVM's user.home, which is not writable in
+            // every build environment. A checked-in throwaway debug key keeps local and CI builds
+            // identical; release signing is supplied by the developer, never from this file.
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    defaultConfig {
+        applicationId = "com.easternkite.grrdrivelog"
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+}
+
+dependencies {
+    implementation(project(":core:drivelog"))
+    implementation(project(":feature:recording"))
+    implementation(project(":feature:home"))
+
+    implementation(libs.weft.core)
+    implementation(libs.weft.gps)
+    implementation(libs.weft.bluetooth)
+    implementation(libs.koin.core)
+
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+
+    implementation(libs.androidx.activity)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+}

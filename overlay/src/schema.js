@@ -1,0 +1,98 @@
+/**
+ * Drive-log schema v1: parsing and validation shared by the preview and the CLI renderer.
+ *
+ * The Kotlin recorder writes this format; the renderer must reject anything it cannot trust rather
+ * than drawing a broken HUD. Invariants mirror `DriveLogCodec.validate` in `core/driveloop`.
+ */
+
+export const SCHEMA_VERSION = 1;
+
+export class DriveLogError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.name = 'DriveLogError';
+    this.reason = reason;
+  }
+}
+
+const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+
+/**
+ * Validates a decoded log and returns it unchanged.
+ * @param {unknown} data
+ * @returns {{schemaVersion:number, session:object, samples:Array<object>}}
+ */
+export function validateDriveLog(data) {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    throw new DriveLogError('INVALID_JSON', 'drive log must be a JSON object');
+  }
+  const schemaVersion = data.schemaVersion ?? SCHEMA_VERSION;
+  if (schemaVersion !== SCHEMA_VERSION) {
+    throw new DriveLogError(
+      'UNSUPPORTED_SCHEMA',
+      `unsupported drive log schema ${schemaVersion}; expected ${SCHEMA_VERSION}`,
+    );
+  }
+  const session = data.session;
+  if (!session || typeof session.id !== 'string' || session.id.trim() === '') {
+    throw new DriveLogError('EMPTY_SESSION_ID', 'session.id must be a non-empty string');
+  }
+  if (!isFiniteNumber(session.startedAtMillis) || session.startedAtMillis < 0) {
+    throw new DriveLogError('INVALID_TIME_RANGE', 'session.startedAtMillis must be a millisecond stamp');
+  }
+  if (session.endedAtMillis != null) {
+    if (!isFiniteNumber(session.endedAtMillis) || session.endedAtMillis < session.startedAtMillis) {
+      throw new DriveLogError('INVALID_TIME_RANGE', 'session.endedAtMillis must not precede the start');
+    }
+  }
+  if (!Array.isArray(data.samples)) {
+    throw new DriveLogError('INVALID_JSON', 'samples must be an array');
+  }
+
+  let previousOffset = -Infinity;
+  data.samples.forEach((sample, index) => {
+    if (!sample || typeof sample !== 'object') {
+      throw new DriveLogError('INVALID_JSON', `sample ${index} is not an object`);
+    }
+    const offset = sample.t;
+    if (!isFiniteNumber(offset) || offset < 0 || offset < previousOffset) {
+      throw new DriveLogError(
+        'INVALID_SAMPLE_ORDER',
+        `sample ${index} has offset ${offset} after ${previousOffset}`,
+      );
+    }
+    previousOffset = offset;
+    if (!isFiniteNumber(sample.lat) || sample.lat < -90 || sample.lat > 90) {
+      throw new DriveLogError('INVALID_COORDINATE', `sample ${index} has latitude ${sample.lat}`);
+    }
+    if (!isFiniteNumber(sample.lon) || sample.lon < -180 || sample.lon > 180) {
+      throw new DriveLogError('INVALID_COORDINATE', `sample ${index} has longitude ${sample.lon}`);
+    }
+    if (sample.kph != null && (!isFiniteNumber(sample.kph) || sample.kph < 0)) {
+      throw new DriveLogError('INVALID_SPEED', `sample ${index} has speed ${sample.kph}`);
+    }
+    if (sample.brg != null && (!isFiniteNumber(sample.brg) || sample.brg < 0 || sample.brg >= 360)) {
+      throw new DriveLogError('INVALID_BEARING', `sample ${index} has bearing ${sample.brg}`);
+    }
+  });
+
+  return data;
+}
+
+/** Parses JSON text and validates it. */
+export function parseDriveLog(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new DriveLogError('INVALID_JSON', `drive log is not valid JSON: ${error.message}`);
+  }
+  return validateDriveLog(data);
+}
+
+/** Session duration in milliseconds: the recorded window, or the last sample. */
+export function sessionDurationMs(log) {
+  const { session, samples } = log;
+  if (session.endedAtMillis != null) return session.endedAtMillis - session.startedAtMillis;
+  return samples.length > 0 ? samples[samples.length - 1].t : 0;
+}

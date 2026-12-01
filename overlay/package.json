@@ -1,0 +1,21 @@
+{
+  "name": "grr-drive-log-overlay",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "sample": "node tools/make-sample-log.mjs",
+    "still": "node tools/render.mjs --still 42 --still-out out/still.png",
+    "render": "node tools/render.mjs",
+    "preview": "python3 -m http.server 8080 --directory ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Transparent 60fps HUD renderer for GRR Drive Log track footage",
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.80"
+  },
+  "private": true,
+  "type": "module"
+}
