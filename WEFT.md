@@ -5,7 +5,7 @@ by hand where this project's real build differs; every deviation is listed with 
 
 ```yaml
 profile: kmp-core-client-only
-generator: weft-harness (main 65aff0a), manual completion
+generator: weft-harness (main 59bcb3d), manual completion
 backend: none
 app_stack: weft-standard
 module_layout: top-level-core-feature
@@ -21,11 +21,12 @@ ios_implementation: kotlin-first (no iOS target in this iteration)
 | `:androidApp` | `com.android.application` shell: `MainActivity`, `DriveSessionService` (location FGS), `CarLinkReceiver`, `GrrApplication` composition root, `FileProvider` sharing. |
 | `:core:drivelog` | Schema v1 models, JSON codec and validation, haversine/bearing/track statistics, session ids, `DriveLogStore` contract and in-memory implementation. No Android types. |
 | `:feature:recording` | `DriveRecorder` (Weft GPS → samples → checkpoints), `CarTriggerPolicy` (pure start/stop/discard rules), `DriveSessionController` orchestration, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
-| `:feature:home` | Compose Multiplatform UI: `GrrApp`, recording card, settings, session list, session detail with route canvas, formatting helpers, `GrrTheme` tokens. |
+| `:feature:home` | Compose Multiplatform UI on Montage: `GrrApp`, recording card, settings, session list, session detail with route canvas, formatting helpers, `GrrTheme` (Montage theme + cabin palette), `GrrPrimitives` (text/toggle/divider). |
 | `build-logic` | Included build with `weft.kmp-library`, `weft.compose`, `weft.android-app` conventions; enables `run.thespot.weft.verify` with the dependency allowlist in every module. |
 
 Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`, and every
-module may use `run.thespot.weft:weft-*`. No `shared/` wrapper directory.
+module may use `run.thespot.weft:weft-*` and `run.thespot.montage:montage-kmp`. No `shared/` wrapper
+directory.
 
 ## Stack and versions
 
@@ -34,45 +35,70 @@ module may use `run.thespot.weft:weft-*`. No `shared/` wrapper directory.
 | Kotlin | 2.4.21 | Weft `gradle/libs.versions.toml` |
 | AGP | 9.3.1 | same |
 | Gradle | 9.7.0 (wrapper) | Weft wrapper |
-| Compose Multiplatform | 1.13.0 | updated from Weft's 1.12.1 to get a stable Material3 for Android (reason below) |
+| Compose Multiplatform | 1.13.0 | unchanged; the app no longer declares Compose Material3 |
+| Montage KMP | 0.0.12 (Compose 1.10.0 / Kotlin 2.2.20 build) | Maven Central `run.thespot.montage:montage-kmp` |
 | compileSdk / targetSdk | 37.1 / 37 | Android SDK platform 37.1 |
 | minSdk | 26 | java.time in the Android layer |
 | Koin | 4.2.2 (core DSL) | Weft catalog |
 | Ktor / Ktorfit | not used | client-only app, no HTTP |
-| Weft | main `65aff0a` via composite build | `includeBuild("../weft")` |
+| Weft | main `59bcb3d` via composite build | `includeBuild("../weft")` |
 
 ## Verification
 
+Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `59bcb3d`) after the Montage migration:
+
+- `./gradlew verifyWeftPlugins verifyWeftDependencies` → pass for all modules, no allowlist exception.
 - `./gradlew :androidApp:assembleDebug` → APK built.
-- `./gradlew :core:drivelog:testAndroidHostTest :feature:recording:testAndroidHostTest` → 39 tests.
-- `verifyWeftPlugins`, `verifyWeftDependencies` → pass for all modules.
+- `./gradlew :core:drivelog:testAndroidHostTest :feature:recording:testAndroidHostTest
+  :feature:home:testAndroidHostTest` → 39 tests, 0 failures (the UI module has no host tests).
+- `./gradlew :androidApp:lintDebug` → passes; 16 warnings, none errors (newer-version notices, one
+  API-31 manifest attribute).
+- Debug APK: 53 MB compressed / 118 MB uncompressed; Montage contributes ~16 MB, mostly the four
+  Pretendard weights it packages as both Compose resources and Android font resources. Release builds
+  shrink unused resources.
+- `grep -rn "androidx.compose.material\|org.jetbrains.compose.material"` over `androidApp`, `feature`,
+  `core`, `build-logic` → no matches.
 - `cd overlay && npm test` → 23 tests; `node tools/render.mjs` → 60 fps VP9 `yuva420p` WebM whose
   decoded frames have alpha 0 at the corners (verified with ffmpeg + Pillow).
 
 ## Recorded deviations
 
-1. **Montage → Compose Material3.** `run.thespot.montage:montage-kmp:0.0.12` (latest on Maven Central)
-   is built against Compose 1.10.0 and Kotlin 2.2.20. Weft main uses Compose 1.12.1 / Kotlin 2.4.21 and
-   this app builds on Compose 1.13.0. The policy says not to swap silently: the tuple is recorded here,
-   the UI keeps Montage-style tokens (`GrrTheme.kt`) and is isolated in `feature/home` so the swap is
-   local.
-2. **Koin Annotations → Koin runtime DSL.** No KSP in the build; the graph is small enough for the DSL
+1. **Montage only (resolved).** `run.thespot.montage:montage-kmp:0.0.12` is the only declared design
+   system; `androidx.compose.material3` is no longer declared or imported anywhere. The library is built
+   against Compose 1.10.0 / Kotlin 2.2.20 while this app builds on Compose 1.13.0 / Kotlin 2.4.21, so the
+   tuple is recorded here and the UI stays isolated in `feature/home`. Two consequences of 0.0.12 are
+   handled in the app, not worked around in the harness:
+   - Its Android `releaseApiElements` publishes no transitive dependencies, so Compose Material3 is not
+     on the compile classpath even though Montage uses it internally at runtime. App code therefore
+     imports no material3 symbol.
+   - It exposes no public text composable and keeps `WantedSwitch` internal. `GrrPrimitives.kt` provides
+     `GrrText` (Compose foundation `BasicText` with Montage type styles), `GrrSwitch` and `GrrDivider`
+     drawn from the cabin tokens, while buttons are Montage `WantedSolidButton`, `WantedOutlinedButton`
+     and `WantedTextButton`. When Montage publishes those primitives, the adapters can be deleted.
+     `verifyWeftDependencies` passes with no `allowedDependencies` exception.
+2. **Local Weft plugin and included-build name.** `weft-gradle-plugin:0.1.0-SNAPSHOT` is resolved
+   from `mavenLocal()` (`./gradlew :weft-gradle-plugin:publishToMavenLocal` in the Weft checkout), and
+   `includeBuild("build-logic") { name = "grr-build-logic" }` avoids the included-build path clash with
+   Weft's own `build-logic`.
+3. **Koin Annotations → Koin runtime DSL.** No KSP in the build; the graph is small enough for the DSL
    and the composition root stays in `GrrApplication`.
-3. **compileSdk 37.1.** Compose 1.13.0 Android artifacts require API 37.1. The application convention
+4. **compileSdk 37.1.** Compose 1.13.0 Android artifacts require API 37.1. The application convention
    sets `compileSdkMinor = 1`; the KMP library extension does not expose that property, so its
    convention uses AGP's `compileSdk { version = release(37) { minorApiLevel = 1 } }`. Both modules
    compile against the same platform, and the KMP AAR metadata check passes.
-4. **Debug keystore in the repository.** The container's JVM `user.home` is not resolvable, which breaks
+5. **Debug keystore in the repository.** The container's JVM `user.home` is not resolvable, which breaks
    AGP's default `~/.android/debug.keystore` path. A throwaway debug key is checked in for reproducible
    local and CI builds; release signing is not configured.
-5. **No iOS target.** Building Kotlin/Native requires a macOS host; the module layout keeps the Kotlin
+6. **No iOS target.** Building Kotlin/Native requires a macOS host; the module layout keeps the Kotlin
    UI and contracts platform-agnostic so an `iosApp/` + `iosArm64()` target can be added later.
-6. **Weft Bluetooth is BLE-only.** Classic car hands-free links are detected through Android
+7. **Weft Bluetooth is BLE-only.** Classic car hands-free links are detected through Android
    `BluetoothProfile` broadcasts; `weft-bluetooth` supplies the BLE presence source behind the same
    `CarLinkSource` contract.
 
 ## Open decisions
 
+- Whether to contribute `Text`, a public switch and an `api`-scoped Compose dependency set to Montage
+  KMP upstream, so the `GrrPrimitives` adapters can be removed from every Montage consumer.
 - Whether auto-start should also fire on Android Auto / wireless projection connection, not only on the
   head-unit Bluetooth profile.
 - Whether the overlay should bake map tiles in (offline Kakao/Naver tile cache) or stay a vector-style
