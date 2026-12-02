@@ -5,7 +5,7 @@ by hand where this project's real build differs; every deviation is listed with 
 
 ```yaml
 profile: kmp-core-client-only
-generator: weft-harness (main dc8c9f9), manual completion
+generator: weft-harness (main ed02008), manual completion
 backend: none
 app_stack: weft-standard
 module_layout: top-level-core-feature
@@ -20,13 +20,23 @@ ios_implementation: kotlin-first (no iOS target in this iteration)
 | --- | --- |
 | `:androidApp` | `com.android.application` shell: `MainActivity`, `DriveSessionService` (location FGS), `CarLinkReceiver`, `GrrApplication` composition root, `FileProvider` sharing. |
 | `:core:drivelog` | Schema v1 models, JSON codec and validation, haversine/bearing/track statistics, session ids, `DriveLogStore` contract and in-memory implementation. No Android types. |
-| `:feature:recording` | `DriveRecorder` (Weft GPS → samples → checkpoints), `CarTriggerPolicy` (pure start/stop/discard rules), `DriveSessionController` orchestration, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
-| `:feature:home` | Compose Multiplatform UI on Montage: `GrrApp`, recording card, settings, session list, session detail with route canvas, formatting helpers, `GrrTheme` (Montage theme + cabin palette), `GrrPrimitives` (text/toggle/divider). |
+| `:feature:recording` | `DriveRecorder` (Weft GPS → samples → checkpoints), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
+| `:feature:home` | Compose Multiplatform UI on Montage: `GrrApp`, recording card, settings with the car Bluetooth picker, session list, session detail with route canvas, formatting helpers, `GrrTheme` (Montage dark theme, no local palette), `GrrPrimitives` (text/toggle/divider). |
 | `build-logic` | Included build with `weft.kmp-library`, `weft.compose`, `weft.android-app` conventions; enables `run.thespot.weft.verify` with the dependency allowlist in every module. |
 
 Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`, and every
 module may use `run.thespot.weft:weft-*` and `run.thespot.montage:montage-kmp`. No `shared/` wrapper
 directory.
+
+## Module landmarks
+
+Each module keeps its own hierarchical `AGENTS.md` and the root `AGENTS.md` maps them. The landmark
+names the module in its `# ` title, states its role, its entry points and public API, its dependencies
+and place in the hierarchy (a working relative link to the parent document), the rules that hold inside
+it, and the commands that verify it. Weft main `ed02008` enforces this with `verifyWeftAgents`, which
+runs inside `check`; the documents exist so an agent reads one module's map instead of the whole
+repository. `build-logic` carries a landmark too even though the Weft plugin is not applied to that
+included build.
 
 ## Stack and versions
 
@@ -41,16 +51,17 @@ directory.
 | minSdk | 26 | java.time in the Android layer |
 | Koin | 4.2.2 (core DSL) | Weft catalog |
 | Ktor / Ktorfit | not used | client-only app, no HTTP |
-| Weft | main `dc8c9f9` via composite build | `includeBuild("../weft")` |
+| Weft | main `ed02008` via composite build | `includeBuild("../weft")` |
 
 ## Compose previews
 
 Every concrete `@Composable` in `:feature:home` carries a `@Preview @Composable` wrapper with fixed
-sample state, as Weft main `dc8c9f9` requires. The previews sit at the bottom of the file that owns
+sample state, as Weft main `ed02008` requires. The previews sit at the bottom of the file that owns
 the composable, so a private screen or helper can be rendered on its own:
 
 - `GrrApp.kt` — the screens (`GrrApp`, `HomeScreen`, `SessionDetailScreen`) and the pieces they are
-  built from (header, recording card, buttons, settings, session rows, statistics, route canvas).
+  built from (header, recording card, buttons, settings, car Bluetooth picker and device rows,
+  session rows, statistics, route canvas).
 - `GrrPrimitives.kt` — `GrrText`, `GrrSwitch`, `GrrDivider`.
 - `GrrTheme.kt` — `GrrTheme` and `grrType` on Montage's type scale.
 
@@ -63,15 +74,21 @@ the placeholder view instead of the screen. Neither ships in a release build.
 
 ## Verification
 
-Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `dc8c9f9`) after the Montage migration:
+Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `ed02008`) after the car Bluetooth picker,
+Montage token pass and module landmarks:
 
-- `./gradlew verifyWeftPlugins verifyWeftDependencies` → pass for all modules, no allowlist exception.
-  `:feature:home` reports `49 composable(s), 26 preview(s)`, 0 missing previews.
+- `./gradlew check` → BUILD SUCCESSFUL, 0 failed tasks. It runs `verifyWeftAgents`, `verifyWeftPlugins`,
+  `verifyWeftDependencies`, the host tests and `:androidApp:lintDebug` in one pass.
+- `verifyWeftAgents` → pass for `:androidApp`, `:core:drivelog`, `:feature:home` and `:feature:recording`;
+  each module's landmark names the module and links up to the root `AGENTS.md`.
+- `verifyWeftPlugins` → pass; `:feature:home` reports `55 composable(s), 30 preview(s)`, 0 missing.
+- `verifyWeftDependencies` → 14 / 3 / 9 / 7 declared dependencies accepted for androidApp, core,
+  home and recording, no `allowedDependencies` exception.
 - `./gradlew :androidApp:assembleDebug` → APK built.
-- `./gradlew :core:drivelog:testAndroidHostTest :feature:recording:testAndroidHostTest
-  :feature:home:testAndroidHostTest` → 39 tests, 0 failures (the UI module has no host tests).
-- `./gradlew :androidApp:lintDebug` → passes; 16 warnings, none errors (newer-version notices, one
-  API-31 manifest attribute).
+- Host tests: `:core:drivelog` 18 tests and `:feature:recording` 30 tests, 0 failures (the UI module has
+  no host tests).
+- `./gradlew :androidApp:lintDebug` → passes; 0 errors, 16 warnings (newer-version notices, one API-31
+  manifest attribute).
 - Debug APK: 53 MB compressed / 118 MB uncompressed; Montage contributes ~16 MB, mostly the four
   Pretendard weights it packages as both Compose resources and Android font resources. Release builds
   shrink unused resources.
@@ -92,9 +109,15 @@ Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `dc8c9f9`) after t
      imports no material3 symbol.
    - It exposes no public text composable and keeps `WantedSwitch` internal. `GrrPrimitives.kt` provides
      `GrrText` (Compose foundation `BasicText` with Montage type styles), `GrrSwitch` and `GrrDivider`
-     drawn from the cabin tokens, while buttons are Montage `WantedSolidButton`, `WantedOutlinedButton`
+     drawn from Montage tokens, while buttons are Montage `WantedSolidButton`, `WantedOutlinedButton`
      and `WantedTextButton`. When Montage publishes those primitives, the adapters can be deleted.
      `verifyWeftDependencies` passes with no `allowedDependencies` exception.
+   - Montage tokens are used directly. An earlier pass kept a local `GrrColors` palette and copied
+     `DarkWantedColorScheme` field by field; that palette is gone. `GrrTheme` is plain
+     `DesignSystemTheme(isDarkTheme = true)`, and the screens read `DesignSystemTheme.colors.*`
+     (`backgroundNormalNormal`, `backgroundNormalAlternative`, `backgroundElevatedNormal`, `fillStrong`,
+     `labelNormal`, `labelAlternative`, `labelDisable`, `lineNormalNormal`, `lineSolidAlternative`,
+     `primaryNormal`, `statusPositive`, `statusNegative`) instead of hex literals.
 2. **Local Weft plugin and included-build name.** `weft-gradle-plugin:0.1.0-SNAPSHOT` is resolved
    from `mavenLocal()` (`./gradlew :weft-gradle-plugin:publishToMavenLocal` in the Weft checkout), and
    `includeBuild("build-logic") { name = "grr-build-logic" }` avoids the included-build path clash with
