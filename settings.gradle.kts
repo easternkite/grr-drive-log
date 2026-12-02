@@ -3,7 +3,7 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven { url = uri("/workspace/.m2/repository") }
+        mavenLocal()
     }
 }
 
@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("/workspace/.m2/repository") }
+        mavenLocal()
     }
 }
 
@@ -22,9 +22,9 @@ rootProject.name = "grr-drive-log"
 // Weft app layout: top-level core/<capability> and feature/<capability> modules.
 include(":androidApp", ":core:drivelog", ":feature:recording", ":feature:home")
 
-includeBuild("build-logic")
+includeBuild("build-logic") { name = "grr-build-logic" }
 
-// Consume Weft main (65aff0a) from source so the app exercises the same modules the harness
+// Consume Weft main (59bcb3d) from source so the app exercises the same modules the harness
 // documents, without publishing artifacts back into the Weft checkout.
 includeBuild("../weft") {
     dependencySubstitution {

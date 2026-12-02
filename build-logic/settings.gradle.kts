@@ -3,7 +3,7 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven { url = uri("/workspace/.m2/repository") }
+        mavenLocal()
     }
 }
 
@@ -11,7 +11,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("/workspace/.m2/repository") }
+        mavenLocal()
     }
 
     versionCatalogs {

@@ -6,7 +6,7 @@ repositories {
     google()
     mavenCentral()
     gradlePluginPortal()
-    maven { url = uri("/workspace/.m2/repository") }
+    mavenLocal()
 }
 
 dependencies {
