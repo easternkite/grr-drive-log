@@ -135,6 +135,9 @@ private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrA
             WantedTextButton(
                 text = "새로고침",
                 size = ButtonSize.SMALL,
+                // montage-kmp 0.0.12 lays its text button out at the largest size it is offered, so a
+                // row that places one beside text has to pin both of its sides.
+                modifier = Modifier.size(width = 88.dp, height = 32.dp),
                 onClick = actions.onRefresh,
             )
         }
@@ -361,6 +364,7 @@ private fun MessageBar(message: String, onDismiss: () -> Unit) {
         WantedTextButton(
             text = "확인",
             size = ButtonSize.SMALL,
+            modifier = Modifier.size(width = 56.dp, height = 32.dp),
             onClick = onDismiss,
         )
     }
@@ -510,6 +514,7 @@ private fun SessionDetailScreen(
                 text = "← 목록",
                 size = ButtonSize.SMALL,
                 color = ButtonType.ASSISTIVE,
+                modifier = Modifier.size(width = 76.dp, height = 32.dp),
                 onClick = actions.onCloseSession,
             )
             Spacer(Modifier.weight(1f))

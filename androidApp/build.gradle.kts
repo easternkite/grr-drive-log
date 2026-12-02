@@ -38,6 +38,9 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.montage)
+    // Android Studio and layoutlib renderers inflate a @Preview through
+    // androidx.compose.ui.tooling's ComposeViewAdapter; debug-only, never in a release build.
+    debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.androidx.activity)
     implementation(libs.androidx.activity.compose)

@@ -56,8 +56,10 @@ the composable, so a private screen or helper can be rendered on its own:
 
 Sample timestamps are pinned and the recorder state is hand-built, so a render is identical from one
 run to the next and no preview touches the GPS, Bluetooth, or the file store. `feature/home` declares
-`org.jetbrains.compose.ui:ui-tooling-preview` (compile-time only) for the annotation; no preview-only
-runtime dependency ships in the APK.
+`org.jetbrains.compose.ui:ui-tooling-preview` (compile-time only) for the annotation, and `androidApp`
+adds `org.jetbrains.compose.ui:ui-tooling` as a `debugImplementation`: layoutlib inflates a preview
+through `androidx.compose.ui.tooling.ComposeViewAdapter`, and without it Android Studio and Prevue draw
+the placeholder view instead of the screen. Neither ships in a release build.
 
 ## Verification
 
