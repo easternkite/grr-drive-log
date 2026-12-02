@@ -24,7 +24,9 @@ import java.util.TimeZone
 class MainActivity : ComponentActivity() {
     private val app: GrrApplication by lazy { application as GrrApplication }
     private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            app.controller.refreshCarBluetoothDevices()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,6 +64,11 @@ class MainActivity : ComponentActivity() {
                     onToggleAutoStop = { enabled ->
                         scope.launch { app.controller.updateSettings { it.copy(autoStopOnCarDisconnect = enabled) } }
                     },
+                    onSelectCarBluetooth = { device ->
+                        scope.launch { app.controller.selectCarBluetoothDevice(device) }
+                    },
+                    onRefreshCarBluetooth = { app.controller.refreshCarBluetoothDevices() },
+                    onRequestBluetoothPermission = { requestMissingPermissions() },
                     onOpenSession = { id -> selectedId = id },
                     onCloseSession = { selectedId = null },
                     onShareSession = { id ->

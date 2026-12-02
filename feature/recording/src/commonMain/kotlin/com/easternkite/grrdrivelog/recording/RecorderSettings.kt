@@ -14,13 +14,30 @@ public data class RecorderSettings(
     public val discardShorterThanMeters: Double = 500.0,
     /** How often an in-progress session is written to disk so a crash does not lose the drive. */
     public val checkpointIntervalMillis: Long = 15_000L,
+    /** Bluetooth address of the paired device selected as the car, when one is selected. */
+    public val selectedCarBluetoothAddress: String? = null,
+    /** Bluetooth name of the paired device selected as the car, when one is selected. */
+    public val selectedCarBluetoothName: String? = null,
     /** Name shown in the session list and written into the log header. */
     public val vehicleName: String = "Grandeur IG",
     /** Top-view marker asset the overlay rotates along the track. */
     public val markerAsset: String = "grandeur-ig-marker-black-v2.png",
     /** GPS samples closer together than this are dropped to keep files small. */
     public val minimumSampleIntervalMillis: Long = 500L,
-)
+) {
+    /** True when [deviceAddress]/[deviceName] is the car the user picked. No selection means no car. */
+    public fun matchesCarBluetoothDevice(deviceAddress: String?, deviceName: String?): Boolean {
+        val selectedAddress = selectedCarBluetoothAddress?.trim()?.takeIf { it.isNotEmpty() }
+        if (selectedAddress != null) {
+            val address = deviceAddress?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            return selectedAddress.equals(address, ignoreCase = true)
+        }
+
+        val selectedName = selectedCarBluetoothName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val name = deviceName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return selectedName.equals(name, ignoreCase = true)
+    }
+}
 
 /** Reads and writes [RecorderSettings]; the Android implementation uses SharedPreferences. */
 public interface RecorderSettingsStore {

@@ -24,7 +24,7 @@ include(":androidApp", ":core:drivelog", ":feature:recording", ":feature:home")
 
 includeBuild("build-logic") { name = "grr-build-logic" }
 
-// Consume Weft main (dc8c9f9) from source so the app exercises the same modules the harness
+// Consume Weft main (ed02008) from source so the app exercises the same modules the harness
 // documents, without publishing artifacts back into the Weft checkout.
 includeBuild("../weft") {
     dependencySubstitution {

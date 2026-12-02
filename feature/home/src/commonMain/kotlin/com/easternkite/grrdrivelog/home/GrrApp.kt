@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,16 +24,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -53,6 +56,7 @@ import com.easternkite.grrdrivelog.core.VehicleProfile
 import com.easternkite.grrdrivelog.core.stats
 import com.easternkite.grrdrivelog.core.summary
 import com.easternkite.grrdrivelog.recording.ActiveSession
+import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
@@ -63,6 +67,7 @@ import com.wanted.android.wanted.design.actions.button.WantedOutlinedButton
 import com.wanted.android.wanted.design.actions.button.WantedSolidButton
 import com.wanted.android.wanted.design.actions.button.config.WantedButtonDefaults
 import com.wanted.android.wanted.design.actions.button.textbutton.WantedTextButton
+import com.wanted.android.wanted.design.theme.DesignSystemTheme
 import com.wanted.android.wanted.design.util.ButtonSize
 import com.wanted.android.wanted.design.util.ButtonType
 import com.wanted.android.wanted.design.util.ButtonVariant
@@ -73,6 +78,9 @@ public data class GrrActions(
     public val onStop: () -> Unit = {},
     public val onToggleAutoStart: (Boolean) -> Unit = {},
     public val onToggleAutoStop: (Boolean) -> Unit = {},
+    public val onSelectCarBluetooth: (BondedBluetoothDevice?) -> Unit = {},
+    public val onRefreshCarBluetooth: () -> Unit = {},
+    public val onRequestBluetoothPermission: () -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -106,12 +114,17 @@ public fun GrrApp(
 
 @Composable
 private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
+    val colors = DesignSystemTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF12141A), GrrColors.Background, Color(0xFF08090B)),
+                    listOf(
+                        colors.backgroundElevatedNormal,
+                        colors.backgroundNormalNormal,
+                        colors.backgroundNormalAlternative,
+                    ),
                 ),
             )
             .padding(horizontal = 20.dp),
@@ -130,7 +143,7 @@ private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrA
         SettingsCard(state = state, actions = actions)
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GrrText("최근 주행", style = grrType().sectionTitle, color = GrrColors.TextPrimary)
+            GrrText("최근 주행", style = grrType().sectionTitle, color = colors.labelNormal)
             Spacer(Modifier.weight(1f))
             WantedTextButton(
                 text = "새로고침",
@@ -164,6 +177,7 @@ private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrA
 
 @Composable
 private fun Header(carLink: CarLinkStatus, deviceName: String?) {
+    val colors = DesignSystemTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column {
             GrrText(
@@ -171,47 +185,48 @@ private fun Header(carLink: CarLinkStatus, deviceName: String?) {
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 26.sp,
-                color = GrrColors.Amber,
+                color = colors.primaryNormal,
             )
             GrrText(
                 "DRIVE LOG",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 letterSpacing = 3.sp,
-                color = GrrColors.TextSecondary,
+                color = colors.labelAlternative,
             )
         }
         Spacer(Modifier.weight(1f))
         Row(
             modifier = Modifier
-                .background(GrrColors.Surface, RoundedCornerShape(50))
+                .background(colors.backgroundNormalAlternative, RoundedCornerShape(50))
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val (label, color) = when (carLink) {
-                CarLinkStatus.CONNECTED -> (deviceName ?: "차량 연결됨") to GrrColors.Green
-                CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to GrrColors.TextSecondary
-                CarLinkStatus.UNKNOWN -> "연결 확인 중" to GrrColors.TextSecondary
+                CarLinkStatus.CONNECTED -> (deviceName ?: "차량 연결됨") to colors.statusPositive
+                CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to colors.labelAlternative
+                CarLinkStatus.UNKNOWN -> "연결 확인 중" to colors.labelAlternative
             }
             Box(Modifier.size(7.dp).background(color, CircleShape))
             Spacer(Modifier.width(7.dp))
-            GrrText(label, fontSize = 11.sp, color = GrrColors.TextSecondary, maxLines = 1)
+            GrrText(label, fontSize = 11.sp, color = colors.labelAlternative, maxLines = 1)
         }
     }
 }
 
 @Composable
 private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
+    val colors = DesignSystemTheme.colors
     val session = state.recorder.session
     val recording = session != null
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GrrColors.Surface, RoundedCornerShape(24.dp))
+            .background(colors.backgroundNormalAlternative, RoundedCornerShape(24.dp))
             .then(
                 if (recording) {
-                    Modifier.background(GrrColors.AmberDim, RoundedCornerShape(24.dp))
+                    Modifier.background(colors.primaryNormal.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
                 } else {
                     Modifier
                 },
@@ -227,7 +242,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     letterSpacing = 2.sp,
-                    color = GrrColors.Amber,
+                    color = colors.primaryNormal,
                 )
             } else {
                 GrrText(
@@ -235,7 +250,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     letterSpacing = 2.sp,
-                    color = GrrColors.TextSecondary,
+                    color = colors.labelAlternative,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -246,14 +261,14 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
             GrrText(
                 formatSpeedReadout(session?.speedKph),
                 style = grrType().speedReadout,
-                color = if (recording) GrrColors.TextPrimary else GrrColors.Outline,
+                color = if (recording) colors.labelNormal else colors.labelDisable,
             )
             Spacer(Modifier.width(8.dp))
             GrrText(
                 "km/h",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
-                color = GrrColors.TextSecondary,
+                color = colors.labelAlternative,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
         }
@@ -270,12 +285,12 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
             GrrText(
                 "차량 연결이 끊겨 잠시 후 자동 종료합니다",
                 fontSize = 12.sp,
-                color = GrrColors.Amber,
+                color = colors.primaryNormal,
             )
         }
         state.recorder.gpsMessage?.takeIf { state.recorder.gpsState != GpsState.LIVE }?.let { message ->
             Spacer(Modifier.height(10.dp))
-            GrrText(message, fontSize = 11.sp, color = GrrColors.TextSecondary)
+            GrrText(message, fontSize = 11.sp, color = colors.labelAlternative)
         }
         state.recorder.lastDiscardReason?.let { reason ->
             Spacer(Modifier.height(10.dp))
@@ -285,7 +300,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                     com.easternkite.grrdrivelog.recording.DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
                 },
                 fontSize = 11.sp,
-                color = GrrColors.TextSecondary,
+                color = colors.labelAlternative,
             )
         }
     }
@@ -293,44 +308,48 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
 
 @Composable
 private fun PulsingDot() {
+    val colors = DesignSystemTheme.colors
     val transition = rememberInfiniteTransition()
     val alpha by transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
     )
-    Box(Modifier.size(8.dp).background(GrrColors.Red.copy(alpha = alpha), CircleShape))
+    Box(Modifier.size(8.dp).background(colors.statusNegative.copy(alpha = alpha), CircleShape))
 }
 
 @Composable
 private fun GpsBadge(state: GpsState) {
+    val colors = DesignSystemTheme.colors
     val (label, color) = when (state) {
-        GpsState.LIVE -> "GPS 수신" to GrrColors.Green
-        GpsState.WAITING_FOR_FIX -> "GPS 대기" to GrrColors.Amber
-        GpsState.IDLE -> "GPS 대기" to GrrColors.TextSecondary
-        GpsState.PERMISSION_REQUIRED -> "위치 권한 필요" to GrrColors.Red
-        GpsState.UNAVAILABLE -> "위치 사용 불가" to GrrColors.Red
-        GpsState.ERROR -> "GPS 오류" to GrrColors.Red
+        GpsState.LIVE -> "GPS 수신" to colors.statusPositive
+        GpsState.WAITING_FOR_FIX -> "GPS 대기" to colors.primaryNormal
+        GpsState.IDLE -> "GPS 대기" to colors.labelAlternative
+        GpsState.PERMISSION_REQUIRED -> "위치 권한 필요" to colors.statusNegative
+        GpsState.UNAVAILABLE -> "위치 사용 불가" to colors.statusNegative
+        GpsState.ERROR -> "GPS 오류" to colors.statusNegative
     }
     GrrText(label, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = color)
 }
 
 @Composable
 private fun Metric(label: String, value: String) {
+    val colors = DesignSystemTheme.colors
     Column {
-        GrrText(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
+        GrrText(label, fontSize = 10.sp, color = colors.labelAlternative)
         Spacer(Modifier.height(2.dp))
         GrrText(
             value,
             fontFamily = FontFamily.Monospace,
             fontSize = 17.sp,
-            color = GrrColors.TextPrimary,
+            color = colors.labelNormal,
         )
     }
 }
 
 @Composable
 private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+    val colors = DesignSystemTheme.colors
     val label = if (isRecording) "기록 정지" else "주행 기록 시작"
     val type = if (isRecording) ButtonType.ASSISTIVE else ButtonType.PRIMARY
     WantedSolidButton(
@@ -344,8 +363,8 @@ private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () 
             type = type,
             size = ButtonSize.LARGE,
         ).copy(
-            backgroundColor = if (isRecording) GrrColors.SurfaceHigh else GrrColors.Amber,
-            contentColor = if (isRecording) GrrColors.TextPrimary else GrrColors.AmberInk,
+            backgroundColor = if (isRecording) colors.fillStrong else colors.primaryNormal,
+            contentColor = colors.labelNormal,
             borderShape = RoundedCornerShape(18.dp),
         ),
     )
@@ -353,14 +372,15 @@ private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () 
 
 @Composable
 private fun MessageBar(message: String, onDismiss: () -> Unit) {
+    val colors = DesignSystemTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GrrColors.SurfaceHigh, RoundedCornerShape(14.dp))
+            .background(colors.fillStrong, RoundedCornerShape(14.dp))
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GrrText(message, fontSize = 12.sp, color = GrrColors.TextSecondary, modifier = Modifier.weight(1f))
+        GrrText(message, fontSize = 12.sp, color = colors.labelAlternative, modifier = Modifier.weight(1f))
         WantedTextButton(
             text = "확인",
             size = ButtonSize.SMALL,
@@ -372,15 +392,18 @@ private fun MessageBar(message: String, onDismiss: () -> Unit) {
 
 @Composable
 private fun SettingsCard(state: ControllerState, actions: GrrActions) {
+    val colors = DesignSystemTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GrrColors.Surface, RoundedCornerShape(20.dp))
+            .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
             .padding(horizontal = 18.dp, vertical = 8.dp),
     ) {
+        CarBluetoothSection(state = state, actions = actions)
+        GrrDivider()
         ToggleRow(
             title = "차량 블루투스 연결 시 자동 기록",
-            subtitle = "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
+            subtitle = "선택한 차량 블루투스가 연결되면 바로 시작합니다",
             checked = state.settings.autoStartOnCarBluetooth,
             onCheckedChange = actions.onToggleAutoStart,
         )
@@ -395,12 +418,171 @@ private fun SettingsCard(state: ControllerState, actions: GrrActions) {
 }
 
 @Composable
+private fun CarBluetoothSection(
+    state: ControllerState,
+    actions: GrrActions,
+    initiallyExpanded: Boolean = false,
+) {
+    val colors = DesignSystemTheme.colors
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    LaunchedEffect(expanded) {
+        if (expanded) actions.onRefreshCarBluetooth()
+    }
+
+    val selectedAddress = state.settings.selectedCarBluetoothAddress
+    val selectedName = state.settings.selectedCarBluetoothName
+    val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
+    val selectionLabel = selectedName?.takeIf { it.isNotBlank() }
+        ?: selectedAddress?.takeIf { it.isNotBlank() }
+        ?: "선택 안 함"
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GrrText(
+                "차량 블루투스 기기",
+                modifier = Modifier.weight(1f),
+                fontSize = 14.sp,
+                color = colors.labelNormal,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(8.dp))
+            GrrText(
+                selectionLabel,
+                fontSize = 11.sp,
+                color = colors.labelAlternative,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GrrText(
+                if (hasSelection) {
+                    "이 기기가 연결될 때만 자동 기록합니다"
+                } else {
+                    "기기를 선택해야 자동 기록이 시작됩니다"
+                },
+                modifier = Modifier.weight(1f),
+                fontSize = 11.sp,
+                color = colors.labelAlternative,
+            )
+            Spacer(Modifier.width(8.dp))
+            WantedTextButton(
+                text = if (expanded) "닫기" else "기기 선택",
+                size = ButtonSize.SMALL,
+                modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                onClick = { expanded = !expanded },
+            )
+        }
+
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            if (!state.carBluetoothPermissionGranted) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GrrText(
+                        "블루투스 권한을 허용하면 페어링된 기기를 불러옵니다",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 11.sp,
+                        color = colors.labelAlternative,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    WantedTextButton(
+                        text = "권한 허용",
+                        size = ButtonSize.SMALL,
+                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
+                        onClick = actions.onRequestBluetoothPermission,
+                    )
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    CarBluetoothDeviceRow(
+                        device = null,
+                        selected = !hasSelection,
+                        onClick = {
+                            actions.onSelectCarBluetooth(null)
+                            expanded = false
+                        },
+                    )
+                    if (state.carBluetoothDevices.isEmpty()) {
+                        GrrText(
+                            "페어링된 기기가 없습니다. 폰 설정에서 차량 블루투스를 먼저 연결하세요.",
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            fontSize = 11.sp,
+                            color = colors.labelAlternative,
+                        )
+                    } else {
+                        state.carBluetoothDevices.forEach { device ->
+                            CarBluetoothDeviceRow(
+                                device = device,
+                                selected = if (!selectedAddress.isNullOrBlank()) {
+                                    selectedAddress.equals(device.address, ignoreCase = true)
+                                } else {
+                                    selectedName?.equals(device.name, ignoreCase = true) == true
+                                },
+                                onClick = {
+                                    actions.onSelectCarBluetooth(device)
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarBluetoothDeviceRow(
+    device: BondedBluetoothDevice?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = DesignSystemTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            GrrText(
+                device?.name?.takeIf { it.isNotBlank() } ?: device?.address ?: "선택 안 함",
+                fontSize = 12.sp,
+                color = colors.labelNormal,
+                maxLines = 1,
+            )
+            device?.let {
+                Spacer(Modifier.height(2.dp))
+                GrrText(
+                    it.address,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = colors.labelAlternative,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            GrrText("선택됨", fontSize = 10.sp, color = colors.primaryNormal, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val colors = DesignSystemTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -409,9 +591,9 @@ private fun ToggleRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            GrrText(title, fontSize = 14.sp, color = GrrColors.TextPrimary)
+            GrrText(title, fontSize = 14.sp, color = colors.labelNormal)
             Spacer(Modifier.height(2.dp))
-            GrrText(subtitle, fontSize = 11.sp, color = GrrColors.TextSecondary)
+            GrrText(subtitle, fontSize = 11.sp, color = colors.labelAlternative)
         }
         GrrSwitch(
             checked = checked,
@@ -422,19 +604,20 @@ private fun ToggleRow(
 
 @Composable
 private fun EmptySessions() {
+    val colors = DesignSystemTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GrrColors.Surface, RoundedCornerShape(20.dp))
+            .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = GrrColors.TextPrimary)
+        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = colors.labelNormal)
         Spacer(Modifier.height(4.dp))
         GrrText(
             "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
             fontSize = 11.sp,
-            color = GrrColors.TextSecondary,
+            color = colors.labelAlternative,
             textAlign = TextAlign.Center,
         )
     }
@@ -442,10 +625,11 @@ private fun EmptySessions() {
 
 @Composable
 private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: () -> Unit) {
+    val colors = DesignSystemTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GrrColors.Surface, RoundedCornerShape(18.dp))
+            .background(colors.backgroundNormalAlternative, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,7 +639,7 @@ private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: ()
                 GrrText(
                     formatSessionDate(summary.startedAtMillis, offsetMillis),
                     fontSize = 14.sp,
-                    color = GrrColors.TextPrimary,
+                    color = colors.labelNormal,
                 )
                 Spacer(Modifier.width(8.dp))
                 TriggerBadge(summary.trigger)
@@ -464,7 +648,7 @@ private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: ()
             GrrText(
                 "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} · ${formatDuration(summary.stats.durationMillis)} · ${formatDistance(summary.stats.distanceMeters)}",
                 fontSize = 11.sp,
-                color = GrrColors.TextSecondary,
+                color = colors.labelAlternative,
             )
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -472,25 +656,26 @@ private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: ()
                 formatSpeed(summary.stats.maxSpeedKph),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 16.sp,
-                color = GrrColors.TextPrimary,
+                color = colors.labelNormal,
             )
-            GrrText("최고 km/h", fontSize = 9.sp, color = GrrColors.TextSecondary)
+            GrrText("최고 km/h", fontSize = 9.sp, color = colors.labelAlternative)
         }
     }
 }
 
 @Composable
 private fun TriggerBadge(trigger: TriggerKind) {
+    val colors = DesignSystemTheme.colors
     val (label, color) = when (trigger) {
-        TriggerKind.CAR_BLUETOOTH -> "자동" to GrrColors.Green
-        TriggerKind.MANUAL -> "수동" to GrrColors.TextSecondary
+        TriggerKind.CAR_BLUETOOTH -> "자동" to colors.statusPositive
+        TriggerKind.MANUAL -> "수동" to colors.labelAlternative
     }
     GrrText(
         label,
         fontSize = 9.sp,
         color = color,
         modifier = Modifier
-            .background(GrrColors.SurfaceHigh, RoundedCornerShape(50))
+            .background(colors.fillStrong, RoundedCornerShape(50))
             .padding(horizontal = 7.dp, vertical = 2.dp),
     )
 }
@@ -502,10 +687,11 @@ private fun SessionDetailScreen(
     offsetMillis: Long,
     actions: GrrActions,
 ) {
+    val colors = DesignSystemTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(GrrColors.Background)
+            .background(colors.backgroundNormalNormal)
             .padding(horizontal = 20.dp),
     ) {
         Spacer(Modifier.height(20.dp))
@@ -524,12 +710,12 @@ private fun SessionDetailScreen(
         GrrText(
             formatSessionDate(summary.startedAtMillis, offsetMillis),
             style = grrType().screenTitle,
-            color = GrrColors.TextPrimary,
+            color = colors.labelNormal,
         )
         GrrText(
             "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
             fontSize = 12.sp,
-            color = GrrColors.TextSecondary,
+            color = colors.labelAlternative,
         )
         Spacer(Modifier.height(18.dp))
         RouteCanvas(
@@ -537,7 +723,7 @@ private fun SessionDetailScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(260.dp)
-                .background(GrrColors.Surface, RoundedCornerShape(20.dp)),
+                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp)),
         )
         Spacer(Modifier.height(16.dp))
         StatsGrid(log = log, summary = summary)
@@ -554,8 +740,8 @@ private fun SessionDetailScreen(
                     type = ButtonType.PRIMARY,
                     size = ButtonSize.MEDIUM,
                 ).copy(
-                    backgroundColor = GrrColors.Amber,
-                    contentColor = GrrColors.AmberInk,
+                    backgroundColor = colors.primaryNormal,
+                    contentColor = colors.labelNormal,
                     borderShape = RoundedCornerShape(16.dp),
                 ),
             )
@@ -570,8 +756,8 @@ private fun SessionDetailScreen(
                     type = ButtonType.ASSISTIVE,
                     size = ButtonSize.MEDIUM,
                 ).copy(
-                    contentColor = GrrColors.Red,
-                    borderColor = GrrColors.Outline,
+                    contentColor = colors.statusNegative,
+                    borderColor = colors.lineNormalNormal,
                     borderShape = RoundedCornerShape(16.dp),
                 ),
             )
@@ -600,16 +786,18 @@ private fun StatsGrid(log: DriveLog?, summary: DriveLogSummary) {
 
 @Composable
 private fun StatCell(label: String, value: String, modifier: Modifier) {
+    val colors = DesignSystemTheme.colors
     Column(modifier) {
-        GrrText(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
+        GrrText(label, fontSize = 10.sp, color = colors.labelAlternative)
         Spacer(Modifier.height(3.dp))
-        GrrText(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = GrrColors.TextPrimary)
+        GrrText(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = colors.labelNormal)
     }
 }
 
 /** North-up route preview: the whole track fitted to the canvas, start and end marked. */
 @Composable
 public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier) {
+    val colors = DesignSystemTheme.colors
     val points = remember(samples) { samples.map { it.lat to it.lon } }
     Canvas(modifier = modifier.padding(18.dp)) {
         val width = size.width
@@ -617,7 +805,7 @@ public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier
         if (width <= 0f || height <= 0f) return@Canvas
 
         // Subtle grid so an empty canvas still reads as a map surface.
-        val gridColor = GrrColors.Grid
+        val gridColor = colors.lineSolidAlternative
         for (index in 1..3) {
             val y = height * index / 4f
             drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
@@ -650,15 +838,15 @@ public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier
             val projected = project(point)
             if (index == 0) path.moveTo(projected.x, projected.y) else path.lineTo(projected.x, projected.y)
         }
-        drawPath(path, GrrColors.Amber.copy(alpha = 0.18f), style = Stroke(width = 10f, cap = StrokeCap.Round))
-        drawPath(path, GrrColors.Amber, style = Stroke(width = 3f, cap = StrokeCap.Round))
+        drawPath(path, colors.primaryNormal.copy(alpha = 0.18f), style = Stroke(width = 10f, cap = StrokeCap.Round))
+        drawPath(path, colors.primaryNormal, style = Stroke(width = 3f, cap = StrokeCap.Round))
 
         val start = project(points.first())
         val end = project(points.last())
-        drawCircle(GrrColors.Green, radius = 5f, center = start)
-        drawCircle(GrrColors.Background, radius = 2f, center = start)
-        drawCircle(GrrColors.Red, radius = 6f, center = end)
-        drawCircle(GrrColors.Background, radius = 2.5f, center = end)
+        drawCircle(colors.statusPositive, radius = 5f, center = start)
+        drawCircle(colors.backgroundNormalNormal, radius = 2f, center = start)
+        drawCircle(colors.statusNegative, radius = 6f, center = end)
+        drawCircle(colors.backgroundNormalNormal, radius = 2.5f, center = end)
     }
 }
 
@@ -684,10 +872,17 @@ private const val PREVIEW_MONDAY_START: Long = 1_796_029_380_000L
 
 private const val PREVIEW_CAR_NAME: String = "GRANDEUR IG"
 private const val PREVIEW_CAR_ADDRESS: String = "34:1B:2C:0A:11:9E"
+private const val PREVIEW_EARBUD_NAME: String = "무선 이어폰"
+private const val PREVIEW_EARBUD_ADDRESS: String = "A4:5E:60:12:34:56"
 
 private val previewActions: GrrActions = GrrActions()
 
 private val previewVehicle: VehicleProfile = VehicleProfile(name = PREVIEW_CAR_NAME)
+
+private fun previewBondedBluetoothDevices(): List<BondedBluetoothDevice> = listOf(
+    BondedBluetoothDevice(name = PREVIEW_CAR_NAME, address = PREVIEW_CAR_ADDRESS),
+    BondedBluetoothDevice(name = PREVIEW_EARBUD_NAME, address = PREVIEW_EARBUD_ADDRESS),
+)
 
 private fun previewSummary(
     id: String,
@@ -786,6 +981,8 @@ private fun previewControllerState(
     sessions: List<DriveLogSummary> = previewSessions(),
     pendingStopAtMillis: Long? = null,
     message: String? = null,
+    carBluetoothDevices: List<BondedBluetoothDevice> = previewBondedBluetoothDevices(),
+    carBluetoothPermissionGranted: Boolean = true,
 ): ControllerState = ControllerState(
     recorder = recorder,
     carLink = carLink,
@@ -794,6 +991,8 @@ private fun previewControllerState(
     pendingStopAtMillis = pendingStopAtMillis,
     message = message,
     initialized = true,
+    carBluetoothDevices = carBluetoothDevices,
+    carBluetoothPermissionGranted = carBluetoothPermissionGranted,
 )
 
 /**
@@ -949,7 +1148,8 @@ private fun SessionDetailScreenLoadingPreview() {
 @Composable
 private fun HeaderPreview() {
     GrrTheme {
-        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
             Header(carLink = CarLinkStatus.CONNECTED, deviceName = PREVIEW_CAR_NAME)
         }
     }
@@ -959,7 +1159,8 @@ private fun HeaderPreview() {
 @Composable
 private fun RecordingCardPreview() {
     GrrTheme {
-        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
             RecordingCard(
                 state = previewControllerState(
                     recorder = previewRecording(),
@@ -974,11 +1175,14 @@ private fun RecordingCardPreview() {
 @Preview(name = "PulsingDot · 기록 표시", showBackground = true, widthDp = 372)
 @Composable
 private fun PulsingDotPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PulsingDot()
-            Spacer(Modifier.width(8.dp))
-            GrrText("RECORDING", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = GrrColors.Amber)
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingDot()
+                Spacer(Modifier.width(8.dp))
+                GrrText("RECORDING", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.primaryNormal)
+            }
         }
     }
 }
@@ -986,10 +1190,13 @@ private fun PulsingDotPreview() {
 @Preview(name = "GpsBadge · 상태별", showBackground = true, widthDp = 372)
 @Composable
 private fun GpsBadgePreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        GpsState.entries.forEach { state ->
-            GpsBadge(state)
-            Spacer(Modifier.height(6.dp))
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            GpsState.entries.forEach { state ->
+                GpsBadge(state)
+                Spacer(Modifier.height(6.dp))
+            }
         }
     }
 }
@@ -997,13 +1204,16 @@ private fun GpsBadgePreview() {
 @Preview(name = "Metric · 주행 지표", showBackground = true, widthDp = 372)
 @Composable
 private fun MetricPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        Row {
-            Metric("시간", "18:42")
-            Spacer(Modifier.width(26.dp))
-            Metric("거리", "9.8 km")
-            Spacer(Modifier.width(26.dp))
-            Metric("지점", "1,120")
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Row {
+                Metric("시간", "18:42")
+                Spacer(Modifier.width(26.dp))
+                Metric("거리", "9.8 km")
+                Spacer(Modifier.width(26.dp))
+                Metric("지점", "1,120")
+            }
         }
     }
 }
@@ -1012,7 +1222,8 @@ private fun MetricPreview() {
 @Composable
 private fun PrimaryButtonPreview() {
     GrrTheme {
-        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
             PrimaryButton(isRecording = false, onStart = {}, onStop = {})
             Spacer(Modifier.height(12.dp))
             PrimaryButton(isRecording = true, onStart = {}, onStop = {})
@@ -1024,7 +1235,8 @@ private fun PrimaryButtonPreview() {
 @Composable
 private fun MessageBarPreview() {
     GrrTheme {
-        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
             MessageBar(message = "주행 로그를 저장했습니다 · 112개 지점", onDismiss = {})
         }
     }
@@ -1034,8 +1246,101 @@ private fun MessageBarPreview() {
 @Composable
 private fun SettingsCardPreview() {
     GrrTheme {
-        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
             SettingsCard(state = previewControllerState(), actions = previewActions)
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 기기 · 선택됨/목록 펼침", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothSectionSelectedPreview() {
+    val car = previewBondedBluetoothDevices().first()
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                CarBluetoothSection(
+                    state = previewControllerState(
+                        settings = RecorderSettings(
+                            selectedCarBluetoothAddress = car.address,
+                            selectedCarBluetoothName = car.name,
+                        ),
+                    ),
+                    actions = previewActions,
+                    initiallyExpanded = true,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 기기 · 권한 필요", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothSectionPermissionPreview() {
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                CarBluetoothSection(
+                    state = previewControllerState(carBluetoothPermissionGranted = false),
+                    actions = previewActions,
+                    initiallyExpanded = true,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 기기 · 페어링 기기 없음", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothSectionEmptyPreview() {
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                CarBluetoothSection(
+                    state = previewControllerState(carBluetoothDevices = emptyList()),
+                    actions = previewActions,
+                    initiallyExpanded = true,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "페어링된 블루투스 기기 · 선택됨", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothDeviceRowPreview() {
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+        ) {
+            CarBluetoothDeviceRow(
+                device = previewBondedBluetoothDevices().first(),
+                selected = true,
+                onClick = {},
+            )
         }
     }
 }
@@ -1044,10 +1349,11 @@ private fun SettingsCardPreview() {
 @Composable
 private fun ToggleRowPreview() {
     GrrTheme {
+        val colors = DesignSystemTheme.colors
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(GrrColors.Surface, RoundedCornerShape(20.dp))
+                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
                 .padding(horizontal = 18.dp, vertical = 8.dp),
         ) {
             ToggleRow(
@@ -1070,18 +1376,24 @@ private fun ToggleRowPreview() {
 @Preview(name = "EmptySessions · 기록 없음", showBackground = true, widthDp = 372)
 @Composable
 private fun EmptySessionsPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        EmptySessions()
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            EmptySessions()
+        }
     }
 }
 
 @Preview(name = "SessionRow · 최근 주행 목록", showBackground = true, widthDp = 372)
 @Composable
 private fun SessionRowPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        previewSessions().forEach { summary ->
-            SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
-            Spacer(Modifier.height(10.dp))
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            previewSessions().forEach { summary ->
+                SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
+                Spacer(Modifier.height(10.dp))
+            }
         }
     }
 }
@@ -1089,11 +1401,14 @@ private fun SessionRowPreview() {
 @Preview(name = "TriggerBadge · 수동/자동", showBackground = true, widthDp = 372)
 @Composable
 private fun TriggerBadgePreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TriggerBadge(TriggerKind.CAR_BLUETOOTH)
-            Spacer(Modifier.width(8.dp))
-            TriggerBadge(TriggerKind.MANUAL)
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TriggerBadge(TriggerKind.CAR_BLUETOOTH)
+                Spacer(Modifier.width(8.dp))
+                TriggerBadge(TriggerKind.MANUAL)
+            }
         }
     }
 }
@@ -1102,19 +1417,25 @@ private fun TriggerBadgePreview() {
 @Composable
 private fun StatsGridPreview() {
     val log = previewRouteLog()
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        StatsGrid(log = log, summary = log.summary())
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            StatsGrid(log = log, summary = log.summary())
+        }
     }
 }
 
 @Preview(name = "StatCell · 통계 한 칸", showBackground = true, widthDp = 372)
 @Composable
 private fun StatCellPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        Row {
-            StatCell("주행 시간", "18:42", Modifier.weight(1f))
-            StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
-            StatCell("최고 속도", "92 km/h", Modifier.weight(1f))
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            Row {
+                StatCell("주행 시간", "18:42", Modifier.weight(1f))
+                StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
+                StatCell("최고 속도", "92 km/h", Modifier.weight(1f))
+            }
         }
     }
 }
@@ -1122,13 +1443,16 @@ private fun StatCellPreview() {
 @Preview(name = "RouteCanvas · 판교 루프", showBackground = true, widthDp = 372, heightDp = 300)
 @Composable
 private fun RouteCanvasPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        RouteCanvas(
-            samples = previewRouteLog().samples,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .background(GrrColors.Surface, RoundedCornerShape(20.dp)),
-        )
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            RouteCanvas(
+                samples = previewRouteLog().samples,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp)),
+            )
+        }
     }
 }

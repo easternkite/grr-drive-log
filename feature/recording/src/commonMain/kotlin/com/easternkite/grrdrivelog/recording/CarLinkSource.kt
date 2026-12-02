@@ -23,6 +23,21 @@ public data class CarLinkEvent(
     public val atMillis: Long = 0L,
 )
 
+/** A Bluetooth device already paired with this phone, offered in the car picker. */
+public data class BondedBluetoothDevice(
+    public val name: String?,
+    public val address: String,
+)
+
+/** Gives the UI the phone's paired devices and lets the car link re-read the link after a change. */
+public interface CarBluetoothDeviceCatalog {
+    public fun bondedDevices(): List<BondedBluetoothDevice>
+
+    public fun canReadBondedDevices(): Boolean
+
+    public fun onCarSelectionChanged()
+}
+
 /** A stream of car-link changes. Android implementation: BluetoothProfile broadcasts + BLE watch. */
 public interface CarLinkSource {
     public val events: Flow<CarLinkEvent>

@@ -15,11 +15,16 @@ class CarTriggerPolicyTest {
         stopGraceMillis = 45_000L,
         discardShorterThanMillis = 90_000L,
         discardShorterThanMeters = 500.0,
+        selectedCarBluetoothAddress = "AA:BB",
+        selectedCarBluetoothName = "GRANDEUR",
     )
     private val policy = CarTriggerPolicy { settings }
 
-    private fun event(status: CarLinkStatus, name: String? = "GRANDEUR") =
-        CarLinkEvent(status = status, deviceName = name, deviceAddress = "AA:BB", source = "headset")
+    private fun event(
+        status: CarLinkStatus,
+        name: String? = "GRANDEUR",
+        address: String? = "AA:BB",
+    ) = CarLinkEvent(status = status, deviceName = name, deviceAddress = address, source = "headset")
 
     @Test
     fun connectedCarStartsSessionWhenIdle() {
@@ -35,6 +40,40 @@ class CarTriggerPolicyTest {
             TriggerDecision.CancelScheduledStop,
             policy.onCarLink(event(CarLinkStatus.CONNECTED), isRecording = true, nowMillis = 1_000L),
         )
+    }
+
+    @Test
+    fun unrelatedDeviceNeitherStartsNorSchedulesAStop() {
+        assertEquals(
+            TriggerDecision.None,
+            policy.onCarLink(event(CarLinkStatus.CONNECTED, address = "AA:CC"), isRecording = false, nowMillis = 1_000L),
+        )
+        assertEquals(
+            TriggerDecision.None,
+            policy.onCarLink(event(CarLinkStatus.DISCONNECTED, address = "AA:CC"), isRecording = true, nowMillis = 1_000L),
+        )
+    }
+
+    @Test
+    fun noCarSelectionNeverStartsAutomatically() {
+        val unselectedPolicy = CarTriggerPolicy { RecorderSettings() }
+        assertEquals(
+            TriggerDecision.None,
+            unselectedPolicy.onCarLink(event(CarLinkStatus.CONNECTED), isRecording = false, nowMillis = 1_000L),
+        )
+    }
+
+    @Test
+    fun nameOnlySelectionMatchesCaseInsensitively() {
+        val nameOnlyPolicy = CarTriggerPolicy {
+            settings.copy(selectedCarBluetoothAddress = null, selectedCarBluetoothName = "Grandeur")
+        }
+        val decision = nameOnlyPolicy.onCarLink(
+            event(CarLinkStatus.CONNECTED, name = "gRaNdEuR"),
+            isRecording = false,
+            nowMillis = 1_000L,
+        )
+        assertIs<TriggerDecision.StartSession>(decision)
     }
 
     @Test

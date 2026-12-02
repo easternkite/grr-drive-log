@@ -29,6 +29,22 @@ class DriveSessionControllerTest {
         override val events: Flow<CarLinkEvent> = source
     }
 
+    private class FakeCarBluetoothDeviceCatalog(
+        var devices: List<BondedBluetoothDevice> = emptyList(),
+        var permissionGranted: Boolean = true,
+    ) : CarBluetoothDeviceCatalog {
+        var selectionChangedCount: Int = 0
+            private set
+
+        override fun bondedDevices(): List<BondedBluetoothDevice> = devices
+
+        override fun canReadBondedDevices(): Boolean = permissionGranted
+
+        override fun onCarSelectionChanged() {
+            selectionChangedCount += 1
+        }
+    }
+
     private class Clock(var now: Long = 1_796_193_000_000L) : TimeSource {
         override fun nowMillis(): Long = now
     }
@@ -41,9 +57,14 @@ class DriveSessionControllerTest {
         discardShorterThanMeters = 0.0,
         checkpointIntervalMillis = 600_000L,
         minimumSampleIntervalMillis = 0L,
+        selectedCarBluetoothAddress = "AA:BB",
+        selectedCarBluetoothName = "GRANDEUR",
     )
 
-    private inner class Fixture(scope: CoroutineScope) {
+    private inner class Fixture(
+        scope: CoroutineScope,
+        carBluetooth: CarBluetoothDeviceCatalog? = null,
+    ) {
         val gps = FakeGps()
         val carLink = FakeCarLink()
         val store = InMemoryDriveLogStore()
@@ -64,6 +85,7 @@ class DriveSessionControllerTest {
             store = store,
             scope = scope,
             time = clock,
+            carBluetooth = carBluetooth,
         )
     }
 
@@ -124,7 +146,7 @@ class DriveSessionControllerTest {
         fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
         runCurrent()
 
-        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.DISCONNECTED, null, null, "classic"))
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.DISCONNECTED, "GRANDEUR", "AA:BB", "classic"))
         runCurrent()
         advanceTimeBy(10_000L)
         fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
@@ -168,6 +190,34 @@ class DriveSessionControllerTest {
         fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
         runCurrent()
         assertNull(fixture.controller.state.value.recorder.session)
+    }
+
+    @Test
+    fun carBluetoothCatalogRefreshesAndSelectionPersists() = runTest {
+        val device = BondedBluetoothDevice(name = "My Car", address = "11:22:33")
+        val catalog = FakeCarBluetoothDeviceCatalog(devices = listOf(device), permissionGranted = true)
+        val fixture = Fixture(backgroundScope, catalog)
+        fixture.controller.start()
+        runCurrent()
+
+        assertEquals(listOf(device), fixture.controller.state.value.carBluetoothDevices)
+        assertEquals(true, fixture.controller.state.value.carBluetoothPermissionGranted)
+
+        fixture.controller.updateSettings { it.copy(autoStartOnCarBluetooth = false) }
+        fixture.controller.selectCarBluetoothDevice(device)
+        assertEquals("11:22:33", fixture.settingsStore.load().selectedCarBluetoothAddress)
+        assertEquals("My Car", fixture.settingsStore.load().selectedCarBluetoothName)
+        assertEquals(true, fixture.settingsStore.load().autoStartOnCarBluetooth)
+        assertEquals(1, catalog.selectionChangedCount)
+
+        fixture.controller.updateSettings { it.copy(autoStartOnCarBluetooth = false) }
+        fixture.controller.selectCarBluetoothDevice(null)
+        val cleared = fixture.settingsStore.load()
+        assertNull(cleared.selectedCarBluetoothAddress)
+        assertNull(cleared.selectedCarBluetoothName)
+        assertEquals(false, cleared.autoStartOnCarBluetooth)
+        assertEquals(2, catalog.selectionChangedCount)
+        assertEquals(listOf(device), fixture.controller.state.value.carBluetoothDevices)
     }
 
     @Test

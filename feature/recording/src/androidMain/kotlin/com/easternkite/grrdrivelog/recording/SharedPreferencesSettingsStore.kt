@@ -17,6 +17,14 @@ public class SharedPreferencesSettingsStore(
             discardShorterThanMillis = prefs.getLong("discardShorterThanMillis", defaults.discardShorterThanMillis),
             discardShorterThanMeters = prefs.getFloat("discardShorterThanMeters", defaults.discardShorterThanMeters.toFloat()).toDouble(),
             checkpointIntervalMillis = prefs.getLong("checkpointIntervalMillis", defaults.checkpointIntervalMillis),
+            selectedCarBluetoothAddress = prefs.getString(
+                "selectedCarBluetoothAddress",
+                defaults.selectedCarBluetoothAddress,
+            ),
+            selectedCarBluetoothName = prefs.getString(
+                "selectedCarBluetoothName",
+                defaults.selectedCarBluetoothName,
+            ),
             vehicleName = prefs.getString("vehicleName", defaults.vehicleName) ?: defaults.vehicleName,
             markerAsset = prefs.getString("markerAsset", defaults.markerAsset) ?: defaults.markerAsset,
             minimumSampleIntervalMillis = prefs.getLong("minimumSampleIntervalMillis", defaults.minimumSampleIntervalMillis),
@@ -31,6 +39,8 @@ public class SharedPreferencesSettingsStore(
             .putLong("discardShorterThanMillis", settings.discardShorterThanMillis)
             .putFloat("discardShorterThanMeters", settings.discardShorterThanMeters.toFloat())
             .putLong("checkpointIntervalMillis", settings.checkpointIntervalMillis)
+            .putString("selectedCarBluetoothAddress", settings.selectedCarBluetoothAddress)
+            .putString("selectedCarBluetoothName", settings.selectedCarBluetoothName)
             .putString("vehicleName", settings.vehicleName)
             .putString("markerAsset", settings.markerAsset)
             .putLong("minimumSampleIntervalMillis", settings.minimumSampleIntervalMillis)

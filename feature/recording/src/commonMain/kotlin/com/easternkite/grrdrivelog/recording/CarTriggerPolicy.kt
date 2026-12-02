@@ -35,6 +35,11 @@ public class CarTriggerPolicy(
 ) {
     public fun onCarLink(event: CarLinkEvent, isRecording: Boolean, nowMillis: Long): TriggerDecision {
         val current = settings()
+        if (event.status != CarLinkStatus.UNKNOWN &&
+            !current.matchesCarBluetoothDevice(event.deviceAddress, event.deviceName)
+        ) {
+            return TriggerDecision.None
+        }
         return when (event.status) {
             CarLinkStatus.CONNECTED -> when {
                 isRecording && current.autoStopOnCarDisconnect -> TriggerDecision.CancelScheduledStop

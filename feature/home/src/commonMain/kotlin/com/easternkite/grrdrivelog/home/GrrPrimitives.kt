@@ -30,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wanted.android.wanted.design.theme.DesignSystemTheme
 
 /**
  * Text for the Montage-based screens.
@@ -77,6 +78,7 @@ public fun GrrSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = DesignSystemTheme.colors
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 23.dp else 3.dp,
         animationSpec = tween(durationMillis = 180),
@@ -85,7 +87,7 @@ public fun GrrSwitch(
         modifier = modifier
             .size(width = 48.dp, height = 28.dp)
             .background(
-                color = if (checked) GrrColors.Amber else GrrColors.SurfaceHigh,
+                color = if (checked) colors.primaryNormal else colors.fillStrong,
                 shape = RoundedCornerShape(50),
             )
             .clickable { onCheckedChange(!checked) },
@@ -96,7 +98,7 @@ public fun GrrSwitch(
                 .padding(start = thumbOffset)
                 .size(22.dp)
                 .background(
-                    color = if (checked) GrrColors.AmberInk else GrrColors.TextSecondary,
+                    color = if (checked) colors.labelNormal else colors.labelAlternative,
                     shape = CircleShape,
                 ),
         )
@@ -106,43 +108,50 @@ public fun GrrSwitch(
 /** One-pixel rule on the cabin outline token; Material's divider is not part of this UI stack. */
 @Composable
 public fun GrrDivider(modifier: Modifier = Modifier) {
+    val colors = DesignSystemTheme.colors
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(GrrColors.Outline),
+            .background(colors.lineNormalNormal),
     )
 }
 
 @Preview(name = "GrrText · 본문/라벨", showBackground = true, widthDp = 372)
 @Composable
 private fun GrrTextPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
-        GrrText(
-            "GRR",
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 26.sp,
-            color = GrrColors.Amber,
-        )
-        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = GrrColors.TextPrimary)
-        GrrText(
-            "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
-            fontSize = 11.sp,
-            color = GrrColors.TextSecondary,
-        )
-        GrrText("GPS 수신", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = GrrColors.Green)
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
+            GrrText(
+                "GRR",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                color = colors.primaryNormal,
+            )
+            GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = colors.labelNormal)
+            GrrText(
+                "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
+                fontSize = 11.sp,
+                color = colors.labelAlternative,
+            )
+            GrrText("GPS 수신", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.statusPositive)
+        }
     }
 }
 
 @Preview(name = "GrrSwitch · 켜짐/꺼짐", showBackground = true, widthDp = 372)
 @Composable
 private fun GrrSwitchPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Surface).padding(20.dp)) {
-        Row {
-            GrrSwitch(checked = true, onCheckedChange = {})
-            Spacer(Modifier.width(16.dp))
-            GrrSwitch(checked = false, onCheckedChange = {})
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalAlternative).padding(20.dp)) {
+            Row {
+                GrrSwitch(checked = true, onCheckedChange = {})
+                Spacer(Modifier.width(16.dp))
+                GrrSwitch(checked = false, onCheckedChange = {})
+            }
         }
     }
 }
@@ -150,11 +159,14 @@ private fun GrrSwitchPreview() {
 @Preview(name = "GrrDivider · 구분선", showBackground = true, widthDp = 372)
 @Composable
 private fun GrrDividerPreview() {
-    Column(Modifier.fillMaxWidth().background(GrrColors.Surface).padding(20.dp)) {
-        GrrText("차량 블루투스 연결 시 자동 기록", fontSize = 14.sp, color = GrrColors.TextPrimary)
-        Spacer(Modifier.height(12.dp))
-        GrrDivider()
-        Spacer(Modifier.height(12.dp))
-        GrrText("연결이 끊기면 자동 종료", fontSize = 14.sp, color = GrrColors.TextPrimary)
+    GrrTheme {
+        val colors = DesignSystemTheme.colors
+        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalAlternative).padding(20.dp)) {
+            GrrText("차량 블루투스 연결 시 자동 기록", fontSize = 14.sp, color = colors.labelNormal)
+            Spacer(Modifier.height(12.dp))
+            GrrDivider()
+            Spacer(Modifier.height(12.dp))
+            GrrText("연결이 끊기면 자동 종료", fontSize = 14.sp, color = colors.labelNormal)
+        }
     }
 }

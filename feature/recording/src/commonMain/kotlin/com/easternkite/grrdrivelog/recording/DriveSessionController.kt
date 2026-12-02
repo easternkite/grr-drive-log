@@ -22,6 +22,8 @@ public data class ControllerState(
     public val pendingStopAtMillis: Long? = null,
     public val message: String? = null,
     public val initialized: Boolean = false,
+    public val carBluetoothDevices: List<BondedBluetoothDevice> = emptyList(),
+    public val carBluetoothPermissionGranted: Boolean = true,
 )
 
 /**
@@ -38,6 +40,7 @@ public class DriveSessionController(
     private val store: DriveLogStore,
     private val scope: CoroutineScope,
     private val time: TimeSource,
+    private val carBluetooth: CarBluetoothDeviceCatalog? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -54,6 +57,7 @@ public class DriveSessionController(
             mutableState.update { it.copy(settings = loaded, sessions = store.list(), initialized = true) }
             launch { recorder.snapshot.collect { snapshot -> mutableState.update { it.copy(recorder = snapshot) } } }
             launch { carLink.events.collect { event -> onCarLink(event) } }
+            refreshCarBluetoothDevices()
         }
     }
 
@@ -88,6 +92,32 @@ public class DriveSessionController(
         val updated = transform(mutableState.value.settings)
         settingsStore.save(updated)
         mutableState.update { it.copy(settings = updated) }
+    }
+
+    /** Refreshes the paired-device picker state when a catalog is available. */
+    public fun refreshCarBluetoothDevices() {
+        val catalog = carBluetooth ?: return
+        val devices = catalog.bondedDevices()
+        val permissionGranted = catalog.canReadBondedDevices()
+        mutableState.update {
+            it.copy(
+                carBluetoothDevices = devices,
+                carBluetoothPermissionGranted = permissionGranted,
+            )
+        }
+    }
+
+    /** Persists the selected car device, then refreshes the platform link and picker state. */
+    public suspend fun selectCarBluetoothDevice(device: BondedBluetoothDevice?) {
+        updateSettings { current ->
+            current.copy(
+                selectedCarBluetoothAddress = device?.address,
+                selectedCarBluetoothName = device?.name,
+                autoStartOnCarBluetooth = if (device == null) current.autoStartOnCarBluetooth else true,
+            )
+        }
+        carBluetooth?.onCarSelectionChanged()
+        refreshCarBluetoothDevices()
     }
 
     public suspend fun refreshSessions() {

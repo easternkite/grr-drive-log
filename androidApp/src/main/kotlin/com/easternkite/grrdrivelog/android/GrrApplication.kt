@@ -73,7 +73,14 @@ class GrrApplication : Application() {
                     settings = { settings.value },
                 )
             }
-            single { AndroidCarLinkSource(this@GrrApplication, get<BluetoothPlugin>(), appScope) }
+            single {
+                AndroidCarLinkSource(
+                    this@GrrApplication,
+                    get<BluetoothPlugin>(),
+                    appScope,
+                    selection = { settings.value },
+                )
+            }
             single {
                 DriveSessionController(
                     recorder = get<DriveRecorder>(),
@@ -82,6 +89,7 @@ class GrrApplication : Application() {
                     store = get<DriveLogStore>(),
                     scope = appScope,
                     time = get<TimeSource>(),
+                    carBluetooth = get<AndroidCarLinkSource>(),
                 )
             }
         }
