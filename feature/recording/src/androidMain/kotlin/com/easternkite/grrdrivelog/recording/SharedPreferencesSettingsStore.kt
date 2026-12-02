@@ -9,7 +9,14 @@ public class SharedPreferencesSettingsStore(
     private val preferences = context.getSharedPreferences("recorder-settings", Context.MODE_PRIVATE)
     private val defaults = RecorderSettings()
 
-    override suspend fun load(): RecorderSettings = preferences.let { prefs ->
+    /**
+     * Reads the settings synchronously.
+     *
+     * The composition root seeds the car-link selection with this before Koin starts, because a
+     * Bluetooth broadcast can wake the process and be delivered before the controller's coroutine has
+     * loaded the settings; an unseeded selection would drop that first event.
+     */
+    public fun loadNow(): RecorderSettings = preferences.let { prefs ->
         RecorderSettings(
             autoStartOnCarBluetooth = prefs.getBoolean("autoStart", defaults.autoStartOnCarBluetooth),
             autoStopOnCarDisconnect = prefs.getBoolean("autoStop", defaults.autoStopOnCarDisconnect),
@@ -30,6 +37,8 @@ public class SharedPreferencesSettingsStore(
             minimumSampleIntervalMillis = prefs.getLong("minimumSampleIntervalMillis", defaults.minimumSampleIntervalMillis),
         )
     }
+
+    override suspend fun load(): RecorderSettings = loadNow()
 
     override suspend fun save(settings: RecorderSettings) {
         preferences.edit()

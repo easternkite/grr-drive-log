@@ -52,10 +52,15 @@ class GrrApplication : Application() {
         initializeWeftBluetooth(this)
 
         appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // A Bluetooth broadcast can reach CarLinkReceiver before the controller's coroutine has loaded
+        // the settings. Seed the flow synchronously so the first event is matched against the stored
+        // car selection instead of being dropped.
+        val settingsStore = SharedPreferencesSettingsStore(this)
+        settings.value = settingsStore.loadNow()
         val module = module {
             single<TimeSource> { TimeSource { System.currentTimeMillis() } }
             single<DriveLogStore> { FileDriveLogStore(this@GrrApplication) }
-            single<RecorderSettingsStore> { SharedPreferencesSettingsStore(this@GrrApplication) }
+            single<RecorderSettingsStore> { settingsStore }
             single {
                 Weft {
                     install(Gps)
