@@ -7,6 +7,7 @@ koin = "4.2.2"
 serialization = "1.11.0"
 activity = "1.13.0"
 weft = "0.1.0-SNAPSHOT"
+montage = "0.0.12"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -17,7 +18,7 @@ weft-gradle-plugin = { module = "run.thespot.weft:weft-gradle-plugin", version.r
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
-compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
+montage = { module = "run.thespot.montage:montage-kmp", version.ref = "montage" }
 
 weft-core = { module = "run.thespot.weft:weft-core", version.ref = "weft" }
 weft-gps = { module = "run.thespot.weft:weft-gps", version.ref = "weft" }
