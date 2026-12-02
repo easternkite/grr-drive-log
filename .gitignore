@@ -5,6 +5,7 @@ local.properties
 *.iml
 .DS_Store
 kotlin-js-store/
+.kotlin/
 node_modules/
 overlay/out/
 overlay/.tmp/
