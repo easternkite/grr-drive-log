@@ -28,6 +28,8 @@ plain Kotlin with injected time, scope and stores; only the Bluetooth/Android pl
   and Weft's BLE scan, filtered to the selected device.
 - `RecorderSettingsStore` (with `InMemoryRecorderSettingsStore`) and `TimeSource` are the seams that
   make the controller testable.
+- `GpsSampleFilter` rejects fixes with poor reported accuracy or implausible jumps, exempts jumps
+  after long GPS gaps, and accepts a new anchor after repeated rejected jumps.
 
 ## Dependencies and hierarchy
 
@@ -45,6 +47,9 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   session. The trigger policy enforces this a second time under the Android source filter.
 - Automatic sessions are discarded when they are shorter than `discardShorterThanMillis` or moved less
   than `discardShorterThanMeters`; manual sessions are always kept.
+- `DriveRecorder` filters fixes before appending them; missing accuracy passes, while an accuracy
+  above `maxAccuracyMeters` or an implausible short-gap jump is dropped. Repeated jumps re-anchor,
+  and long gaps are recorded without spike checking.
 - Clearing the car selection must also stop the BLE watch, so a parked car cannot keep a session
   alive through a stale advertisement.
 - Keep the module's declared dependencies inside the Weft allowlist; a new library needs a harness

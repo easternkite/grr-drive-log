@@ -20,7 +20,7 @@ ios_implementation: kotlin-first (no iOS target in this iteration)
 | --- | --- |
 | `:androidApp` | `com.android.application` shell: `MainActivity`, `DriveSessionService` (location FGS), `CarLinkReceiver`, `GrrApplication` composition root, `FileProvider` sharing. |
 | `:core:drivelog` | Schema v1 models, JSON codec and validation, haversine/bearing/track statistics, session ids, `DriveLogStore` contract and in-memory implementation. No Android types. |
-| `:feature:recording` | `DriveRecorder` (Weft GPS → samples → checkpoints), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
+| `:feature:recording` | `DriveRecorder` (Weft GPS → filtered samples → checkpoints), `GpsSampleFilter` (accuracy cut, implausible-jump cut, re-anchor after relocation), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
 | `:feature:home` | Compose Multiplatform UI on Montage: `GrrApp`, recording card, settings with the car Bluetooth picker, session list, session detail with route canvas, formatting helpers, `GrrTheme` (Montage dark theme, no local palette), `GrrPrimitives` (text/toggle/divider). |
 | `build-logic` | Included build with `weft.kmp-library`, `weft.compose`, `weft.android-app` conventions; enables `run.thespot.weft.verify` with the dependency allowlist in every module. |
 
@@ -74,8 +74,8 @@ the placeholder view instead of the screen. Neither ships in a release build.
 
 ## Verification
 
-Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `ed02008`) after the car Bluetooth picker,
-Montage token pass and module landmarks:
+Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `ed02008`) after the GPS error filters,
+the car Bluetooth picker, Montage token pass and module landmarks:
 
 - `./gradlew check` → BUILD SUCCESSFUL, 0 failed tasks. It runs `verifyWeftAgents`, `verifyWeftPlugins`,
   `verifyWeftDependencies`, the host tests and `:androidApp:lintDebug` in one pass.
@@ -85,11 +85,12 @@ Montage token pass and module landmarks:
 - `verifyWeftDependencies` → 14 / 3 / 9 / 7 declared dependencies accepted for androidApp, core,
   home and recording, no `allowedDependencies` exception.
 - `./gradlew :androidApp:assembleDebug` → APK built.
-- Host tests: `:core:drivelog` 18 tests and `:feature:recording` 30 tests, 0 failures (the UI module has
-  no host tests).
+- Host tests: `:core:drivelog` 20 tests and `:feature:recording` 41 tests, 0 failures (the UI module has
+  no host tests). The recording suite includes `GpsSampleFilterTest` and the accuracy, spike, tunnel-gap,
+  re-anchor and stationary-jitter cases in `DriveRecorderTest`.
 - `./gradlew :androidApp:lintDebug` → passes; 0 errors, 16 warnings (newer-version notices, one API-31
   manifest attribute).
-- Debug APK: 53 MB compressed / 118 MB uncompressed; Montage contributes ~16 MB, mostly the four
+- Debug APK: 51 MB compressed; Montage contributes ~16 MB, mostly the four
   Pretendard weights it packages as both Compose resources and Android font resources. Release builds
   shrink unused resources.
 - `grep -rn "androidx.compose.material\|org.jetbrains.compose.material"` over `androidApp`, `feature`,

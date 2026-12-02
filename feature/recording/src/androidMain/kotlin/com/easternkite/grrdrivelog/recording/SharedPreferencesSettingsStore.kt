@@ -35,6 +35,9 @@ public class SharedPreferencesSettingsStore(
             vehicleName = prefs.getString("vehicleName", defaults.vehicleName) ?: defaults.vehicleName,
             markerAsset = prefs.getString("markerAsset", defaults.markerAsset) ?: defaults.markerAsset,
             minimumSampleIntervalMillis = prefs.getLong("minimumSampleIntervalMillis", defaults.minimumSampleIntervalMillis),
+            maxAccuracyMeters = prefs.getFloat("maxAccuracyMeters", defaults.maxAccuracyMeters.toFloat()).toDouble(),
+            maxPlausibleSpeedKph = prefs.getFloat("maxPlausibleSpeedKph", defaults.maxPlausibleSpeedKph.toFloat()).toDouble(),
+            maxJumpCheckGapMillis = prefs.getLong("maxJumpCheckGapMillis", defaults.maxJumpCheckGapMillis),
         )
     }
 
@@ -53,6 +56,9 @@ public class SharedPreferencesSettingsStore(
             .putString("vehicleName", settings.vehicleName)
             .putString("markerAsset", settings.markerAsset)
             .putLong("minimumSampleIntervalMillis", settings.minimumSampleIntervalMillis)
+            .putFloat("maxAccuracyMeters", settings.maxAccuracyMeters.toFloat())
+            .putFloat("maxPlausibleSpeedKph", settings.maxPlausibleSpeedKph.toFloat())
+            .putLong("maxJumpCheckGapMillis", settings.maxJumpCheckGapMillis)
             .apply()
     }
 }

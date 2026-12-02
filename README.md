@@ -29,8 +29,8 @@ export JAVA_HOME=/workspace/.toolchains/jdk17
 export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
-./gradlew :core:drivelog:testAndroidHostTest            # log schema, track math (18 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, trigger policy (21 tests)
+./gradlew :core:drivelog:testAndroidHostTest            # log schema, track math (20 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy (41 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
@@ -42,6 +42,10 @@ Weft plugin/dependency verification passed for all four modules.
 
 - **Recording** — `DriveRecorder` subscribes to `weft-gps`, keeps one ordered sample list, checkpoints
   every 15 s so a crash does not lose the drive, and writes a versioned JSON file on stop.
+- **GPS filtering** — a fix whose reported accuracy is worse than 50 m is not recorded, a fix that
+  implies a jump faster than 300 km/h from the last kept one is treated as a spike, and gaps longer
+  than 30 s (a tunnel) are kept without a spike check. While the car is stopped, jitter inside the GPS
+  accuracy radius no longer adds distance.
 - **Automatic trigger** — a car Bluetooth link starts a session; a disconnect schedules a stop after a
   45 s grace period, and reconnecting inside that window cancels it. Sessions shorter than 90 s or
   500 m are discarded as false triggers (manual sessions are always kept).

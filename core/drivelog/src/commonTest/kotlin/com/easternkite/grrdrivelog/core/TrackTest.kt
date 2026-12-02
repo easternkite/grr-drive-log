@@ -39,6 +39,29 @@ class TrackTest {
     }
 
     @Test
+    fun stationaryJitterAddsNoDistance() {
+        val samples = (0 until 20).map { index ->
+            val latitude = if (index % 2 == 0) 37.500044 else 37.499956
+            sample(index * 1_000L, latitude, 127.0000, kph = 0.0)
+        }
+
+        val track = TrackDistance.of(samples)
+
+        assertEquals(0.0, track.totalMeters, absoluteTolerance = 0.001)
+        assertTrue(track.cumulativeMeters.all { it == 0.0 })
+    }
+
+    @Test
+    fun movingLegKeepsDistance() {
+        val previous = sample(0, 37.5000, 127.0000, kph = 40.0)
+        val current = sample(1_000, 37.5010, 127.0000, kph = 40.0)
+
+        val distance = legDistanceMeters(previous, current)
+
+        assertTrue(distance > 100.0, "distance $distance")
+    }
+
+    @Test
     fun statsComputeDistanceDurationAndSpeeds() {
         val samples = listOf(
             sample(0, 37.5000, 127.0000, kph = 0.0),

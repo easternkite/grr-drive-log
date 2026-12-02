@@ -24,6 +24,12 @@ public data class RecorderSettings(
     public val markerAsset: String = "grandeur-ig-marker-black-v2.png",
     /** GPS samples closer together than this are dropped to keep files small. */
     public val minimumSampleIntervalMillis: Long = 500L,
+    /** Fixes whose reported horizontal accuracy is worse than this are dropped. */
+    public val maxAccuracyMeters: Double = 50.0,
+    /** A fix that implies a faster jump than this from the last kept fix is a spike and is dropped. */
+    public val maxPlausibleSpeedKph: Double = 300.0,
+    /** Jumps spanning a longer gap than this (tunnel, lost fix) are not spike-checked. */
+    public val maxJumpCheckGapMillis: Long = 30_000L,
 ) {
     /** True when [deviceAddress]/[deviceName] is the car the user picked. No selection means no car. */
     public fun matchesCarBluetoothDevice(deviceAddress: String?, deviceName: String?): Boolean {

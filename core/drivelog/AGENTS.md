@@ -19,8 +19,9 @@ contract between the app and the overlay rather than an internal detail of the U
   implementation lives in `:feature:recording`, this module ships `InMemoryDriveLogStore` for tests
   and previews.
 - `DriveLog.stats()` and `DriveLog.summary()` derive the numbers the list and detail screens show.
-- `TrackDistance.of(samples, gapMillis)` and `DriveStats.Companion.of(...)` implement the rules for
-  what counts as movement and how a gap in GPS samples is handled.
+- `legDistanceMeters(previous, current)` applies the stationary drift rule using reported speed and
+  the GPS accuracy radius; `TrackDistance.of(samples, gapMillis)` uses it while keeping gap counting
+  independent. `DriveStats.Companion.of(...)` derives the session statistics.
 - `SessionIds.newSessionId(...)` produces ids in the `yyyyMMddTHHmmss-xxxx` form used as file names.
 
 ## Dependencies and hierarchy

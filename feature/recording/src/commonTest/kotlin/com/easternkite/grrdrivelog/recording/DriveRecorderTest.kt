@@ -49,14 +49,15 @@ class DriveRecorderTest {
         offsetMillis: Long,
         lat: Double = 37.5000,
         lon: Double = 127.0000,
-        speedMetersPerSecond: Double = 20.0,
+        speedMetersPerSecond: Double = 40.0 / 3.6,
+        accuracyMeters: Double? = 3.0,
     ) = GpsLocation(
         latitude = lat,
         longitude = lon,
         speedMetersPerSecond = speedMetersPerSecond,
         bearingDegrees = 90.0,
         altitudeMeters = 30.0,
-        horizontalAccuracyMeters = 3.0,
+        horizontalAccuracyMeters = accuracyMeters,
         timestampMillis = clock.now + offsetMillis,
     )
 
@@ -86,14 +87,14 @@ class DriveRecorderTest {
         runCurrent()
 
         gps.source.emit(location(clock, 0, lat = 37.5000))
-        gps.source.emit(location(clock, 1_000, lat = 37.5010))
-        gps.source.emit(location(clock, 2_000, lat = 37.5020))
+        gps.source.emit(location(clock, 1_000, lat = 37.5001))
+        gps.source.emit(location(clock, 2_000, lat = 37.5002))
         runCurrent()
 
         val active = assertNotNull(recorder.snapshot.value.session)
         assertEquals(3, active.sampleCount)
-        assertEquals(20.0 * 3.6, active.speedKph!!, absoluteTolerance = 0.001)
-        assertTrue(active.distanceMeters > 200.0, "distance ${active.distanceMeters}")
+        assertEquals(40.0, active.speedKph!!, absoluteTolerance = 0.001)
+        assertTrue(active.distanceMeters > 20.0, "distance ${active.distanceMeters}")
 
         clock.now += 2_000
         val finished = assertNotNull(recorder.stop())
@@ -197,6 +198,135 @@ class DriveRecorderTest {
         assertTrue(recorder.start(TriggerInfo(TriggerKind.MANUAL)))
         runCurrent()
         assertFalse(recorder.start(TriggerInfo(TriggerKind.MANUAL)))
+        recorder.stop()
+    }
+
+    @Test
+    fun dropsLowAccuracyFix() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val store = InMemoryDriveLogStore()
+        val recorder = recorder(backgroundScope, gps, store, clock, RecorderSettings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, accuracyMeters = 3.0))
+        gps.source.emit(location(clock, 1_000, lat = 37.5001, accuracyMeters = 80.0))
+        runCurrent()
+
+        assertEquals(1, recorder.snapshot.value.session?.sampleCount)
+        clock.now += 1_000
+        recorder.stop()
+    }
+
+    @Test
+    fun keepsFixWithoutAccuracy() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, RecorderSettings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, accuracyMeters = null))
+        runCurrent()
+
+        assertEquals(1, recorder.snapshot.value.session?.sampleCount)
+        clock.now += 1_000
+        recorder.stop()
+    }
+
+    @Test
+    fun dropsImplausibleJump() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        gps.source.emit(location(clock, 1_000, lat = 37.5100))
+        gps.source.emit(location(clock, 2_000, lat = 37.5001))
+        runCurrent()
+
+        assertEquals(2, recorder.snapshot.value.session?.sampleCount)
+        clock.now += 2_000
+        recorder.stop()
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(listOf(0L, 2_000L), saved.samples.map { it.offsetMillis })
+    }
+
+    @Test
+    fun replacesAnchorAfterRepeatedJumps() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, lat = 37.5000))
+        gps.source.emit(location(clock, 1_000, lat = 37.5100))
+        gps.source.emit(location(clock, 2_000, lat = 37.5101))
+        gps.source.emit(location(clock, 3_000, lat = 37.5102))
+        gps.source.emit(location(clock, 4_000, lat = 37.5103))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(2, active.sampleCount)
+        assertEquals(0.0, active.distanceMeters)
+        clock.now += 4_000
+        recorder.stop()
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(4_000L, saved.samples.last().offsetMillis)
+    }
+
+    @Test
+    fun recoversAfterTunnelGap() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        gps.source.emit(location(clock, 60_000, lat = 37.5180))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(2, active.sampleCount)
+        assertTrue(active.distanceMeters > 1_900.0, "distance ${active.distanceMeters}")
+        clock.now += 60_000
+        recorder.stop()
+    }
+
+    @Test
+    fun stationaryJitterDoesNotInflateDistance() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, InMemoryDriveLogStore(), clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        repeat(20) { index ->
+            val latitude = if (index % 2 == 0) 37.500044 else 37.499956
+            gps.source.emit(
+                location(
+                    clock,
+                    offsetMillis = index * 1_000L,
+                    lat = latitude,
+                    speedMetersPerSecond = 0.0,
+                ),
+            )
+        }
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(20, active.sampleCount)
+        assertTrue(active.distanceMeters < 0.001, "distance ${active.distanceMeters}")
+        clock.now += 19_000
         recorder.stop()
     }
 }

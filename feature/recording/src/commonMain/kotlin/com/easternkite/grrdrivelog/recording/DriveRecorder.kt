@@ -8,7 +8,7 @@ import com.easternkite.grrdrivelog.core.SessionMeta
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import com.easternkite.grrdrivelog.core.VehicleProfile
-import com.easternkite.grrdrivelog.core.haversineMeters
+import com.easternkite.grrdrivelog.core.legDistanceMeters
 import com.easternkite.grrdrivelog.core.newSessionId
 import com.easternkite.grrdrivelog.core.stats
 import run.thespot.weft.sensor.gps.GpsException
@@ -92,6 +92,7 @@ public class DriveRecorder(
     private var gpsJob: Job? = null
     private var checkpointJob: Job? = null
     private var distanceMeters: Double = 0.0
+    private var gpsSampleFilter: GpsSampleFilter? = null
 
     /** Starts a new session unless one is already running. */
     public fun start(trigger: TriggerInfo): Boolean {
@@ -99,6 +100,11 @@ public class DriveRecorder(
         val now = time.nowMillis()
         val id = sessionIdFactory(now)
         val config = settings()
+        gpsSampleFilter = GpsSampleFilter(
+            maxAccuracyMeters = config.maxAccuracyMeters,
+            maxPlausibleSpeedKph = config.maxPlausibleSpeedKph,
+            maxJumpCheckGapMillis = config.maxJumpCheckGapMillis,
+        ).also { it.reset() }
         current = SessionMeta(
             id = id,
             startedAtMillis = now,
@@ -150,6 +156,8 @@ public class DriveRecorder(
         current = null
         samples.clear()
         distanceMeters = 0.0
+        gpsSampleFilter?.reset()
+        gpsSampleFilter = null
         mutableSnapshot.value = RecorderSnapshot.Idle.copy(
             lastDiscardReason = reason,
             lastSavedId = if (keep) meta.id else null,
@@ -179,10 +187,18 @@ public class DriveRecorder(
                     altitudeMeters = location.altitudeMeters,
                     accuracyMeters = location.horizontalAccuracyMeters,
                 )
-                samples += sample
-                if (last != null) {
-                    distanceMeters += haversineMeters(last.lat, last.lon, sample.lat, sample.lon)
+                val filter = gpsSampleFilter ?: return@collect
+                when (filter.decide(sample, last)) {
+                    GpsSampleDecision.Keep -> {
+                        samples += sample
+                        if (last != null) {
+                            distanceMeters += legDistanceMeters(last, sample)
+                        }
+                    }
+                    GpsSampleDecision.Reanchor -> samples += sample
+                    is GpsSampleDecision.Drop -> return@collect
                 }
+
                 mutableSnapshot.update { snapshot ->
                     val session = snapshot.session ?: return@update snapshot
                     snapshot.copy(
