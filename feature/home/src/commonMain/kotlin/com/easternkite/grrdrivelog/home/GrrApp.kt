@@ -23,12 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +49,13 @@ import com.easternkite.grrdrivelog.core.stats
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
 import com.easternkite.grrdrivelog.recording.GpsState
+import com.wanted.android.wanted.design.actions.button.WantedOutlinedButton
+import com.wanted.android.wanted.design.actions.button.WantedSolidButton
+import com.wanted.android.wanted.design.actions.button.config.WantedButtonDefaults
+import com.wanted.android.wanted.design.actions.button.textbutton.WantedTextButton
+import com.wanted.android.wanted.design.util.ButtonSize
+import com.wanted.android.wanted.design.util.ButtonType
+import com.wanted.android.wanted.design.util.ButtonVariant
 
 /** Callbacks the app shell provides to the shared UI. */
 public data class GrrActions(
@@ -119,11 +120,13 @@ private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrA
         SettingsCard(state = state, actions = actions)
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("최근 주행", style = MaterialTheme.typography.titleMedium, color = GrrColors.TextPrimary)
+            GrrText("최근 주행", style = grrType().sectionTitle, color = GrrColors.TextPrimary)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = actions.onRefresh) {
-                Text("새로고침", color = GrrColors.TextSecondary, fontSize = 12.sp)
-            }
+            WantedTextButton(
+                text = "새로고침",
+                size = ButtonSize.SMALL,
+                onClick = actions.onRefresh,
+            )
         }
         Spacer(Modifier.height(4.dp))
         if (state.sessions.isEmpty()) {
@@ -150,14 +153,14 @@ private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrA
 private fun Header(carLink: CarLinkStatus, deviceName: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column {
-            Text(
+            GrrText(
                 "GRR",
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 26.sp,
                 color = GrrColors.Amber,
             )
-            Text(
+            GrrText(
                 "DRIVE LOG",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
@@ -179,7 +182,7 @@ private fun Header(carLink: CarLinkStatus, deviceName: String?) {
             }
             Box(Modifier.size(7.dp).background(color, CircleShape))
             Spacer(Modifier.width(7.dp))
-            Text(label, fontSize = 11.sp, color = GrrColors.TextSecondary, maxLines = 1)
+            GrrText(label, fontSize = 11.sp, color = GrrColors.TextSecondary, maxLines = 1)
         }
     }
 }
@@ -206,7 +209,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
             if (recording) {
                 PulsingDot()
                 Spacer(Modifier.width(8.dp))
-                Text(
+                GrrText(
                     "RECORDING",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -214,7 +217,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                     color = GrrColors.Amber,
                 )
             } else {
-                Text(
+                GrrText(
                     "STANDBY",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -227,13 +230,13 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(
+            GrrText(
                 formatSpeedReadout(session?.speedKph),
-                style = MaterialTheme.typography.displayLarge,
+                style = grrType().speedReadout,
                 color = if (recording) GrrColors.TextPrimary else GrrColors.Outline,
             )
             Spacer(Modifier.width(8.dp))
-            Text(
+            GrrText(
                 "km/h",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
@@ -251,7 +254,7 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
         }
         if (state.pendingStopAtMillis != null) {
             Spacer(Modifier.height(10.dp))
-            Text(
+            GrrText(
                 "차량 연결이 끊겨 잠시 후 자동 종료합니다",
                 fontSize = 12.sp,
                 color = GrrColors.Amber,
@@ -259,11 +262,11 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
         }
         state.recorder.gpsMessage?.takeIf { state.recorder.gpsState != GpsState.LIVE }?.let { message ->
             Spacer(Modifier.height(10.dp))
-            Text(message, fontSize = 11.sp, color = GrrColors.TextSecondary)
+            GrrText(message, fontSize = 11.sp, color = GrrColors.TextSecondary)
         }
         state.recorder.lastDiscardReason?.let { reason ->
             Spacer(Modifier.height(10.dp))
-            Text(
+            GrrText(
                 when (reason) {
                     com.easternkite.grrdrivelog.recording.DiscardReason.TOO_SHORT -> "짧은 세션은 저장하지 않았습니다"
                     com.easternkite.grrdrivelog.recording.DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
@@ -296,15 +299,15 @@ private fun GpsBadge(state: GpsState) {
         GpsState.UNAVAILABLE -> "위치 사용 불가" to GrrColors.Red
         GpsState.ERROR -> "GPS 오류" to GrrColors.Red
     }
-    Text(label, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = color)
+    GrrText(label, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = color)
 }
 
 @Composable
 private fun Metric(label: String, value: String) {
     Column {
-        Text(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
+        GrrText(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
         Spacer(Modifier.height(2.dp))
-        Text(
+        GrrText(
             value,
             fontFamily = FontFamily.Monospace,
             fontSize = 17.sp,
@@ -316,18 +319,23 @@ private fun Metric(label: String, value: String) {
 @Composable
 private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
     val label = if (isRecording) "기록 정지" else "주행 기록 시작"
-    val background = if (isRecording) GrrColors.SurfaceHigh else GrrColors.Amber
-    val foreground = if (isRecording) GrrColors.TextPrimary else Color(0xFF1A1206)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .background(background, RoundedCornerShape(18.dp))
-            .clickable { if (isRecording) onStop() else onStart() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = foreground)
-    }
+    val type = if (isRecording) ButtonType.ASSISTIVE else ButtonType.PRIMARY
+    WantedSolidButton(
+        text = label,
+        modifier = Modifier.fillMaxWidth(),
+        type = type,
+        size = ButtonSize.LARGE,
+        onClick = { if (isRecording) onStop() else onStart() },
+        buttonDefault = WantedButtonDefaults.getDefault(
+            variant = ButtonVariant.SOLID,
+            type = type,
+            size = ButtonSize.LARGE,
+        ).copy(
+            backgroundColor = if (isRecording) GrrColors.SurfaceHigh else GrrColors.Amber,
+            contentColor = if (isRecording) GrrColors.TextPrimary else GrrColors.AmberInk,
+            borderShape = RoundedCornerShape(18.dp),
+        ),
+    )
 }
 
 @Composable
@@ -339,8 +347,12 @@ private fun MessageBar(message: String, onDismiss: () -> Unit) {
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(message, fontSize = 12.sp, color = GrrColors.TextSecondary, modifier = Modifier.weight(1f))
-        TextButton(onClick = onDismiss) { Text("확인", fontSize = 12.sp, color = GrrColors.Amber) }
+        GrrText(message, fontSize = 12.sp, color = GrrColors.TextSecondary, modifier = Modifier.weight(1f))
+        WantedTextButton(
+            text = "확인",
+            size = ButtonSize.SMALL,
+            onClick = onDismiss,
+        )
     }
 }
 
@@ -358,7 +370,7 @@ private fun SettingsCard(state: ControllerState, actions: GrrActions) {
             checked = state.settings.autoStartOnCarBluetooth,
             onCheckedChange = actions.onToggleAutoStart,
         )
-        HorizontalDivider(color = GrrColors.Outline, thickness = 1.dp)
+        GrrDivider()
         ToggleRow(
             title = "연결이 끊기면 자동 종료",
             subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
@@ -383,20 +395,13 @@ private fun ToggleRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, color = GrrColors.TextPrimary)
+            GrrText(title, fontSize = 14.sp, color = GrrColors.TextPrimary)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 11.sp, color = GrrColors.TextSecondary)
+            GrrText(subtitle, fontSize = 11.sp, color = GrrColors.TextSecondary)
         }
-        Switch(
+        GrrSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF1A1206),
-                checkedTrackColor = GrrColors.Amber,
-                uncheckedThumbColor = GrrColors.TextSecondary,
-                uncheckedTrackColor = GrrColors.SurfaceHigh,
-                uncheckedBorderColor = GrrColors.Outline,
-            ),
         )
     }
 }
@@ -410,9 +415,9 @@ private fun EmptySessions() {
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("아직 기록이 없습니다", fontSize = 14.sp, color = GrrColors.TextPrimary)
+        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = GrrColors.TextPrimary)
         Spacer(Modifier.height(4.dp))
-        Text(
+        GrrText(
             "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
             fontSize = 11.sp,
             color = GrrColors.TextSecondary,
@@ -433,7 +438,7 @@ private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: ()
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
+                GrrText(
                     formatSessionDate(summary.startedAtMillis, offsetMillis),
                     fontSize = 14.sp,
                     color = GrrColors.TextPrimary,
@@ -442,20 +447,20 @@ private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: ()
                 TriggerBadge(summary.trigger)
             }
             Spacer(Modifier.height(6.dp))
-            Text(
+            GrrText(
                 "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} · ${formatDuration(summary.stats.durationMillis)} · ${formatDistance(summary.stats.distanceMeters)}",
                 fontSize = 11.sp,
                 color = GrrColors.TextSecondary,
             )
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(
+            GrrText(
                 formatSpeed(summary.stats.maxSpeedKph),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 16.sp,
                 color = GrrColors.TextPrimary,
             )
-            Text("최고 km/h", fontSize = 9.sp, color = GrrColors.TextSecondary)
+            GrrText("최고 km/h", fontSize = 9.sp, color = GrrColors.TextSecondary)
         }
     }
 }
@@ -466,7 +471,7 @@ private fun TriggerBadge(trigger: TriggerKind) {
         TriggerKind.CAR_BLUETOOTH -> "자동" to GrrColors.Green
         TriggerKind.MANUAL -> "수동" to GrrColors.TextSecondary
     }
-    Text(
+    GrrText(
         label,
         fontSize = 9.sp,
         color = color,
@@ -491,19 +496,22 @@ private fun SessionDetailScreen(
     ) {
         Spacer(Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = actions.onCloseSession) {
-                Text("← 목록", color = GrrColors.TextSecondary, fontSize = 13.sp)
-            }
+            WantedTextButton(
+                text = "← 목록",
+                size = ButtonSize.SMALL,
+                color = ButtonType.ASSISTIVE,
+                onClick = actions.onCloseSession,
+            )
             Spacer(Modifier.weight(1f))
             TriggerBadge(summary.trigger)
         }
         Spacer(Modifier.height(8.dp))
-        Text(
+        GrrText(
             formatSessionDate(summary.startedAtMillis, offsetMillis),
-            style = MaterialTheme.typography.headlineSmall,
+            style = grrType().screenTitle,
             color = GrrColors.TextPrimary,
         )
-        Text(
+        GrrText(
             "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
             fontSize = 12.sp,
             color = GrrColors.TextSecondary,
@@ -520,26 +528,38 @@ private fun SessionDetailScreen(
         StatsGrid(log = log, summary = summary)
         Spacer(Modifier.weight(1f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .background(GrrColors.Amber, RoundedCornerShape(16.dp))
-                    .clickable { actions.onShareSession(summary.id) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("JSON 내보내기", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1A1206))
-            }
-            Box(
-                modifier = Modifier
-                    .width(110.dp)
-                    .height(50.dp)
-                    .background(GrrColors.SurfaceHigh, RoundedCornerShape(16.dp))
-                    .clickable { actions.onDeleteSession(summary.id) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("삭제", fontSize = 14.sp, color = GrrColors.Red)
-            }
+            WantedSolidButton(
+                text = "JSON 내보내기",
+                modifier = Modifier.weight(1f),
+                type = ButtonType.PRIMARY,
+                size = ButtonSize.MEDIUM,
+                onClick = { actions.onShareSession(summary.id) },
+                buttonDefault = WantedButtonDefaults.getDefault(
+                    variant = ButtonVariant.SOLID,
+                    type = ButtonType.PRIMARY,
+                    size = ButtonSize.MEDIUM,
+                ).copy(
+                    backgroundColor = GrrColors.Amber,
+                    contentColor = GrrColors.AmberInk,
+                    borderShape = RoundedCornerShape(16.dp),
+                ),
+            )
+            WantedOutlinedButton(
+                text = "삭제",
+                modifier = Modifier.width(110.dp),
+                type = ButtonType.ASSISTIVE,
+                size = ButtonSize.MEDIUM,
+                onClick = { actions.onDeleteSession(summary.id) },
+                buttonDefault = WantedButtonDefaults.getDefault(
+                    variant = ButtonVariant.OUTLINED,
+                    type = ButtonType.ASSISTIVE,
+                    size = ButtonSize.MEDIUM,
+                ).copy(
+                    contentColor = GrrColors.Red,
+                    borderColor = GrrColors.Outline,
+                    borderShape = RoundedCornerShape(16.dp),
+                ),
+            )
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -566,9 +586,9 @@ private fun StatsGrid(log: DriveLog?, summary: DriveLogSummary) {
 @Composable
 private fun StatCell(label: String, value: String, modifier: Modifier) {
     Column(modifier) {
-        Text(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
+        GrrText(label, fontSize = 10.sp, color = GrrColors.TextSecondary)
         Spacer(Modifier.height(3.dp))
-        Text(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = GrrColors.TextPrimary)
+        GrrText(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = GrrColors.TextPrimary)
     }
 }
 
