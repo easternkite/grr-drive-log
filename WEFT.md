@@ -88,7 +88,7 @@ the car Bluetooth picker, Montage token pass and module landmarks:
 - Host tests: `:core:drivelog` 20 tests and `:feature:recording` 41 tests, 0 failures (the UI module has
   no host tests). The recording suite includes `GpsSampleFilterTest` and the accuracy, spike, tunnel-gap,
   re-anchor and stationary-jitter cases in `DriveRecorderTest`.
-- `./gradlew :androidApp:lintDebug` → passes; 0 errors, 16 warnings (newer-version notices, one API-31
+- `./gradlew :androidApp:lintDebug` → passes; 0 errors, 19 warnings (newer-version notices, one API-31
   manifest attribute).
 - Debug APK: 51 MB compressed; Montage contributes ~16 MB, mostly the four
   Pretendard weights it packages as both Compose resources and Android font resources. Release builds
