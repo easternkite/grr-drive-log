@@ -5,7 +5,7 @@ by hand where this project's real build differs; every deviation is listed with 
 
 ```yaml
 profile: kmp-core-client-only
-generator: weft-harness (main 59bcb3d), manual completion
+generator: weft-harness (main dc8c9f9), manual completion
 backend: none
 app_stack: weft-standard
 module_layout: top-level-core-feature
@@ -41,13 +41,30 @@ directory.
 | minSdk | 26 | java.time in the Android layer |
 | Koin | 4.2.2 (core DSL) | Weft catalog |
 | Ktor / Ktorfit | not used | client-only app, no HTTP |
-| Weft | main `59bcb3d` via composite build | `includeBuild("../weft")` |
+| Weft | main `dc8c9f9` via composite build | `includeBuild("../weft")` |
+
+## Compose previews
+
+Every concrete `@Composable` in `:feature:home` carries a `@Preview @Composable` wrapper with fixed
+sample state, as Weft main `dc8c9f9` requires. The previews sit at the bottom of the file that owns
+the composable, so a private screen or helper can be rendered on its own:
+
+- `GrrApp.kt` — the screens (`GrrApp`, `HomeScreen`, `SessionDetailScreen`) and the pieces they are
+  built from (header, recording card, buttons, settings, session rows, statistics, route canvas).
+- `GrrPrimitives.kt` — `GrrText`, `GrrSwitch`, `GrrDivider`.
+- `GrrTheme.kt` — `GrrTheme` and `grrType` on Montage's type scale.
+
+Sample timestamps are pinned and the recorder state is hand-built, so a render is identical from one
+run to the next and no preview touches the GPS, Bluetooth, or the file store. `feature/home` declares
+`org.jetbrains.compose.ui:ui-tooling-preview` (compile-time only) for the annotation; no preview-only
+runtime dependency ships in the APK.
 
 ## Verification
 
-Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `59bcb3d`) after the Montage migration:
+Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `dc8c9f9`) after the Montage migration:
 
 - `./gradlew verifyWeftPlugins verifyWeftDependencies` → pass for all modules, no allowlist exception.
+  `:feature:home` reports `49 composable(s), 26 preview(s)`, 0 missing previews.
 - `./gradlew :androidApp:assembleDebug` → APK built.
 - `./gradlew :core:drivelog:testAndroidHostTest :feature:recording:testAndroidHostTest
   :feature:home:testAndroidHostTest` → 39 tests, 0 failures (the UI module has no host tests).
