@@ -5,10 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -22,8 +26,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Text for the Montage-based screens.
@@ -106,4 +112,49 @@ public fun GrrDivider(modifier: Modifier = Modifier) {
             .height(1.dp)
             .background(GrrColors.Outline),
     )
+}
+
+@Preview(name = "GrrText · 본문/라벨", showBackground = true, widthDp = 372)
+@Composable
+private fun GrrTextPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        GrrText(
+            "GRR",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            color = GrrColors.Amber,
+        )
+        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = GrrColors.TextPrimary)
+        GrrText(
+            "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
+            fontSize = 11.sp,
+            color = GrrColors.TextSecondary,
+        )
+        GrrText("GPS 수신", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = GrrColors.Green)
+    }
+}
+
+@Preview(name = "GrrSwitch · 켜짐/꺼짐", showBackground = true, widthDp = 372)
+@Composable
+private fun GrrSwitchPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Surface).padding(20.dp)) {
+        Row {
+            GrrSwitch(checked = true, onCheckedChange = {})
+            Spacer(Modifier.width(16.dp))
+            GrrSwitch(checked = false, onCheckedChange = {})
+        }
+    }
+}
+
+@Preview(name = "GrrDivider · 구분선", showBackground = true, widthDp = 372)
+@Composable
+private fun GrrDividerPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Surface).padding(20.dp)) {
+        GrrText("차량 블루투스 연결 시 자동 기록", fontSize = 14.sp, color = GrrColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        GrrDivider()
+        Spacer(Modifier.height(12.dp))
+        GrrText("연결이 끊기면 자동 종료", fontSize = 14.sp, color = GrrColors.TextPrimary)
+    }
 }

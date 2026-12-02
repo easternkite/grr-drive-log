@@ -18,6 +18,7 @@ weft-gradle-plugin = { module = "run.thespot.weft:weft-gradle-plugin", version.r
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
+compose-ui-tooling-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "compose" }
 montage = { module = "run.thespot.montage:montage-kmp", version.ref = "montage" }
 
 weft-core = { module = "run.thespot.weft:weft-core", version.ref = "weft" }

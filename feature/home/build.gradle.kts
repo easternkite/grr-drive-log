@@ -14,6 +14,8 @@ kotlin {
             api(libs.compose.foundation)
             api(libs.compose.ui)
             api(libs.montage)
+            // @Preview annotations for the screens and components in this module; compile-time only.
+            implementation(libs.compose.ui.tooling.preview)
             implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

@@ -2,9 +2,16 @@ package com.easternkite.grrdrivelog.home
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wanted.android.wanted.design.theme.DarkWantedColorScheme
 import com.wanted.android.wanted.design.theme.DesignSystemTheme
@@ -100,4 +107,34 @@ public fun GrrTheme(content: @Composable () -> Unit) {
         darkAppTheme = grrColorScheme,
         content = content,
     )
+}
+
+@Preview(name = "GrrTheme · 카빈 테마", showBackground = true, widthDp = 372)
+@Composable
+private fun GrrThemePreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            GrrText("GRR", fontFamily = FontFamily.Monospace, fontSize = 26.sp, color = GrrColors.Amber)
+            GrrText("DRIVE LOG", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = GrrColors.TextSecondary)
+        }
+    }
+}
+
+@Preview(name = "grrType · 타입 스케일", showBackground = true, widthDp = 372)
+@Composable
+private fun GrrTypePreview() {
+    GrrTheme {
+        val type = grrType()
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            GrrText("042", style = type.speedReadout, color = GrrColors.TextPrimary)
+            GrrText("2026.12.02 (수)", style = type.screenTitle, color = GrrColors.TextPrimary)
+            GrrText("최근 주행", style = type.sectionTitle, color = GrrColors.TextPrimary)
+            GrrText(
+                "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
+                style = type.body,
+                color = GrrColors.TextSecondary,
+            )
+            GrrText("GPS 수신", style = type.label, color = GrrColors.Green)
+        }
+    }
 }

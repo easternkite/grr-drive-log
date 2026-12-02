@@ -39,16 +39,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
+import com.easternkite.grrdrivelog.core.DriveStats
+import com.easternkite.grrdrivelog.core.SessionMeta
+import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.VehicleProfile
 import com.easternkite.grrdrivelog.core.stats
+import com.easternkite.grrdrivelog.core.summary
+import com.easternkite.grrdrivelog.recording.ActiveSession
+import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
 import com.easternkite.grrdrivelog.recording.GpsState
+import com.easternkite.grrdrivelog.recording.RecorderSettings
+import com.easternkite.grrdrivelog.recording.RecorderSnapshot
 import com.wanted.android.wanted.design.actions.button.WantedOutlinedButton
 import com.wanted.android.wanted.design.actions.button.WantedSolidButton
 import com.wanted.android.wanted.design.actions.button.config.WantedButtonDefaults
@@ -644,5 +654,476 @@ public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier
         drawCircle(GrrColors.Background, radius = 2f, center = start)
         drawCircle(GrrColors.Red, radius = 6f, center = end)
         drawCircle(GrrColors.Background, radius = 2.5f, center = end)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Previews
+//
+// The screens read live recorder state and the wall clock, so every preview below hands them a
+// hand-built ControllerState and a fixed UTC offset. Sample timestamps are pinned, which keeps a
+// rendered image identical from one run to the next.
+// ---------------------------------------------------------------------------------------------
+
+/** UTC+9, the offset the sample timestamps are written for. */
+private const val PREVIEW_UTC_OFFSET_MILLIS: Long = 9L * 60L * 60L * 1_000L
+
+/** `2026-12-02 08:12 KST`: the morning drive. */
+private const val PREVIEW_MORNING_START: Long = 1_796_166_720_000L
+
+/** `2026-12-01 19:26 KST`: the evening drive home. */
+private const val PREVIEW_EVENING_START: Long = 1_796_120_760_000L
+
+/** `2026-11-30 18:03 KST`: a session the driver started by hand. */
+private const val PREVIEW_MONDAY_START: Long = 1_796_029_380_000L
+
+private const val PREVIEW_CAR_NAME: String = "GRANDEUR IG"
+private const val PREVIEW_CAR_ADDRESS: String = "34:1B:2C:0A:11:9E"
+
+private val previewActions: GrrActions = GrrActions()
+
+private val previewVehicle: VehicleProfile = VehicleProfile(name = PREVIEW_CAR_NAME)
+
+private fun previewSummary(
+    id: String,
+    startedAtMillis: Long,
+    trigger: TriggerKind,
+    stats: DriveStats,
+): DriveLogSummary = DriveLogSummary(
+    id = id,
+    startedAtMillis = startedAtMillis,
+    endedAtMillis = startedAtMillis + stats.durationMillis,
+    trigger = trigger,
+    vehicleName = PREVIEW_CAR_NAME,
+    stats = stats,
+)
+
+/** Three stored sessions, newest first, the way the home screen lists them. */
+private fun previewSessions(): List<DriveLogSummary> = listOf(
+    previewSummary(
+        id = "20261202T081200-4f2a",
+        startedAtMillis = PREVIEW_MORNING_START,
+        trigger = TriggerKind.CAR_BLUETOOTH,
+        stats = DriveStats(
+            sampleCount = 1_120,
+            durationMillis = 1_122_000L,
+            distanceMeters = 9_840.0,
+            maxSpeedKph = 92.0,
+            averageSpeedKph = 31.6,
+            movingDurationMillis = 985_000L,
+        ),
+    ),
+    previewSummary(
+        id = "20261201T192600-9b17",
+        startedAtMillis = PREVIEW_EVENING_START,
+        trigger = TriggerKind.CAR_BLUETOOTH,
+        stats = DriveStats(
+            sampleCount = 1_684,
+            durationMillis = 1_746_000L,
+            distanceMeters = 14_260.0,
+            maxSpeedKph = 104.0,
+            averageSpeedKph = 29.4,
+            movingDurationMillis = 1_502_000L,
+        ),
+    ),
+    previewSummary(
+        id = "20261130T180300-c3d5",
+        startedAtMillis = PREVIEW_MONDAY_START,
+        trigger = TriggerKind.MANUAL,
+        stats = DriveStats(
+            sampleCount = 731,
+            durationMillis = 748_000L,
+            distanceMeters = 6_120.0,
+            maxSpeedKph = 78.0,
+            averageSpeedKph = 29.5,
+            movingDurationMillis = 640_000L,
+        ),
+    ),
+)
+
+private fun previewCarLink(status: CarLinkStatus, source: String? = "a2dp"): CarLinkEvent =
+    when (status) {
+        CarLinkStatus.CONNECTED -> CarLinkEvent(
+            status = status,
+            deviceName = PREVIEW_CAR_NAME,
+            deviceAddress = PREVIEW_CAR_ADDRESS,
+            source = source,
+        )
+        CarLinkStatus.DISCONNECTED -> CarLinkEvent(status = status, source = source)
+        CarLinkStatus.UNKNOWN -> CarLinkEvent(status = status)
+    }
+
+/** A recorded session as the home screen sees it while the car is still linked. */
+private fun previewRecording(): RecorderSnapshot = RecorderSnapshot(
+    session = ActiveSession(
+        id = "20261202T081200-4f2a",
+        trigger = TriggerInfo(
+            kind = TriggerKind.CAR_BLUETOOTH,
+            deviceName = PREVIEW_CAR_NAME,
+            deviceAddress = PREVIEW_CAR_ADDRESS,
+        ),
+        startedAtMillis = PREVIEW_MORNING_START,
+        sampleCount = 1_120,
+        distanceMeters = 9_840.0,
+        durationMillis = 1_122_000L,
+        speedKph = 47.0,
+        bearingDegrees = 118.0,
+        latitude = 37.3947,
+        longitude = 127.1112,
+    ),
+    gpsState = GpsState.LIVE,
+)
+
+private fun previewControllerState(
+    recorder: RecorderSnapshot = RecorderSnapshot.Idle,
+    carLink: CarLinkEvent = previewCarLink(CarLinkStatus.CONNECTED),
+    settings: RecorderSettings = RecorderSettings(),
+    sessions: List<DriveLogSummary> = previewSessions(),
+    pendingStopAtMillis: Long? = null,
+    message: String? = null,
+): ControllerState = ControllerState(
+    recorder = recorder,
+    carLink = carLink,
+    settings = settings,
+    sessions = sessions,
+    pendingStopAtMillis = pendingStopAtMillis,
+    message = message,
+    initialized = true,
+)
+
+/**
+ * A synthetic drive around Pangyo: a closed loop with a short stop, so the route canvas has a
+ * realistic track to fit, mark and scale.
+ */
+private fun previewRouteLog(): DriveLog {
+    val waypoints = listOf(
+        37.39491 to 127.11013,
+        37.39612 to 127.11284,
+        37.39705 to 127.11531,
+        37.39611 to 127.11765,
+        37.39402 to 127.11849,
+        37.39212 to 127.11702,
+        37.39094 to 127.11455,
+        37.39123 to 127.11186,
+        37.39288 to 127.10972,
+        37.39491 to 127.11013,
+    )
+    val stepsPerLeg = 20
+    val samples = ArrayList<DriveSample>(waypoints.size * stepsPerLeg)
+    var index = 0
+    for (leg in 0 until waypoints.lastIndex) {
+        val from = waypoints[leg]
+        val to = waypoints[leg + 1]
+        for (step in 0 until stepsPerLeg) {
+            val t = step.toDouble() / stepsPerLeg
+            // Ease each leg so the track bends instead of drawing corners.
+            val eased = t * t * (3 - 2 * t)
+            val baseSpeed = 34.0 + 26.0 * kotlin.math.sin(index / 9.0)
+            samples += DriveSample(
+                offsetMillis = index * 3_000L,
+                lat = from.first + (to.first - from.first) * eased,
+                lon = from.second + (to.second - from.second) * eased,
+                speedKph = if (index in 96..112) 0.0 else baseSpeed.coerceIn(6.0, 78.0),
+                altitudeMeters = 38.0 + index % 7,
+                accuracyMeters = 4.5,
+            )
+            index++
+        }
+    }
+    val startedAt = PREVIEW_MORNING_START
+    return DriveLog(
+        session = SessionMeta(
+            id = "20261202T081200-4f2a",
+            startedAtMillis = startedAt,
+            endedAtMillis = startedAt + samples.last().offsetMillis,
+            vehicle = previewVehicle,
+            trigger = TriggerInfo(TriggerKind.CAR_BLUETOOTH, PREVIEW_CAR_NAME, PREVIEW_CAR_ADDRESS),
+        ),
+        samples = samples,
+    )
+}
+
+@Preview(name = "GrrApp · 기록 중", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun GrrAppRecordingPreview() {
+    GrrApp(
+        state = previewControllerState(
+            recorder = previewRecording(),
+            message = "차량 블루투스 연결로 기록을 시작했습니다",
+        ),
+        selectedSummary = null,
+        selectedLog = null,
+        offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+        actions = previewActions,
+    )
+}
+
+@Preview(name = "HomeScreen · 대기 (연결됨)", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun HomeScreenStandbyPreview() {
+    GrrTheme {
+        HomeScreen(
+            state = previewControllerState(),
+            offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            actions = previewActions,
+        )
+    }
+}
+
+@Preview(name = "HomeScreen · 연결 끊김 (자동 종료 대기)", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun HomeScreenAutoStopPreview() {
+    GrrTheme {
+        HomeScreen(
+            state = previewControllerState(
+                recorder = previewRecording().copy(
+                    gpsState = GpsState.WAITING_FOR_FIX,
+                    gpsMessage = "GPS 신호를 다시 잡는 중입니다",
+                ),
+                carLink = previewCarLink(CarLinkStatus.DISCONNECTED, source = "headset"),
+                pendingStopAtMillis = PREVIEW_MORNING_START + 1_122_000L + 45_000L,
+                message = "짧은 세션은 저장하지 않았습니다",
+            ),
+            offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            actions = previewActions,
+        )
+    }
+}
+
+@Preview(name = "HomeScreen · 첫 실행 (권한 필요)", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun HomeScreenFirstRunPreview() {
+    GrrTheme {
+        HomeScreen(
+            state = previewControllerState(
+                recorder = RecorderSnapshot(
+                    gpsState = GpsState.PERMISSION_REQUIRED,
+                    gpsMessage = "위치 권한을 허용하면 주행 기록을 시작할 수 있습니다",
+                ),
+                carLink = previewCarLink(CarLinkStatus.UNKNOWN),
+                settings = RecorderSettings(
+                    autoStartOnCarBluetooth = false,
+                    autoStopOnCarDisconnect = false,
+                ),
+                sessions = emptyList(),
+            ),
+            offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            actions = previewActions,
+        )
+    }
+}
+
+@Preview(name = "SessionDetailScreen · 경로", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun SessionDetailScreenPreview() {
+    val log = previewRouteLog()
+    GrrTheme {
+        SessionDetailScreen(
+            summary = log.summary(),
+            log = log,
+            offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            actions = previewActions,
+        )
+    }
+}
+
+@Preview(name = "SessionDetailScreen · 경로 로딩", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun SessionDetailScreenLoadingPreview() {
+    GrrTheme {
+        SessionDetailScreen(
+            summary = previewSessions().first(),
+            log = null,
+            offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            actions = previewActions,
+        )
+    }
+}
+
+@Preview(name = "Header · 연결됨", showBackground = true, widthDp = 372)
+@Composable
+private fun HeaderPreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            Header(carLink = CarLinkStatus.CONNECTED, deviceName = PREVIEW_CAR_NAME)
+        }
+    }
+}
+
+@Preview(name = "RecordingCard · 기록 중", showBackground = true, widthDp = 372)
+@Composable
+private fun RecordingCardPreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            RecordingCard(
+                state = previewControllerState(
+                    recorder = previewRecording(),
+                    pendingStopAtMillis = PREVIEW_MORNING_START + 1_122_000L + 45_000L,
+                ),
+                offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+            )
+        }
+    }
+}
+
+@Preview(name = "PulsingDot · 기록 표시", showBackground = true, widthDp = 372)
+@Composable
+private fun PulsingDotPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PulsingDot()
+            Spacer(Modifier.width(8.dp))
+            GrrText("RECORDING", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = GrrColors.Amber)
+        }
+    }
+}
+
+@Preview(name = "GpsBadge · 상태별", showBackground = true, widthDp = 372)
+@Composable
+private fun GpsBadgePreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        GpsState.entries.forEach { state ->
+            GpsBadge(state)
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Preview(name = "Metric · 주행 지표", showBackground = true, widthDp = 372)
+@Composable
+private fun MetricPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        Row {
+            Metric("시간", "18:42")
+            Spacer(Modifier.width(26.dp))
+            Metric("거리", "9.8 km")
+            Spacer(Modifier.width(26.dp))
+            Metric("지점", "1,120")
+        }
+    }
+}
+
+@Preview(name = "PrimaryButton · 시작/정지", showBackground = true, widthDp = 372)
+@Composable
+private fun PrimaryButtonPreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            PrimaryButton(isRecording = false, onStart = {}, onStop = {})
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton(isRecording = true, onStart = {}, onStop = {})
+        }
+    }
+}
+
+@Preview(name = "MessageBar · 안내", showBackground = true, widthDp = 372)
+@Composable
+private fun MessageBarPreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            MessageBar(message = "주행 로그를 저장했습니다 · 112개 지점", onDismiss = {})
+        }
+    }
+}
+
+@Preview(name = "SettingsCard · 자동 기록 설정", showBackground = true, widthDp = 372)
+@Composable
+private fun SettingsCardPreview() {
+    GrrTheme {
+        Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+            SettingsCard(state = previewControllerState(), actions = previewActions)
+        }
+    }
+}
+
+@Preview(name = "ToggleRow · 켜짐/꺼짐", showBackground = true, widthDp = 372)
+@Composable
+private fun ToggleRowPreview() {
+    GrrTheme {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(GrrColors.Surface, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+        ) {
+            ToggleRow(
+                title = "차량 블루투스 연결 시 자동 기록",
+                subtitle = "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
+                checked = true,
+                onCheckedChange = {},
+            )
+            GrrDivider()
+            ToggleRow(
+                title = "연결이 끊기면 자동 종료",
+                subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
+                checked = false,
+                onCheckedChange = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "EmptySessions · 기록 없음", showBackground = true, widthDp = 372)
+@Composable
+private fun EmptySessionsPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        EmptySessions()
+    }
+}
+
+@Preview(name = "SessionRow · 최근 주행 목록", showBackground = true, widthDp = 372)
+@Composable
+private fun SessionRowPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        previewSessions().forEach { summary ->
+            SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Preview(name = "TriggerBadge · 수동/자동", showBackground = true, widthDp = 372)
+@Composable
+private fun TriggerBadgePreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TriggerBadge(TriggerKind.CAR_BLUETOOTH)
+            Spacer(Modifier.width(8.dp))
+            TriggerBadge(TriggerKind.MANUAL)
+        }
+    }
+}
+
+@Preview(name = "StatsGrid · 세션 통계", showBackground = true, widthDp = 372)
+@Composable
+private fun StatsGridPreview() {
+    val log = previewRouteLog()
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        StatsGrid(log = log, summary = log.summary())
+    }
+}
+
+@Preview(name = "StatCell · 통계 한 칸", showBackground = true, widthDp = 372)
+@Composable
+private fun StatCellPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        Row {
+            StatCell("주행 시간", "18:42", Modifier.weight(1f))
+            StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
+            StatCell("최고 속도", "92 km/h", Modifier.weight(1f))
+        }
+    }
+}
+
+@Preview(name = "RouteCanvas · 판교 루프", showBackground = true, widthDp = 372, heightDp = 300)
+@Composable
+private fun RouteCanvasPreview() {
+    Column(Modifier.fillMaxWidth().background(GrrColors.Background).padding(20.dp)) {
+        RouteCanvas(
+            samples = previewRouteLog().samples,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(GrrColors.Surface, RoundedCornerShape(20.dp)),
+        )
     }
 }
