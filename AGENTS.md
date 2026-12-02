@@ -4,7 +4,7 @@ An Android drive recorder for the "모닝 그르릉" channel: it watches the pho
 records GPS traces into a versioned JSON session, and shows the sessions in a Compose Multiplatform UI
 built on Montage KMP. The repository is a Weft app (`kmp-core-client-only` profile): top-level
 `core/<capability>` and `feature/<capability>` modules, a `build-logic` included build, no `shared/`
-wrapper. Weft main `ed02008` is consumed from source through a composite build.
+wrapper. Weft main `d7a79fc` is consumed from source through a composite build.
 
 ## Module map
 
@@ -14,7 +14,7 @@ dependencies, rules and verification commands.
 | Module | Landmark | Responsibility |
 | --- | --- | --- |
 | `:androidApp` | [androidApp/AGENTS.md](androidApp/AGENTS.md) | Application shell: Koin composition root, Activity, location foreground service, Bluetooth receiver, FileProvider. |
-| `:feature:home` | [feature/home/AGENTS.md](feature/home/AGENTS.md) | Compose Multiplatform screens, Montage theme and primitives, car Bluetooth picker, previews. |
+| `:feature:home` | [feature/home/AGENTS.md](feature/home/AGENTS.md) | Compose Multiplatform screens, Navigation 3 host, routes and entries, Montage theme and primitives, car Bluetooth picker, previews. |
 | `:feature:recording` | [feature/recording/AGENTS.md](feature/recording/AGENTS.md) | Recorder, trigger policy, session controller, live-activity presenter, settings, Android car-link source. |
 | `:core:drivelog` | [core/drivelog/AGENTS.md](core/drivelog/AGENTS.md) | Schema v1 models, JSON codec, track math, store contract. No Android, no Compose. |
 | `build-logic` | [build-logic/AGENTS.md](build-logic/AGENTS.md) | Included build with the `weft.*` convention plugins and the dependency allowlist. |
@@ -33,9 +33,10 @@ export ANDROID_HOME=/path/to/android-sdk
 cd overlay && npm test
 ```
 
-`../weft` must be a checkout of Weft main (`ed02008` or newer) with
+`../weft` must be a checkout of Weft main (`d7a79fc` or newer) with
 `./gradlew :weft-gradle-plugin:publishToMavenLocal` run once, because the build includes it as a
-composite build and substitutes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`. Do not edit
+composite build and substitutes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`,
+`weft-navigation`. Do not edit
 `../weft` from this repository — change Weft upstream and bump the checkout in `WEFT.md` and
 `settings.gradle.kts`.
 
@@ -55,6 +56,9 @@ composite build and substitutes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft
   dependency or import, and colours come from `DesignSystemTheme.colors.*`, never from a local palette.
 - Every concrete `@Composable` keeps a `@Preview @Composable` wrapper with fixed sample state;
   `verifyWeftPlugins` fails on a missing preview.
+- `:feature:home` owns its Navigation 3 routes and `WeftNavEntry` implementations. The app host only
+  collects entries with `koin.getAll<WeftNavEntry>()` and keeps `WeftNavTransitions` defaults; do not
+  add another navigation stack or route registry.
 - Only the car Bluetooth device the user selected may trigger automatic recording; no selection means
   no automatic start.
 - Unusable GPS fixes and stationary drift never reach the recorded distance.

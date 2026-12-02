@@ -2,10 +2,11 @@
 
 ## Role / responsibility
 
-This module is the whole user interface of the app: the home screen (status header, live recording
-card, primary start/stop button, message bar, settings card, recent session list), the session detail
-screen (route canvas, statistics grid, export/delete actions), and the small formatting helpers the
-screens share. It is a Compose Multiplatform module whose only design system is Montage KMP
+This module owns the whole user interface and its Navigation 3 destinations: the home screen (status
+header, live recording card, primary start/stop button, message bar, settings card, recent session
+list), the session detail screen (route canvas, statistics grid, export/delete actions), and the small
+formatting helpers the screens share. It is a Compose Multiplatform module whose only design system
+is Montage KMP
 (`run.thespot.montage:montage-kmp`): the theme, the buttons, the colours and the type scale all come
 from Montage's dark tokens. Material 3 is deliberately absent — montage-kmp 0.0.12 does not publish
 Compose API on its Android compile classpath, so app code must not import a material symbol either.
@@ -14,12 +15,18 @@ GPS or the file store, which keeps every screen renderable in a preview.
 
 ## Entry points and public surface
 
-- `GrrApp(state, selectedSummary, selectedLog, offsetMillis, actions)` is the single entry point
-  `:androidApp` calls. It wraps the content in `GrrTheme` and switches between the home screen and the
-  session detail screen.
-- `GrrActions` is the callback contract with the shell: start/stop, auto-start/auto-stop toggles, car
-  Bluetooth selection and its refresh, the Bluetooth permission request, session open/close/share/
-  delete, list refresh and message dismissal.
+- `GrrApp(koin, offsetMillis, hostActions)` is the single entry point `:androidApp` calls. It wraps
+  `WeftNavHost` in `GrrTheme` and collects every feature entry from Koin.
+- `HomeRoute` and `SessionDetailRoute` are the serializable Navigation 3 keys. `GrrNavEntry` owns
+  both destinations, and `grrEntry` installs them into the Weft Navigation 3 host.
+- `GrrHomeModule` scans the feature's entries and `GrrNavigator` binds the feature navigator to
+  `WeftNavController`.
+- `GrrHostActions` is the Android host contract for recording starts, Bluetooth permissions and
+  session sharing. `LocalGrrHostActions` and `LocalUtcOffsetMillis` provide those host values to
+  destinations without adding Android types to this module.
+- `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth,
+  navigation, sharing, deletion, refresh and message dismissal. Android-only starts, permission
+  requests and sharing are delegated through `GrrHostActions`.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,
   settings (including the selected car Bluetooth device), paired device list and its permission flag,
   stored sessions, pending stop time and the one-line message.
@@ -31,9 +38,11 @@ GPS or the file store, which keeps every screen renderable in a preview.
 ## Dependencies and hierarchy
 
 The module depends on `:core:drivelog` and `:feature:recording` (it reads their models and state),
-`weft-core`, Koin, Compose runtime/foundation/ui and Montage KMP, plus `ui-tooling-preview` for the
-`@Preview` annotation. Only `:androidApp` depends on it, and it must stay free of Android APIs so the
-screens could be reused on another platform later. The parent map is
+`weft-core`, `weft-navigation`, AndroidX Navigation 3 runtime, Koin core and annotations, Kotlin
+serialization, Compose runtime/foundation/ui and Montage KMP, plus `ui-tooling-preview` for the
+`@Preview` annotation. It applies the Koin Compiler Plugin to expose its annotated module to
+`:androidApp`. Only `:androidApp` depends on it, and it must stay free of Android APIs so the screens
+could be reused on another platform later. The parent map is
 [the repository AGENTS.md](../../AGENTS.md).
 
 ## Rules
@@ -46,6 +55,13 @@ screens could be reused on another platform later. The parent map is
 - Every concrete `@Composable` keeps a `@Preview @Composable` wrapper at the bottom of its file, with
   fixed sample state, no GPS/Bluetooth/file access, and `GrrTheme` around it where colours are read.
   The Weft scanner (`verifyWeftPlugins`) counts them and fails on a gap.
+- The feature owns `HomeRoute`, `SessionDetailRoute`, and their `@Factory GrrNavEntry`. The app gathers
+  entries with `koin.getAll<WeftNavEntry>()`; keep Navigation 3 registration in `grrEntry`, do not
+  add Compose Navigation, Voyager, Decompose or a custom back stack, and retain Weft's default
+  `WeftNavTransitions`.
+- `GrrApp` is the Koin-backed Navigation 3 host and cannot run in a preview. Keep its
+  `WEFT_MISSING_COMPOSE_PREVIEW` suppression and provide fixed-state previews for the individual
+  screens instead.
 - The settings card is the only place that changes recording preferences; keep the car Bluetooth
   picker there and keep the "no permission" and "no paired device" states explained to the user.
 - User-visible strings are Korean; comments, KDoc and preview names' descriptive part follow the

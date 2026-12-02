@@ -13,14 +13,15 @@ about drive logic.
 
 ## Entry points and public surface
 
-- `GrrApplication.onCreate()` is the composition root. It initialises Weft GPS and Bluetooth, creates
-  `AndroidLiveActivityPlatform`, installs `LiveActivityPlugin`, starts Koin, builds `DriveRecorder`,
-  `AndroidCarLinkSource`, `DriveSessionController`, the file store and the settings store, then starts
-  the car link and the controller. A cold process started by a Bluetooth broadcast reaches this
-  method before any screen exists.
-- `MainActivity` hosts `GrrApp` from `:feature:home`, collects `controller.state`, owns the session
-  detail selection, and requests the runtime permissions (fine location, `BLUETOOTH_CONNECT`,
-  `BLUETOOTH_SCAN`, notifications).
+- `GrrApplication.onCreate()` is the composition root. It initializes Weft GPS and Bluetooth, starts
+  Koin with `GrrAppModule`, `platformModule` and `grrHomeModule()`, then starts the car link and the
+  controller. `GrrAppModule` assembles `Weft` from the GPS, Bluetooth and live-activity
+  `WeftContribution` values. `RecorderSettingsHolder` synchronously seeds the selected car before a
+  cold Bluetooth broadcast can arrive, even when no screen exists.
+- `MainActivity` hosts `GrrApp(koin, offsetMillis, hostActions)` from `:feature:home` and implements
+  `GrrHostActions` for permission requests, foreground-service starts and JSON sharing. Navigation
+  owns session selection; the Activity requests runtime permissions (fine location,
+  `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, notifications) but keeps no selected-session state.
 - `DriveSessionService` holds the `location` foreground-service type, shows the ongoing notification
   with a stop action, and stops itself when the controller reports the session ended. It owns no
   recording state.
@@ -32,14 +33,23 @@ about drive logic.
 ## Dependencies and hierarchy
 
 This is the top of the dependency graph: it depends on `:feature:home`, `:feature:recording` and
-`:core:drivelog`, plus `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`, Koin, Compose runtime/UI
-and Montage KMP. Nothing depends on it. The module applies the `weft.android-app` convention, which turns
-on the dependency allowlist and requires the `GpsPlugin`/`BluetoothPlugin`/`LiveActivityPlugin` installs. The parent map is
+`:core:drivelog`, plus `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`, Koin core and
+annotations, the Koin Compiler Plugin, Compose runtime/UI and Montage KMP; `weft-navigation` and the
+AndroidX Navigation 3 artifacts arrive through `:feature:home`. Nothing depends on it. The module
+applies the `weft.android-app` convention, which turns on the dependency allowlist; capability plugins
+are installed through their `WeftContribution` values. The parent map is
 [the repository AGENTS.md](../AGENTS.md).
 
 ## Rules
 
 - Android framework code belongs here or in an `androidMain` source set, never in `commonMain`.
+- Keep annotated application graph definitions in `GrrAppModule`; `PlatformModule` is the small DSL
+  bridge that binds the `GrrApplication` instance because Koin annotation modules cannot take
+  constructor arguments.
+- Build `Weft` from the complete `List<WeftContribution>` in `GrrAppModule`; do not install
+  capabilities through a second registry or a direct `Weft { }` app graph.
+- Keep `MainActivity` as the Android adapter for `GrrHostActions`; screen routing and selected-session
+  state belong to the feature's Navigation 3 graph.
 - The application id is `com.easternkite.grrdrivelog`; the debug keystore is checked in because the
   build environment has no writable `~/.android`. Never add release signing material.
 - `debugImplementation` of `org.jetbrains.compose.ui:ui-tooling` exists only so layoutlib can inflate

@@ -1,5 +1,6 @@
 plugins {
     id("weft.android-app")
+    alias(libs.plugins.koin.compiler)
 }
 
 android {
@@ -34,6 +35,7 @@ dependencies {
     implementation(libs.weft.bluetooth)
     implementation(libs.weft.live)
     implementation(libs.koin.core)
+    implementation(libs.koin.annotations)
 
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)

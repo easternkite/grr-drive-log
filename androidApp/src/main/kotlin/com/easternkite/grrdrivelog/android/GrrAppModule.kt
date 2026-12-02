@@ -1,0 +1,130 @@
+package com.easternkite.grrdrivelog.android
+
+import com.easternkite.grrdrivelog.core.DriveLogStore
+import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
+import com.easternkite.grrdrivelog.recording.DriveRecorder
+import com.easternkite.grrdrivelog.recording.DriveSessionController
+import com.easternkite.grrdrivelog.recording.FileDriveLogStore
+import com.easternkite.grrdrivelog.recording.RecorderSettingsStore
+import com.easternkite.grrdrivelog.recording.SharedPreferencesSettingsStore
+import com.easternkite.grrdrivelog.recording.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.koin.core.annotation.ComponentScan
+import org.koin.core.annotation.Configuration
+import org.koin.core.annotation.Module
+import org.koin.core.annotation.Single
+import run.thespot.weft.bluetooth.BluetoothPlugin
+import run.thespot.weft.bluetooth.koin.BluetoothWeftContribution
+import run.thespot.weft.core.Weft
+import run.thespot.weft.core.WeftContribution
+import run.thespot.weft.live.AndroidLiveActivityPlatform
+import run.thespot.weft.live.LiveActivityPlatform
+import run.thespot.weft.live.LiveActivityPlugin
+import run.thespot.weft.live.koin.WeftLiveWeftContribution
+import run.thespot.weft.sensor.gps.GpsPlugin
+import run.thespot.weft.sensor.gps.koin.GpsWeftContribution
+
+/** Koin-annotated application graph; platform lifecycle startup remains in [GrrApplication]. */
+@Module
+@ComponentScan
+@Configuration
+public class GrrAppModule {
+    @Single
+    public fun liveActivityPlatform(app: GrrApplication): LiveActivityPlatform = AndroidLiveActivityPlatform(
+        context = app,
+        channelId = "grr_drive_live",
+        channelName = "주행 기록 실시간 상태",
+        smallIconResId = android.R.drawable.ic_menu_mylocation,
+        requestPromotedOngoing = true,
+    )
+
+    // The app module is the aggregation point for Weft capabilities and its Android adapter.
+    @Single
+    public fun gpsContribution(): WeftContribution = GpsWeftContribution()
+
+    @Single
+    public fun bluetoothContribution(): WeftContribution = BluetoothWeftContribution()
+
+    @Single
+    public fun liveContribution(platform: LiveActivityPlatform): WeftContribution = WeftLiveWeftContribution(platform)
+
+    /** Koin injects all definitions of this type into the capability list. */
+    @Single
+    public fun weft(contributions: List<WeftContribution>): Weft = Weft(contributions)
+
+    @Single
+    public fun gpsPlugin(weft: Weft): GpsPlugin = weft.get(GpsPlugin::class)
+
+    @Single
+    public fun bluetoothPlugin(weft: Weft): BluetoothPlugin = weft.get(BluetoothPlugin::class)
+
+    @Single
+    public fun liveActivityPlugin(weft: Weft): LiveActivityPlugin = weft.get(LiveActivityPlugin::class)
+
+    @Single
+    public fun appScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Single
+    public fun timeSource(): TimeSource = TimeSource { System.currentTimeMillis() }
+
+    @Single
+    public fun driveLogStore(app: GrrApplication): DriveLogStore = FileDriveLogStore(app)
+
+    /** Exposes the concrete store for synchronous seeding and the interface for the controller. */
+    @Single
+    public fun sharedPreferencesSettingsStore(app: GrrApplication): SharedPreferencesSettingsStore =
+        SharedPreferencesSettingsStore(app)
+
+    @Single
+    public fun recorderSettingsStore(store: SharedPreferencesSettingsStore): RecorderSettingsStore = store
+
+    @Single
+    public fun driveRecorder(
+        gps: GpsPlugin,
+        store: DriveLogStore,
+        scope: CoroutineScope,
+        time: TimeSource,
+        settings: RecorderSettingsHolder,
+    ): DriveRecorder = DriveRecorder(
+        gps = gps,
+        store = store,
+        scope = scope,
+        time = time,
+        settings = { settings.current },
+    )
+
+    @Single
+    public fun carLinkSource(
+        app: GrrApplication,
+        bluetooth: BluetoothPlugin,
+        scope: CoroutineScope,
+        settings: RecorderSettingsHolder,
+    ): AndroidCarLinkSource = AndroidCarLinkSource(
+        context = app,
+        bluetoothPlugin = bluetooth,
+        scope = scope,
+        selection = { settings.current },
+    )
+
+    @Single
+    public fun driveSessionController(
+        recorder: DriveRecorder,
+        carLink: AndroidCarLinkSource,
+        settingsStore: RecorderSettingsStore,
+        store: DriveLogStore,
+        scope: CoroutineScope,
+        time: TimeSource,
+        liveActivity: LiveActivityPlugin,
+    ): DriveSessionController = DriveSessionController(
+        recorder = recorder,
+        carLink = carLink,
+        settingsStore = settingsStore,
+        store = store,
+        scope = scope,
+        time = time,
+        carBluetooth = carLink,
+        liveActivity = liveActivity,
+    )
+}

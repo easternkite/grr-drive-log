@@ -89,31 +89,8 @@ public data class GrrActions(
     public val onDismissMessage: () -> Unit = {},
 )
 
-/** Root composable: the home screen, or the detail of [selectedLog] when one is open. */
 @Composable
-public fun GrrApp(
-    state: ControllerState,
-    selectedSummary: DriveLogSummary?,
-    selectedLog: DriveLog?,
-    offsetMillis: Long,
-    actions: GrrActions,
-) {
-    GrrTheme {
-        if (selectedSummary != null) {
-            SessionDetailScreen(
-                summary = selectedSummary,
-                log = selectedLog,
-                offsetMillis = offsetMillis,
-                actions = actions,
-            )
-        } else {
-            HomeScreen(state = state, offsetMillis = offsetMillis, actions = actions)
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
+internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
     val colors = DesignSystemTheme.colors
     Column(
         modifier = Modifier
@@ -681,7 +658,7 @@ private fun TriggerBadge(trigger: TriggerKind) {
 }
 
 @Composable
-private fun SessionDetailScreen(
+internal fun SessionDetailScreen(
     summary: DriveLogSummary,
     log: DriveLog?,
     offsetMillis: Long,
@@ -1044,21 +1021,6 @@ private fun previewRouteLog(): DriveLog {
             trigger = TriggerInfo(TriggerKind.CAR_BLUETOOTH, PREVIEW_CAR_NAME, PREVIEW_CAR_ADDRESS),
         ),
         samples = samples,
-    )
-}
-
-@Preview(name = "GrrApp · 기록 중", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-private fun GrrAppRecordingPreview() {
-    GrrApp(
-        state = previewControllerState(
-            recorder = previewRecording(),
-            message = "차량 블루투스 연결로 기록을 시작했습니다",
-        ),
-        selectedSummary = null,
-        selectedLog = null,
-        offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
-        actions = previewActions,
     )
 }
 

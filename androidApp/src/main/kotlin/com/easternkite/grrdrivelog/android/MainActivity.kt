@@ -7,21 +7,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.home.GrrApp
-import com.easternkite.grrdrivelog.home.GrrActions
+import com.easternkite.grrdrivelog.home.GrrHostActions
 import kotlinx.coroutines.launch
 import java.util.TimeZone
 
-/** The single screen host. Recording state lives in the application graph, not in the Activity. */
-class MainActivity : ComponentActivity() {
+/** The single screen host and adapter for actions that require the Android lifecycle. */
+class MainActivity : ComponentActivity(), GrrHostActions {
     private val app: GrrApplication by lazy { application as GrrApplication }
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -33,59 +26,29 @@ class MainActivity : ComponentActivity() {
         requestMissingPermissions()
 
         setContent {
-            val scope = rememberCoroutineScope()
-            val state by app.controller.state.collectAsState()
-            var selectedId by remember { mutableStateOf<String?>(null) }
-            var selectedLog by remember { mutableStateOf<DriveLog?>(null) }
-
-            androidx.compose.runtime.LaunchedEffect(selectedId) {
-                selectedLog = selectedId?.let { app.store.read(it) }
-            }
-
-            val offsetMillis = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
-
             GrrApp(
-                state = state,
-                selectedSummary = state.sessions.firstOrNull { it.id == selectedId },
-                selectedLog = selectedLog,
-                offsetMillis = offsetMillis,
-                actions = GrrActions(
-                    onStart = {
-                        requestMissingPermissions()
-                        DriveSessionService.start(this)
-                        app.controller.startManual()
-                    },
-                    onStop = {
-                        scope.launch { app.controller.stopRecording() }
-                    },
-                    onToggleAutoStart = { enabled ->
-                        scope.launch { app.controller.updateSettings { it.copy(autoStartOnCarBluetooth = enabled) } }
-                    },
-                    onToggleAutoStop = { enabled ->
-                        scope.launch { app.controller.updateSettings { it.copy(autoStopOnCarDisconnect = enabled) } }
-                    },
-                    onSelectCarBluetooth = { device ->
-                        scope.launch { app.controller.selectCarBluetoothDevice(device) }
-                    },
-                    onRefreshCarBluetooth = { app.controller.refreshCarBluetoothDevices() },
-                    onRequestBluetoothPermission = { requestMissingPermissions() },
-                    onOpenSession = { id -> selectedId = id },
-                    onCloseSession = { selectedId = null },
-                    onShareSession = { id ->
-                        scope.launch {
-                            app.controller.exportJson(id)?.let { json -> ShareLog.share(this@MainActivity, json, id) }
-                        }
-                    },
-                    onDeleteSession = { id ->
-                        scope.launch {
-                            app.controller.deleteSession(id)
-                            selectedId = null
-                        }
-                    },
-                    onRefresh = { scope.launch { app.controller.refreshSessions() } },
-                    onDismissMessage = { app.controller.clearMessage() },
-                ),
+                koin = app.koin,
+                offsetMillis = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong(),
+                hostActions = this,
             )
+        }
+    }
+
+    override fun startRecording() {
+        requestMissingPermissions()
+        DriveSessionService.start(this)
+        app.controller.startManual()
+    }
+
+    override fun requestBluetoothPermission() {
+        requestMissingPermissions()
+    }
+
+    override fun shareSession(sessionId: String) {
+        app.appScope.launch {
+            app.controller.exportJson(sessionId)?.let { json ->
+                ShareLog.share(this@MainActivity, json, sessionId)
+            }
         }
     }
 
