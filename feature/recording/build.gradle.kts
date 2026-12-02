@@ -10,6 +10,7 @@ kotlin {
             api(libs.weft.core)
             api(libs.weft.gps)
             api(libs.weft.bluetooth)
+            api(libs.weft.live)
             api(libs.koin.core)
             api(libs.kotlinx.coroutines.core)
         }

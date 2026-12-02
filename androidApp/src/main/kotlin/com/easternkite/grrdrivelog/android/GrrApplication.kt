@@ -23,6 +23,9 @@ import run.thespot.weft.bluetooth.Bluetooth
 import run.thespot.weft.bluetooth.BluetoothPlugin
 import run.thespot.weft.bluetooth.initializeWeftBluetooth
 import run.thespot.weft.core.Weft
+import run.thespot.weft.live.AndroidLiveActivityPlatform
+import run.thespot.weft.live.LiveActivityPlugin
+import run.thespot.weft.live.WeftLive
 import run.thespot.weft.sensor.gps.Gps
 import run.thespot.weft.sensor.gps.GpsPlugin
 import run.thespot.weft.sensor.gps.initializeWeftGps
@@ -48,6 +51,13 @@ class GrrApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val livePlatform = AndroidLiveActivityPlatform(
+            context = this,
+            channelId = "grr_drive_live",
+            channelName = "주행 기록 실시간 상태",
+            smallIconResId = android.R.drawable.ic_menu_mylocation,
+            requestPromotedOngoing = true,
+        )
         initializeWeftGps(this)
         initializeWeftBluetooth(this)
 
@@ -65,10 +75,12 @@ class GrrApplication : Application() {
                 Weft {
                     install(Gps)
                     install(Bluetooth)
+                    install(WeftLive) { platform = livePlatform }
                 }
             }
             single<GpsPlugin> { get<Weft>().get(GpsPlugin::class) }
             single<BluetoothPlugin> { get<Weft>().get(BluetoothPlugin::class) }
+            single<LiveActivityPlugin> { get<Weft>().get(LiveActivityPlugin::class) }
             single {
                 DriveRecorder(
                     gps = get<GpsPlugin>(),
@@ -95,6 +107,7 @@ class GrrApplication : Application() {
                     scope = appScope,
                     time = get<TimeSource>(),
                     carBluetooth = get<AndroidCarLinkSource>(),
+                    liveActivity = get<LiveActivityPlugin>(),
                 )
             }
         }

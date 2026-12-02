@@ -25,6 +25,7 @@ montage = { module = "run.thespot.montage:montage-kmp", version.ref = "montage" 
 weft-core = { module = "run.thespot.weft:weft-core", version.ref = "weft" }
 weft-gps = { module = "run.thespot.weft:weft-gps", version.ref = "weft" }
 weft-bluetooth = { module = "run.thespot.weft:weft-bluetooth", version.ref = "weft" }
+weft-live = { module = "run.thespot.weft:weft-live", version.ref = "weft" }
 
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

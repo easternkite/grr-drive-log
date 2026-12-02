@@ -32,6 +32,7 @@ dependencies {
     implementation(libs.weft.core)
     implementation(libs.weft.gps)
     implementation(libs.weft.bluetooth)
+    implementation(libs.weft.live)
     implementation(libs.koin.core)
 
     implementation(libs.compose.runtime)

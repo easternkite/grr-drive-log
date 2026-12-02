@@ -15,7 +15,7 @@ dependencies, rules and verification commands.
 | --- | --- | --- |
 | `:androidApp` | [androidApp/AGENTS.md](androidApp/AGENTS.md) | Application shell: Koin composition root, Activity, location foreground service, Bluetooth receiver, FileProvider. |
 | `:feature:home` | [feature/home/AGENTS.md](feature/home/AGENTS.md) | Compose Multiplatform screens, Montage theme and primitives, car Bluetooth picker, previews. |
-| `:feature:recording` | [feature/recording/AGENTS.md](feature/recording/AGENTS.md) | Recorder, trigger policy, session controller, settings, Android car-link source. |
+| `:feature:recording` | [feature/recording/AGENTS.md](feature/recording/AGENTS.md) | Recorder, trigger policy, session controller, live-activity presenter, settings, Android car-link source. |
 | `:core:drivelog` | [core/drivelog/AGENTS.md](core/drivelog/AGENTS.md) | Schema v1 models, JSON codec, track math, store contract. No Android, no Compose. |
 | `build-logic` | [build-logic/AGENTS.md](build-logic/AGENTS.md) | Included build with the `weft.*` convention plugins and the dependency allowlist. |
 

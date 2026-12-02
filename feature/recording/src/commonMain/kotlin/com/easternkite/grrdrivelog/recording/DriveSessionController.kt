@@ -4,6 +4,7 @@ import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
+import run.thespot.weft.live.LiveActivityPlugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,9 +42,15 @@ public class DriveSessionController(
     private val scope: CoroutineScope,
     private val time: TimeSource,
     private val carBluetooth: CarBluetoothDeviceCatalog? = null,
+    private val liveActivity: LiveActivityPlugin? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
+    private val livePresenter = DriveLiveActivityPresenter(
+        liveActivity = liveActivity,
+        time = time,
+        vehicleName = { mutableState.value.settings.vehicleName },
+    )
 
     private var stopJob: Job? = null
     private var started = false
@@ -55,7 +62,12 @@ public class DriveSessionController(
         scope.launch {
             val loaded = settingsStore.load()
             mutableState.update { it.copy(settings = loaded, sessions = store.list(), initialized = true) }
-            launch { recorder.snapshot.collect { snapshot -> mutableState.update { it.copy(recorder = snapshot) } } }
+            launch {
+                recorder.snapshot.collect { snapshot ->
+                    mutableState.update { it.copy(recorder = snapshot) }
+                    livePresenter.onRecorderSnapshot(snapshot)
+                }
+            }
             launch { carLink.events.collect { event -> onCarLink(event) } }
             refreshCarBluetoothDevices()
         }
@@ -72,6 +84,7 @@ public class DriveSessionController(
     public suspend fun stopRecording(): FinishedSession? {
         cancelPendingStop()
         val finished = recorder.stop()
+        if (finished != null) livePresenter.onFinished(finished)
         refreshSessions()
         if (finished != null) {
             mutableState.update {

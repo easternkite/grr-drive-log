@@ -18,9 +18,9 @@ ios_implementation: kotlin-first (no iOS target in this iteration)
 
 | Gradle project | Responsibility |
 | --- | --- |
-| `:androidApp` | `com.android.application` shell: `MainActivity`, `DriveSessionService` (location FGS), `CarLinkReceiver`, `GrrApplication` composition root, `FileProvider` sharing. |
+| `:androidApp` | `com.android.application` shell: `MainActivity`, `DriveSessionService` (location FGS), `CarLinkReceiver`, `GrrApplication` composition root with `AndroidLiveActivityPlatform` and the `LiveActivityPlugin` install, `FileProvider` sharing. |
 | `:core:drivelog` | Schema v1 models, JSON codec and validation, haversine/bearing/track statistics, session ids, `DriveLogStore` contract and in-memory implementation. No Android types. |
-| `:feature:recording` | `DriveRecorder` (Weft GPS → filtered samples → checkpoints), `GpsSampleFilter` (accuracy cut, implausible-jump cut, re-anchor after relocation), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
+| `:feature:recording` | `DriveRecorder` (Weft GPS → filtered samples → checkpoints), `GpsSampleFilter` (accuracy cut, implausible-jump cut, re-anchor after relocation), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, `DriveLiveActivityPresenter` for `weft-live`, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
 | `:feature:home` | Compose Multiplatform UI on Montage: `GrrApp`, recording card, settings with the car Bluetooth picker, session list, session detail with route canvas, formatting helpers, `GrrTheme` (Montage dark theme, no local palette), `GrrPrimitives` (text/toggle/divider). |
 | `build-logic` | Included build with `weft.kmp-library`, `weft.compose`, `weft.android-app` conventions; enables `run.thespot.weft.verify` with the dependency allowlist in every module. |
 
@@ -51,7 +51,7 @@ included build.
 | minSdk | 26 | java.time in the Android layer |
 | Koin | 4.2.2 (core DSL) | Weft catalog |
 | Ktor / Ktorfit | not used | client-only app, no HTTP |
-| Weft | main `ed02008` via composite build | `includeBuild("../weft")` |
+| Weft | main `ed02008` via composite build (`weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`) | `includeBuild("../weft")` |
 
 ## Compose previews
 
@@ -72,22 +72,36 @@ adds `org.jetbrains.compose.ui:ui-tooling` as a `debugImplementation`: layoutlib
 through `androidx.compose.ui.tooling.ComposeViewAdapter`, and without it Android Studio and Prevue draw
 the placeholder view instead of the screen. Neither ships in a release build.
 
+## Live activity
+
+`run.thespot.weft:weft-live` publishes the active drive as an ongoing notification through
+`AndroidLiveActivityPlatform`, installed as `LiveActivityPlugin` in `GrrApplication`. The platform
+posts on its own channel, `grr_drive_live`, with the activity id `drive-<sessionId>`; the
+`DriveSessionService` foreground notification keeps the separate `drive-session` channel and id,
+because Android requires that `startForeground()` notification for the `location` service type.
+`DriveLiveActivityPresenter` starts the activity when a session appears, updates the subtitle
+(`<distance> km · <speed>`) at most every 2.5 s, and ends it as `Completed` when the log is saved or
+`Cancelled` when the session is discarded. Every call is best-effort: a missing notification
+permission or a disabled channel leaves the recording untouched.
+
 ## Verification
 
 Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `ed02008`) after the GPS error filters,
-the car Bluetooth picker, Montage token pass and module landmarks:
+the car Bluetooth picker, Montage token pass, module landmarks and the `weft-live` integration:
 
 - `./gradlew check` → BUILD SUCCESSFUL, 0 failed tasks. It runs `verifyWeftAgents`, `verifyWeftPlugins`,
   `verifyWeftDependencies`, the host tests and `:androidApp:lintDebug` in one pass.
 - `verifyWeftAgents` → pass for `:androidApp`, `:core:drivelog`, `:feature:home` and `:feature:recording`;
   each module's landmark names the module and links up to the root `AGENTS.md`.
-- `verifyWeftPlugins` → pass; `:feature:home` reports `55 composable(s), 30 preview(s)`, 0 missing.
-- `verifyWeftDependencies` → 14 / 3 / 9 / 7 declared dependencies accepted for androidApp, core,
+- `verifyWeftPlugins` → pass; `:feature:home` reports `55 composable(s), 30 preview(s)`, 0 missing, and
+  `:androidApp` reports 3 installs (Gps, Bluetooth, WeftLive).
+- `verifyWeftDependencies` → 15 / 3 / 9 / 8 declared dependencies accepted for androidApp, core,
   home and recording, no `allowedDependencies` exception.
 - `./gradlew :androidApp:assembleDebug` → APK built.
-- Host tests: `:core:drivelog` 20 tests and `:feature:recording` 41 tests, 0 failures (the UI module has
-  no host tests). The recording suite includes `GpsSampleFilterTest` and the accuracy, spike, tunnel-gap,
-  re-anchor and stationary-jitter cases in `DriveRecorderTest`.
+- Host tests: `:core:drivelog` 20 tests and `:feature:recording` 47 tests, 0 failures (the UI module has
+  no host tests). The recording suite includes `GpsSampleFilterTest`, the accuracy, spike, tunnel-gap,
+  re-anchor and stationary-jitter cases in `DriveRecorderTest`, and the start/update/throttle/
+  completed/cancelled/permission cases in `DriveLiveActivityTest`.
 - `./gradlew :androidApp:lintDebug` → passes; 0 errors, 19 warnings (newer-version notices, one API-31
   manifest attribute).
 - Debug APK: 51 MB compressed; Montage contributes ~16 MB, mostly the four

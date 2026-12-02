@@ -32,5 +32,5 @@ android {
 
 extensions.configure<WeftExtension>("weft") {
     enforceDependencyWhitelist.set(true)
-    installedTypes.addAll("GpsPlugin", "BluetoothPlugin")
+    installedTypes.addAll("GpsPlugin", "BluetoothPlugin", "LiveActivityPlugin")
 }

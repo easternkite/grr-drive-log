@@ -13,10 +13,11 @@ about drive logic.
 
 ## Entry points and public surface
 
-- `GrrApplication.onCreate()` is the composition root. It initialises Weft GPS and Bluetooth, starts
-  Koin, builds `DriveRecorder`, `AndroidCarLinkSource`, `DriveSessionController`, the file store and
-  the settings store, then starts the car link and the controller. A cold process started by a
-  Bluetooth broadcast reaches this method before any screen exists.
+- `GrrApplication.onCreate()` is the composition root. It initialises Weft GPS and Bluetooth, creates
+  `AndroidLiveActivityPlatform`, installs `LiveActivityPlugin`, starts Koin, builds `DriveRecorder`,
+  `AndroidCarLinkSource`, `DriveSessionController`, the file store and the settings store, then starts
+  the car link and the controller. A cold process started by a Bluetooth broadcast reaches this
+  method before any screen exists.
 - `MainActivity` hosts `GrrApp` from `:feature:home`, collects `controller.state`, owns the session
   detail selection, and requests the runtime permissions (fine location, `BLUETOOTH_CONNECT`,
   `BLUETOOTH_SCAN`, notifications).
@@ -31,9 +32,9 @@ about drive logic.
 ## Dependencies and hierarchy
 
 This is the top of the dependency graph: it depends on `:feature:home`, `:feature:recording` and
-`:core:drivelog`, plus `weft-core`, `weft-gps`, `weft-bluetooth`, Koin, Compose runtime/UI and
-Montage KMP. Nothing depends on it. The module applies the `weft.android-app` convention, which turns
-on the dependency allowlist and requires the `GpsPlugin`/`BluetoothPlugin` installs. The parent map is
+`:core:drivelog`, plus `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`, Koin, Compose runtime/UI
+and Montage KMP. Nothing depends on it. The module applies the `weft.android-app` convention, which turns
+on the dependency allowlist and requires the `GpsPlugin`/`BluetoothPlugin`/`LiveActivityPlugin` installs. The parent map is
 [the repository AGENTS.md](../AGENTS.md).
 
 ## Rules

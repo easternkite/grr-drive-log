@@ -7,14 +7,18 @@ This module turns "the phone got into the car" into a stored drive. It owns the 
 the pure start/stop rules (`CarTriggerPolicy`), the orchestration point the UI observes
 (`DriveSessionController` and `ControllerState`), the user's recording preferences
 (`RecorderSettings` with `SharedPreferencesSettingsStore`), and the Android car-link detector
-(`AndroidCarLinkSource`). The automatic behaviour is the point of the app, so the decision logic stays
-plain Kotlin with injected time, scope and stores; only the Bluetooth/Android plumbing lives in
+(`AndroidCarLinkSource`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
+Weft's `weft-live` capability. The automatic behaviour is the point of the app, so the decision logic
+stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Android plumbing lives in
 `androidMain`.
 
 ## Entry points and public surface
 
 - `DriveSessionController.start()` loads settings and sessions, subscribes to `CarLinkSource.events`
-  and the recorder snapshot, and exposes `state: StateFlow<ControllerState>` to `:feature:home`.
+  and the recorder snapshot, forwards snapshots and finished sessions to `DriveLiveActivityPresenter`,
+  and exposes `state: StateFlow<ControllerState>` to `:feature:home`.
+- `DriveLiveActivityPresenter` starts, throttles updates to, and ends a platform-neutral live activity;
+  it accepts an optional `LiveActivityPlugin` so recorder tests and non-Android callers can omit it.
 - `startManual()`, `stopRecording()`, `updateSettings { }`, `refreshSessions()`,
   `deleteSession(id)`, `exportJson(id)`, `clearMessage()` are the actions the shell calls.
 - Car Bluetooth selection: `ControllerState.carBluetoothDevices` / `carBluetoothPermissionGranted`,
@@ -34,7 +38,7 @@ plain Kotlin with injected time, scope and stores; only the Bluetooth/Android pl
 ## Dependencies and hierarchy
 
 It depends on `:core:drivelog` for the schema, codec and store contract, on `weft-core`, `weft-gps`,
-`weft-bluetooth` and Koin, and on coroutines. `:feature:home` and `:androidApp` depend on it; it never
+`weft-bluetooth`, `weft-live` and Koin, and on coroutines. `:feature:home` and `:androidApp` depend on it; it never
 depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSource`,
 `SharedPreferencesSettingsStore`, `FileDriveLogStore`). The parent map is
 [the repository AGENTS.md](../../AGENTS.md).
