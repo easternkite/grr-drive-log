@@ -17,7 +17,9 @@ about drive logic.
   Koin with `GrrAppModule(this).module()`, then resolves the `Weft` runtime, the collected
   `List<WeftNavEntry>`, the `WeftNavController`, the stores and the controller before starting the car
   link and the controller. `GrrAppModule` assembles `Weft` from the GPS, Bluetooth, live-activity and
-  design-system `WeftContribution` values. `RecorderSettingsHolder` synchronously seeds the selected
+  design-system `WeftContribution` values. Each capability has its own primary type (`GpsWeftContribution`,
+  `BluetoothWeftContribution`, `WeftLiveWeftContribution`, `GrrDesignSystemContribution`) so Koin keeps
+  all four definitions. `RecorderSettingsHolder` synchronously seeds the selected
   car before a cold Bluetooth broadcast can arrive, even when no screen exists.
 - `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
   `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
@@ -51,7 +53,11 @@ turns on the dependency allowlist; capability plugins and the design system are 
   `@Module(includes = [GrrHomeModule::class])`. No file writes a Koin DSL module and none carries a
   `WEFT_ALLOW_MANUAL_KOIN_DSL` opt-out; keep it that way, and keep the module instance the only way
   Android objects enter the graph.
-- Build `Weft` from the complete `List<WeftContribution>` in `GrrAppModule`; do not install
+- Give every `WeftContribution` its own primary type and let the single `weft(...)` definition inject
+  all of them (`Weft(listOf(gps, bluetooth, live, designSystem))`). Never declare two `@Single`
+  definitions that both return `WeftContribution`: Koin keeps one definition per primary type and
+  qualifier, so the later one replaces the earlier ones — that silently dropped GPS, Bluetooth and
+  live activity and crashed v0.2.0 on launch with `MissingWeftPluginException`. Do not install
   capabilities or the design system through a second registry or a direct `Weft { }` app graph.
   Exactly one design system is allowed, and it is the Montage contribution.
 - Keep `MainActivity` as the Android adapter for `GrrHostActions`; screen routing and selected-session
@@ -69,6 +75,7 @@ turns on the dependency allowlist; capability plugins and the design system are 
 Run from the repository root:
 
 ```bash
+./gradlew :androidApp:testDebugUnitTest
 ./gradlew :androidApp:assembleDebug
 ./gradlew :androidApp:lintDebug
 ./gradlew :androidApp:verifyWeftAgents :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies
@@ -79,3 +86,5 @@ reading. `verifyWeftPlugins` scans 7 files, reports the one design-system instal
 findings. A manual smoke test needs a phone with Bluetooth and location permission: pair a car head
 unit, select it in the settings card, confirm the content clears the status bar and gesture bar, confirm
 the notification service starts on connection, and confirm the session is written when the link drops.
+`GrrAppStartupTest` boots `GrrApplication` under Robolectric, so a missing Koin definition, a dropped
+Weft capability or an unregistered navigation route fails the build instead of the phone.

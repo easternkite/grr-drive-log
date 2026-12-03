@@ -19,8 +19,6 @@ import org.koin.core.annotation.Single
 import run.thespot.weft.bluetooth.BluetoothPlugin
 import run.thespot.weft.bluetooth.koin.BluetoothWeftContribution
 import run.thespot.weft.core.Weft
-import run.thespot.weft.core.WeftContribution
-import run.thespot.weft.designsystem.montage.MontageDesignSystem
 import run.thespot.weft.live.AndroidLiveActivityPlatform
 import run.thespot.weft.live.LiveActivityPlatform
 import run.thespot.weft.live.LiveActivityPlugin
@@ -33,6 +31,9 @@ import run.thespot.weft.sensor.gps.koin.GpsWeftContribution
  *
  * The module instance carries the process [GrrApplication] into the graph, and it includes
  * `:feature:home`'s module so the app graph knows the entries and navigator the feature defines.
+ * Each contribution must have its own primary type because Koin keys definitions by primary type
+ * and qualifier. Returning `WeftContribution` from several definitions made later definitions
+ * replace earlier ones, dropping plugins and causing the v0.2.0 startup crash.
  */
 @Module(includes = [GrrHomeModule::class])
 @ComponentScan
@@ -54,28 +55,28 @@ public class GrrAppModule(private val application: GrrApplication) {
         requestPromotedOngoing = true,
     )
 
-    // The app module is the aggregation point for Weft capabilities and its Android adapter.
+    // Each capability has a distinct Koin primary type; see the class KDoc for the startup failure.
     @Single
-    public fun gpsContribution(): WeftContribution = GpsWeftContribution()
+    public fun gpsContribution(): GpsWeftContribution = GpsWeftContribution()
 
     @Single
-    public fun bluetoothContribution(): WeftContribution = BluetoothWeftContribution()
+    public fun bluetoothContribution(): BluetoothWeftContribution = BluetoothWeftContribution()
 
     @Single
-    public fun liveContribution(platform: LiveActivityPlatform): WeftContribution = WeftLiveWeftContribution(platform)
+    public fun liveContribution(platform: LiveActivityPlatform): WeftLiveWeftContribution =
+        WeftLiveWeftContribution(platform)
 
-    /** The app's one design system: Montage, always in its dark cabin theme. */
     @Single
-    public fun designSystemContribution(): WeftContribution =
-        WeftContribution { config ->
-            config.install(MontageDesignSystem) {
-                darkTheme = true
-            }
-        }
+    public fun designSystemContribution(): GrrDesignSystemContribution = GrrDesignSystemContribution()
 
-    /** Koin injects all definitions of this type into the capability list. */
+    /** Builds the runtime from one injected instance of every capability the app installs. */
     @Single
-    public fun weft(contributions: List<WeftContribution>): Weft = Weft(contributions)
+    public fun weft(
+        gps: GpsWeftContribution,
+        bluetooth: BluetoothWeftContribution,
+        live: WeftLiveWeftContribution,
+        designSystem: GrrDesignSystemContribution,
+    ): Weft = Weft(listOf(gps, bluetooth, live, designSystem))
 
     @Single
     public fun gpsPlugin(weft: Weft): GpsPlugin = weft.get(GpsPlugin::class)

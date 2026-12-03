@@ -123,23 +123,27 @@ host boundary through that interface. The Activity does not own session selectio
 
 ## Koin Annotations
 
-`GrrAppModule` is the annotated application graph and defines the recording services, stores,
-controller, the design-system contribution, and the GPS, Bluetooth and live-activity
-`WeftContribution` values; `Weft(contributions)` builds the runtime from that injected list, so app
-code never enumerates `install(...)` in a `Weft { }` factory. The graph is fully annotated and carries
-no `WEFT_ALLOW_MANUAL_KOIN_DSL` marker: the module class takes the process `GrrApplication` as a
-constructor parameter (`GrrAppModule(this@GrrApplication).module()`), publishes it with one `@Single`
-definition, and includes the feature module with `@Module(includes = [GrrHomeModule::class])`. Koin's
-compiler plugin therefore validates the whole graph at compile time — no `KOIN-W003` "graph not
-verifiable" and no `KOIN-D003` missing definition — and `verifyWeftPlugins` reports 0 wiring findings
-and 0 design-system duplicates for every module.
+`GrrAppModule` is the annotated application graph and defines the recording services, stores and
+controller. Each capability contribution has its own primary type (`GpsWeftContribution`,
+`BluetoothWeftContribution`, `WeftLiveWeftContribution` and `GrrDesignSystemContribution`), and the
+single `weft(...)` definition injects those four values and calls `Weft(listOf(...))`. Koin keeps one
+definition per primary type and qualifier, so several `@Single` definitions returning
+`WeftContribution` collapse to the last definition. That caused the v0.2.0 startup crash with
+`MissingWeftPluginException`; `androidApp`'s `GrrAppStartupTest` reproduces and guards against the
+regression. App code never enumerates `install(...)` in a `Weft { }` factory. The graph is fully
+annotated and carries no `WEFT_ALLOW_MANUAL_KOIN_DSL` marker: the module class takes the process
+`GrrApplication` as a constructor parameter (`GrrAppModule(this@GrrApplication).module()`), publishes
+it with one `@Single` definition, and includes the feature module with
+`@Module(includes = [GrrHomeModule::class])`. Koin's compiler plugin therefore validates the whole
+graph at compile time — no `KOIN-W003` "graph not verifiable" and no `KOIN-D003` missing definition —
+and `verifyWeftPlugins` reports 0 wiring findings and 0 design-system duplicates for every module.
 
 ## Verification
 
 Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `e3a58ea`) after the design-system
-migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03):
+migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03), and the v0.2.1 startup-crash fix:
 
-- `./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 267 tasks executed,
+- `./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed,
   0 failed. It runs `verifyWeftAgents`, `verifyWeftPlugins`, `verifyWeftDependencies`, the host tests
   and `:androidApp:lintDebug` in one pass.
 - `verifyWeftAgents` → pass for `:androidApp`, `:core:drivelog`, `:feature:home` and `:feature:recording`;
@@ -152,15 +156,17 @@ migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03)
   home and recording, with no `allowedDependencies` exception. `:androidApp` and `:feature:home` each
   declare exactly one design system, `weft-designsystem-montage`, and no module declares Montage KMP.
 - `./gradlew :androidApp:assembleDebug` → APK built.
-- Host tests: `:core:drivelog` 20 tests and `:feature:recording` 47 tests, 0 failures (the UI module has
-  no host tests). The recording suite includes `GpsSampleFilterTest`, the accuracy, spike, tunnel-gap,
-  re-anchor and stationary-jitter cases in `DriveRecorderTest`, and the start/update/throttle/
-  completed/cancelled/permission cases in `DriveLiveActivityTest`.
+- Tests: `:core:drivelog` 20, `:feature:recording` 47 and `:androidApp` 1 (`GrrAppStartupTest`, which
+  boots `GrrApplication` under Robolectric and resolves the Weft runtime, all four capabilities, the
+  navigation entry and the route serializers) — 68 tests, 0 failures. The recording suite includes
+  `GpsSampleFilterTest`, the accuracy, spike, tunnel-gap, re-anchor and stationary-jitter cases in
+  `DriveRecorderTest`, and the start/update/throttle/completed/cancelled/permission cases in
+  `DriveLiveActivityTest`.
 - `./gradlew :androidApp:lintDebug` → passes; 0 errors, 21 warnings (newer-version notices, one API-31
   manifest attribute).
 - Debug APK: 53,628,399 bytes (about 51 MiB), sha256
-  `021b57e35d67859c620428dff5da8db5ae1e0876e893bb74416266c2eb7a5eb6`, `versionCode 2`,
-  `versionName 0.2.0`; the Montage leaf contributes most of the bulk, mostly the four Pretendard
+  `85ae0fa0b5b58225d73a992dc414a01f96582efd355e6ba9e3912c85575d8256`, `versionCode 3`,
+  `versionName 0.2.1`; the Montage leaf contributes most of the bulk, mostly the four Pretendard
   weights it packages as both Compose resources and Android font resources.
 - `grep -rn "run.thespot.montage\|com.wanted.android\|androidx.compose.material\|org.jetbrains.compose.material"` over `androidApp`, `feature`, `core`, `build-logic` → no matches.
 - `cd overlay && npm test` → 23 tests; `node tools/render.mjs` → 60 fps VP9 `yuva420p` WebM whose
@@ -184,7 +190,9 @@ migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03)
    carries the process `GrrApplication` into the graph and includes the feature module, so no file
    writes the Koin DSL, and the graph is verified at compile time. The plugin warns that Kotlin 2.4.21
    is newer than its newest verified version (2.4.20) and proceeds with the 2.4.20 adapter; the build
-   and the generated wiring are unaffected.
+   and the generated wiring are unaffected. Compile-time verification does not catch two `@Single`
+   definitions that share a primary type, because Koin keeps only one of them at runtime;
+   `GrrAppStartupTest` covers that gap.
 4. **compileSdk 37.1.** Compose 1.13.0 Android artifacts require API 37.1. The application convention
    sets `compileSdkMinor = 1`; the KMP library extension does not expose that property, so its
    convention uses AGP's `compileSdk { version = release(37) { minorApiLevel = 1 } }`. Both modules

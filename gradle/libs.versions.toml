@@ -1,4 +1,7 @@
 [versions]
+junit = "4.13.2"
+robolectric = "4.18.1"
+androidx-test-core = "1.7.0"
 kotlin = "2.4.21"
 agp = "9.3.1"
 compose = "1.13.0"
@@ -11,6 +14,9 @@ weft = "0.1.0-SNAPSHOT"
 navigation3 = "1.2.0"
 
 [libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-compose-compiler-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
