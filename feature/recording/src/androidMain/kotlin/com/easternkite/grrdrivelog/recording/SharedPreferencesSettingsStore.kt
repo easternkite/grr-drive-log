@@ -35,7 +35,14 @@ public class SharedPreferencesSettingsStore(
             vehicleName = prefs.getString("vehicleName", defaults.vehicleName) ?: defaults.vehicleName,
             markerAsset = prefs.getString("markerAsset", defaults.markerAsset) ?: defaults.markerAsset,
             minimumSampleIntervalMillis = prefs.getLong("minimumSampleIntervalMillis", defaults.minimumSampleIntervalMillis),
-            maxAccuracyMeters = prefs.getFloat("maxAccuracyMeters", defaults.maxAccuracyMeters.toFloat()).toDouble(),
+            // The v0.2.4 key saved the old 50 m ceiling; a fix that coarse is what v0.2.5 drops, so
+            // the new key starts from the 25 m default instead of inheriting it.
+            maxAccuracyMeters = prefs.getFloat("maxAccuracyMetersV2", defaults.maxAccuracyMeters.toFloat()).toDouble(),
+            stationarySpeedKph = prefs.getFloat("stationarySpeedKph", defaults.stationarySpeedKph.toFloat()).toDouble(),
+            stationaryDriftFloorMeters = prefs.getFloat(
+                "stationaryDriftFloorMeters",
+                defaults.stationaryDriftFloorMeters.toFloat(),
+            ).toDouble(),
             maxPlausibleSpeedKph = prefs.getFloat("maxPlausibleSpeedKph", defaults.maxPlausibleSpeedKph.toFloat()).toDouble(),
             maxJumpCheckGapMillis = prefs.getLong("maxJumpCheckGapMillis", defaults.maxJumpCheckGapMillis),
             selectedObdAdapterAddress = prefs.getString(
@@ -66,7 +73,9 @@ public class SharedPreferencesSettingsStore(
             .putString("vehicleName", settings.vehicleName)
             .putString("markerAsset", settings.markerAsset)
             .putLong("minimumSampleIntervalMillis", settings.minimumSampleIntervalMillis)
-            .putFloat("maxAccuracyMeters", settings.maxAccuracyMeters.toFloat())
+            .putFloat("maxAccuracyMetersV2", settings.maxAccuracyMeters.toFloat())
+            .putFloat("stationarySpeedKph", settings.stationarySpeedKph.toFloat())
+            .putFloat("stationaryDriftFloorMeters", settings.stationaryDriftFloorMeters.toFloat())
             .putFloat("maxPlausibleSpeedKph", settings.maxPlausibleSpeedKph.toFloat())
             .putLong("maxJumpCheckGapMillis", settings.maxJumpCheckGapMillis)
             .putString("selectedObdAdapterAddress", settings.selectedObdAdapterAddress)

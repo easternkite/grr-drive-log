@@ -68,7 +68,7 @@ repository — change Weft upstream and bump the checkout in `WEFT.md` and `sett
   add another navigation stack or route registry.
 - Only the car Bluetooth device the user selected may trigger automatic recording; no selection means
   no automatic start.
-- Unusable GPS fixes and stationary drift never reach the recorded distance.
+- Unusable GPS fixes and stationary drift never reach the recorded track or distance.
 - Overlay rendering must use only the Canvas2D API so `paint.js` runs unchanged in the browser and in
   `@napi-rs/canvas`.
 - Keep tracked content in English; keep generated output (`overlay/out`, `node_modules`, `build`) out of git.

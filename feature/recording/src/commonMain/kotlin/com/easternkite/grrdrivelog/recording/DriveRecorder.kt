@@ -109,6 +109,8 @@ public class DriveRecorder(
             maxAccuracyMeters = config.maxAccuracyMeters,
             maxPlausibleSpeedKph = config.maxPlausibleSpeedKph,
             maxJumpCheckGapMillis = config.maxJumpCheckGapMillis,
+            stationarySpeedKph = config.stationarySpeedKph,
+            stationaryDriftFloorMeters = config.stationaryDriftFloorMeters,
         ).also { it.reset() }
         current = SessionMeta(
             id = id,
@@ -207,26 +209,16 @@ public class DriveRecorder(
                         if (last != null) {
                             distanceMeters += legDistanceMeters(last, sample)
                         }
+                        publishLive(offsetMillis = offset, sample = sample)
                     }
-                    GpsSampleDecision.Reanchor -> samples += sample
+                    GpsSampleDecision.Reanchor -> {
+                        samples += sample
+                        publishLive(offsetMillis = offset, sample = sample)
+                    }
+                    // A parked car keeps its clock and speed readout live; its track does not move.
+                    GpsSampleDecision.Stationary ->
+                        publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
                     is GpsSampleDecision.Drop -> return@collect
-                }
-
-                mutableSnapshot.update { snapshot ->
-                    val session = snapshot.session ?: return@update snapshot
-                    snapshot.copy(
-                        gpsState = GpsState.LIVE,
-                        gpsMessage = null,
-                        session = session.copy(
-                            sampleCount = samples.size,
-                            distanceMeters = distanceMeters,
-                            durationMillis = offset,
-                            speedKph = sample.speedKph,
-                            bearingDegrees = sample.bearingDegrees ?: session.bearingDegrees,
-                            latitude = sample.lat,
-                            longitude = sample.lon,
-                        ),
-                    )
                 }
             }
         } catch (error: GpsException) {
@@ -241,6 +233,30 @@ public class DriveRecorder(
             throw error
         } catch (error: Exception) {
             mutableSnapshot.update { it.copy(gpsState = GpsState.ERROR, gpsMessage = error.message) }
+        }
+    }
+
+    /**
+     * Publishes the live session to the UI. A [sample] also moves the displayed position; the
+     * stationary case passes `null` so the marker stays on the last recorded point instead of
+     * following the receiver's wobble, while the duration keeps counting.
+     */
+    private fun publishLive(offsetMillis: Long, sample: DriveSample?, speedKph: Double? = sample?.speedKph) {
+        mutableSnapshot.update { snapshot ->
+            val session = snapshot.session ?: return@update snapshot
+            snapshot.copy(
+                gpsState = GpsState.LIVE,
+                gpsMessage = null,
+                session = session.copy(
+                    sampleCount = samples.size,
+                    distanceMeters = distanceMeters,
+                    durationMillis = offsetMillis,
+                    speedKph = speedKph,
+                    bearingDegrees = sample?.bearingDegrees ?: session.bearingDegrees,
+                    latitude = sample?.lat ?: session.latitude,
+                    longitude = sample?.lon ?: session.longitude,
+                ),
+            )
         }
     }
 

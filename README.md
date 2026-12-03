@@ -32,15 +32,15 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
 ./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, track math (41 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD (53 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD (61 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
-`./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0
-failed; `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,693,935 bytes, sha256 `af6a18eb…d0897b`, `versionName 0.2.4`, `versionCode 6`), all 95 host tests
-passed (41 in `:core:drivelog`, 53 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
+`./gradlew --no-daemon check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks
+executed, 0 failed (3m 2s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,693,935 bytes, sha256 `b9131a0f…23a629`, `versionName 0.2.5`, `versionCode 7`), all 103 host tests
+passed (41 in `:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
 reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system
 install, 52 composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and
 `verifyWeftDependencies` passed for all four modules.
@@ -49,10 +49,14 @@ install, 52 composables and 29 previews in `:feature:home`, no preview or wiring
 
 - **Recording** — `DriveRecorder` subscribes to `weft-gps`, keeps one ordered sample list, checkpoints
   every 15 s so a crash does not lose the drive, and writes a versioned JSON file on stop.
-- **GPS filtering** — a fix whose reported accuracy is worse than 50 m is not recorded, a fix that
-  implies a jump faster than 300 km/h from the last kept one is treated as a spike, and gaps longer
-  than 30 s (a tunnel) are kept without a spike check. While the car is stopped, jitter inside the GPS
-  accuracy radius no longer adds distance.
+- **GPS filtering** — a fix that reports no accuracy, or one worse than 25 m, is not recorded, so the
+  first indoor/network-tower fix (37–46 m in a real parked session) never opens a route. Once a fix is
+  recorded, a fix while the car stands still is held out of the track instead of being appended: either
+  the OBD-II adapter reports 0 km/h, or the fix reports no speed (or under 1.8 km/h) and sits inside the
+  larger of 15 m and its own accuracy radius. A held fix keeps the live duration and speed readout
+  moving but adds no point and no distance, so a parked hour is a straight line, not a zigzag. A fix
+  that implies a jump faster than 300 km/h from the last kept one is still treated as a spike, and gaps
+  longer than 30 s (a tunnel) are kept without a spike check.
 - **Automatic trigger** — a car Bluetooth link starts a session; a disconnect schedules a stop after a
   45 s grace period, and reconnecting inside that window cancels it. Sessions shorter than 90 s or
   500 m are discarded as false triggers (manual sessions are always kept).

@@ -39,8 +39,9 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   service, `0xFFF1` notify, `0xFFF2` write). The controller owns scanning, the persisted selection
   (`selectedObdAdapterAddress` / `selectedObdAdapterName`), connect and the polling loop, and the
   recorder copies the newest reading into each sample through its `obdTelemetry` provider.
-- `GpsSampleFilter` rejects fixes with poor reported accuracy or implausible jumps, exempts jumps
-  after long GPS gaps, and accepts a new anchor after repeated rejected jumps.
+- `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
+  the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
+  after repeated rejected jumps.
 
 ## Dependencies and hierarchy
 
@@ -58,9 +59,14 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   session. The trigger policy enforces this a second time under the Android source filter.
 - Automatic sessions are discarded when they are shorter than `discardShorterThanMillis` or moved less
   than `discardShorterThanMeters`; manual sessions are always kept.
-- `DriveRecorder` filters fixes before appending them; missing accuracy passes, while an accuracy
-  above `maxAccuracyMeters` or an implausible short-gap jump is dropped. Repeated jumps re-anchor,
-  and long gaps are recorded without spike checking.
+- `DriveRecorder` filters fixes before appending them. A fix that reports no accuracy, or one above
+  `maxAccuracyMeters` (25 m), is dropped, so a parked phone no longer opens a route with a 40 m
+  network-tower fix. Once a fix is recorded, a fix while the car stands still is held out of the track:
+  the OBD speed is exactly 0, or the reported speed is missing or under `stationarySpeedKph` and the
+  leg stays inside the larger of `stationaryDriftFloorMeters` and the fix's accuracy radius. A held
+  fix still advances the live duration and speed readout, it just adds no point and no distance. An
+  implausible short-gap jump is dropped, repeated jumps re-anchor, and long gaps are recorded without
+  spike checking.
 - Clearing the car selection must also stop the BLE watch, so a parked car cannot keep a session
   alive through a stale advertisement.
 - Telemetry is decoration on top of the track: a failing, absent or slow adapter must never stop,

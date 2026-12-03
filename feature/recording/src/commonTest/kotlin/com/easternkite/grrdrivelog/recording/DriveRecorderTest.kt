@@ -50,7 +50,7 @@ class DriveRecorderTest {
         offsetMillis: Long,
         lat: Double = 37.5000,
         lon: Double = 127.0000,
-        speedMetersPerSecond: Double = 40.0 / 3.6,
+        speedMetersPerSecond: Double? = 40.0 / 3.6,
         accuracyMeters: Double? = 3.0,
     ) = GpsLocation(
         latitude = lat,
@@ -289,7 +289,7 @@ class DriveRecorderTest {
     }
 
     @Test
-    fun keepsFixWithoutAccuracy() = runTest {
+    fun dropsFixWithoutAccuracy() = runTest {
         val gps = FakeGps()
         val store = InMemoryDriveLogStore()
         val clock = Clock()
@@ -300,7 +300,8 @@ class DriveRecorderTest {
         gps.source.emit(location(clock, 0, accuracyMeters = null))
         runCurrent()
 
-        assertEquals(1, recorder.snapshot.value.session?.sampleCount)
+        assertEquals(0, recorder.snapshot.value.session?.sampleCount)
+        assertEquals(GpsState.WAITING_FOR_FIX, recorder.snapshot.value.gpsState)
         clock.now += 1_000
         recorder.stop()
     }
@@ -393,9 +394,96 @@ class DriveRecorderTest {
         runCurrent()
 
         val active = assertNotNull(recorder.snapshot.value.session)
-        assertEquals(20, active.sampleCount)
+        // Only the first fix anchors the session; the 19 wobbles never enter the track.
+        assertEquals(1, active.sampleCount)
         assertTrue(active.distanceMeters < 0.001, "distance ${active.distanceMeters}")
+        // The clock and the speed readout still follow the parked car.
+        assertEquals(19_000L, active.durationMillis)
+        assertEquals(0.0, active.speedKph)
         clock.now += 19_000
+        recorder.stop()
+    }
+
+    @Test
+    fun parkedSessionFromTheRealDriveLogKeepsOneAnchor() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val store = InMemoryDriveLogStore()
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(discardShorterThanMillis = 0L, discardShorterThanMeters = 0.0),
+        )
+        recorder.start(TriggerInfo(TriggerKind.CAR_BLUETOOTH, "GRANDEUR", "A8:B9:B3:0A:B9:F0"))
+        runCurrent()
+
+        // grr-drive-20261203T140251-57b4.json: two 36.9 m / 45.6 m start-up fixes, then parked jitter.
+        gps.source.emit(location(clock, 37, lat = 37.4797879, lon = 126.9010305, speedMetersPerSecond = null, accuracyMeters = 36.93))
+        gps.source.emit(location(clock, 2_624, lat = 37.4798403, lon = 126.9007405, speedMetersPerSecond = null, accuracyMeters = 45.60))
+        gps.source.emit(location(clock, 12_393, lat = 37.4798181, lon = 126.9010086, speedMetersPerSecond = null, accuracyMeters = 17.52))
+        gps.source.emit(location(clock, 22_044, lat = 37.4798460, lon = 126.9009927, speedMetersPerSecond = null, accuracyMeters = 18.93))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(1, active.sampleCount)
+        assertEquals(0.0, active.distanceMeters)
+        assertEquals(22_044L, active.durationMillis)
+        clock.now += 22_044
+        recorder.stop()
+        assertEquals(1, assertNotNull(store.read("session-1")).samples.size)
+    }
+
+    @Test
+    fun obdZeroKeepsTheTrackStillWhileTheCarIsParked() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val store = InMemoryDriveLogStore()
+        val reading = ObdTelemetry(rpm = 780.0, speedKph = 0.0)
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        // The receiver alternates between two spots 44 m apart and claims 40 km/h; OBD says 0.
+        gps.source.emit(location(clock, 0, lat = 37.5000))
+        gps.source.emit(location(clock, 1_000, lat = 37.5004))
+        gps.source.emit(location(clock, 2_000, lat = 37.5000))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(1, active.sampleCount)
+        assertEquals(0.0, active.distanceMeters)
+        clock.now += 2_000
+        recorder.stop()
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(1, saved.samples.size)
+        assertEquals(0.0, saved.samples.single().obdSpeedKph)
+    }
+
+    @Test
+    fun keepsDrivingAwayOutOfTheParkingSpot() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, InMemoryDriveLogStore(), clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, speedMetersPerSecond = 0.0))
+        gps.source.emit(location(clock, 10_000, lat = 37.50027, speedMetersPerSecond = 0.0))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(2, active.sampleCount)
+        assertTrue(active.distanceMeters > 25.0, "distance ${active.distanceMeters}")
+        clock.now += 10_000
         recorder.stop()
     }
 }

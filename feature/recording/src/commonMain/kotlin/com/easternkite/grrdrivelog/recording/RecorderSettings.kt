@@ -24,8 +24,12 @@ public data class RecorderSettings(
     public val markerAsset: String = "grandeur-ig-marker-black-v2.png",
     /** GPS samples closer together than this are dropped to keep files small. */
     public val minimumSampleIntervalMillis: Long = 500L,
-    /** Fixes whose reported horizontal accuracy is worse than this are dropped. */
-    public val maxAccuracyMeters: Double = 50.0,
+    /** Fixes that report no horizontal accuracy, or one worse than this, are dropped. */
+    public val maxAccuracyMeters: Double = 25.0,
+    /** Fixes below this speed can be stationary drift when they stay inside the drift radius. */
+    public val stationarySpeedKph: Double = 1.8,
+    /** A slow fix closer than this (or than its accuracy radius) while parked is not a movement. */
+    public val stationaryDriftFloorMeters: Double = 15.0,
     /** A fix that implies a faster jump than this from the last kept fix is a spike and is dropped. */
     public val maxPlausibleSpeedKph: Double = 300.0,
     /** Jumps spanning a longer gap than this (tunnel, lost fix) are not spike-checked. */
