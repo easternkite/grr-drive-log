@@ -15,15 +15,16 @@ grr-drive-log/
   build-logic/           Included build with the weft.* convention plugins
   overlay/               Browser preview and headless 60 fps renderer (node + canvas + ffmpeg)
   gradle/                Wrapper and version catalog
-  settings.gradle.kts    Includes ../weft as a composite build (Weft main @ 64c9c98)
+  settings.gradle.kts    Includes ../weft as a composite build (Weft main @ e3a58ea)
 ```
 
 ## Build and test
 
 Requirements: JDK 17, Android SDK platform **37.1**, and a Weft checkout at `../weft` (main @
-`64c9c98`). The app consumes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live` and
-`weft-navigation` from that checkout through `includeBuild("../weft")`; nothing has to be published
-first.
+`e3a58ea`). The app consumes `weft-core`, `weft-designsystem-montage`, `weft-gps`, `weft-bluetooth`,
+`weft-live` and `weft-navigation` from that checkout through `includeBuild("../weft")`; nothing has to
+be published first. The one design system the app installs is the Montage leaf, so the UI stack is
+`WeftScaffold`/`WeftText`/`WeftButton`/… from `:weft-core` and no module declares Montage KMP directly.
 
 ```bash
 export JAVA_HOME=/workspace/.toolchains/jdk17
@@ -35,11 +36,13 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
-Verified on 2026-12-03 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `64c9c98`:
-`./gradlew check :androidApp:assembleDebug` → BUILD SUCCESSFUL, `assembleDebug` produced
-`androidApp/build/outputs/apk/debug/androidApp-debug.apk` (53,587,539 bytes), all 67 host tests passed,
-and `verifyWeftAgents`, `verifyWeftPlugins` (dependency-injection wiring included) and
-`verifyWeftDependencies` passed for all four modules.
+Verified on 2026-12-03 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
+`./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 267 tasks executed, 0
+failed; `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,628,399 bytes, `versionName 0.2.0`), all 67 host tests passed, `:androidApp:lintDebug` reported 0
+errors and 21 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install, 45
+composables and 25 previews in `:feature:home`, no preview or wiring suppressions) and
+`verifyWeftDependencies` (16 / 3 / 13 / 8 declared dependencies) passed for all four modules.
 
 ## What the app does
 
@@ -106,13 +109,14 @@ npm test
 
 - **No iOS target yet.** The client modules are KMP with an Android target only; an Apple target needs
   a macOS host to compile and was deliberately left out instead of shipping an unbuildable target.
-- **Montage is not used.** Weft's design system publishes 0.0.12 built against Compose 1.10 / Kotlin
-  2.2, while Weft main pins Compose 1.12.1 / Kotlin 2.4.21. Per the dependency policy this is a
-  recorded tuple incompatibility, so the UI uses Compose Material3 with the same tokens in
-  `GrrTheme.kt`. Switching back is a one-module change once Montage tracks the current Compose line.
-- **Koin runtime instead of Koin Annotations.** The graph in `GrrApplication` uses the Koin DSL, so the
-  build does not need KSP. Compose is not the bottleneck here; annotations can be adopted without
-  touching the UI.
+- **The design system is a Weft leaf.** The screens are written against `:weft-core`'s `Weft*`
+  components and `LocalWeftTheme` tokens, and the app installs exactly one leaf,
+  `run.thespot.weft:weft-designsystem-montage`. Switching to another leaf (Material 3 or MIUIX) is a
+  dependency and `install(...)` choice in `GrrAppModule`, not a screen rewrite; the cabin monospace
+  readout is the one visual detail that depends on Montage's type scale.
+- **Fully annotated dependency graph.** Koin Annotations build the graph (`GrrAppModule` takes the
+  `GrrApplication` instance and includes `GrrHomeModule`), so the Koin compiler plugin verifies the
+  whole graph at compile time and no file writes the Koin DSL.
 - **Device verification.** Auto-start from a Bluetooth broadcast, the foreground-service exemption on
   Android 14+, and GPS behaviour with the screen off need a real phone in the car; the host tests cover
   the policy and recorder logic but not the platform integration.

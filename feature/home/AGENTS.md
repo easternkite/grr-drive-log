@@ -1,26 +1,31 @@
-# :feature:home — Compose Multiplatform screens on Montage
+# :feature:home — Compose Multiplatform screens on the Weft design system
 
 ## Role / responsibility
 
 This module owns the whole user interface and its Navigation 3 destinations: the home screen (status
-header, live recording card, primary start/stop button, message bar, settings card, recent session
+top bar, live recording card, primary start/stop button, message bar, settings card, recent session
 list), the session detail screen (route canvas, statistics grid, export/delete actions), and the small
-formatting helpers the screens share. It is a Compose Multiplatform module whose only design system
-is Montage KMP
-(`run.thespot.montage:montage-kmp`): the theme, the buttons, the colours and the type scale all come
-from Montage's dark tokens. Material 3 is deliberately absent — montage-kmp 0.0.12 does not publish
-Compose API on its Android compile classpath, so app code must not import a material symbol either.
-The screens are stateless: they receive a `ControllerState` and `GrrActions` and never touch Bluetooth,
-GPS or the file store, which keeps every screen renderable in a preview.
+formatting helpers the screens share. It is a Compose Multiplatform module written against
+`:weft-core`, not against a UI library: every screen is a `WeftScaffold` frame, every text, button,
+switch, card, surface and divider is a `Weft*` component, and every colour, type role, spacing step and
+shape comes from `LocalWeftTheme.current`. The one design system the app installs is Montage
+(`run.thespot.weft:weft-designsystem-montage`), and this module only declares that leaf — never
+`run.thespot.montage:montage-kmp`, Compose Material or Compose Material 3. The screens are stateless:
+they receive a `ControllerState` and `GrrActions` and never touch Bluetooth, GPS or the file store,
+which keeps every screen renderable in a preview.
 
 ## Entry points and public surface
 
-- `GrrApp(koin, offsetMillis, hostActions)` is the single entry point `:androidApp` calls. It wraps
-  `WeftNavHost` in `GrrTheme` and collects every feature entry from Koin.
+- `GrrApp(weft, entries, controller, offsetMillis, hostActions)` is the single entry point
+  `:androidApp` calls. It wraps the Navigation 3 host in `WeftApp(weft)`, so the installed design
+  system applies its theme and publishes the tokens, and provides `LocalGrrHostActions` and
+  `LocalUtcOffsetMillis` to the destinations. It is previewable: `previewWeft` (the same Montage
+  `WeftContribution` the app installs), a fake entry that registers `HomeRoute`, `GrrNavigator()` and
+  `NoOpGrrHostActions` render it without Koin or Android.
 - `HomeRoute` and `SessionDetailRoute` are the serializable Navigation 3 keys. `GrrNavEntry` owns
   both destinations, and `grrEntry` installs them into the Weft Navigation 3 host.
 - `GrrHomeModule` scans the feature's entries and `GrrNavigator` binds the feature navigator to
-  `WeftNavController`.
+  `WeftNavController`; the app module includes `GrrHomeModule` with `@Module(includes = ...)`.
 - `GrrHostActions` is the Android host contract for recording starts, Bluetooth permissions and
   session sharing. `LocalGrrHostActions` and `LocalUtcOffsetMillis` provide those host values to
   destinations without adding Android types to this module.
@@ -30,38 +35,39 @@ GPS or the file store, which keeps every screen renderable in a preview.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,
   settings (including the selected car Bluetooth device), paired device list and its permission flag,
   stored sessions, pending stop time and the one-line message.
-- `GrrTheme` / `grrType()` bind Montage's `DesignSystemTheme` and type scale; `GrrPrimitives.kt`
-  provides `GrrText`, `GrrSwitch` and `GrrDivider` because 0.0.12 exposes no public text composable
-  and keeps its switch internal.
-- `RouteCanvas(samples, modifier)` draws a north-up route preview with Compose Canvas only.
+- `RouteCanvas(samples, modifier)` draws a north-up route preview with Compose Canvas only, using the
+  theme's `primary`, `success`, `error`, `outline` and `background` roles.
 
 ## Dependencies and hierarchy
 
 The module depends on `:core:drivelog` and `:feature:recording` (it reads their models and state),
-`weft-core`, `weft-navigation`, AndroidX Navigation 3 runtime, Koin core and annotations, Kotlin
-serialization, Compose runtime/foundation/ui and Montage KMP, plus `ui-tooling-preview` for the
-`@Preview` annotation. It applies the Koin Compiler Plugin to expose its annotated module to
-`:androidApp`. Only `:androidApp` depends on it, and it must stay free of Android APIs so the screens
-could be reused on another platform later. The parent map is
-[the repository AGENTS.md](../../AGENTS.md).
+`weft-core`, `weft-navigation`, `weft-designsystem-montage` (the one design-system leaf), AndroidX
+Navigation 3 runtime, Koin core and annotations, Kotlin serialization, Compose runtime/foundation/ui and
+`ui-tooling-preview` for the `@Preview` annotation. It applies the Koin Compiler Plugin. Only
+`:androidApp` depends on it, and it must stay free of Android APIs so the screens could be reused on
+another platform later. The parent map is [the repository AGENTS.md](../../AGENTS.md).
 
 ## Rules
 
-- No `androidx.compose.material*` / `org.jetbrains.compose.material*` import and no second colour
-  palette: read colours through `DesignSystemTheme.colors.*` and text styles through `grrType()`. A
-  hex colour literal is a bug unless it is a bundled asset.
-- Montage's `WantedTextButton` expands to the largest constraint it is offered, so every one placed in
-  a `Row` must pin both sides (`Modifier.size(width = …, height = …)`). The previews make this visible.
+- Screens never import a UI library: no `com.wanted.android.wanted.design.*`, no
+  `androidx.compose.material*`, no `org.jetbrains.compose.material*`. Text, buttons, toggles, containers,
+  dividers and the screen frame come from `:weft-core`; if a component is missing, add it to Weft through
+  a policy change rather than working around it here.
+- Colours, type, spacing and shapes come from `LocalWeftTheme.current`. A hex colour literal is a bug
+  unless it is a bundled asset. Text picks a semantic `WeftTextRole` instead of a font size, so the
+  screens render in every design system and in light or dark mode.
+- Every screen renders inside `WeftScaffold` and applies the received `innerPadding` to its content
+  root followed by `consumeWindowInsets(innerPadding)`, with `contentWindowInsets` left at its
+  `WindowInsets.safeDrawing` default. That pair is what keeps the content clear of the status bar, the
+  display cutout, the gesture bar and the iOS safe area; do not drop it or add a second set of insets.
 - Every concrete `@Composable` keeps a `@Preview @Composable` wrapper at the bottom of its file, with
-  fixed sample state, no GPS/Bluetooth/file access, and `GrrTheme` around it where colours are read.
-  The Weft scanner (`verifyWeftPlugins`) counts them and fails on a gap.
+  fixed sample state, no GPS/Bluetooth/file access, and `WeftApp(previewWeft) { ... }` around it. The
+  Weft scanner (`verifyWeftPlugins`) counts them and fails on a gap; this module carries no
+  `WEFT_MISSING_COMPOSE_PREVIEW` suppression.
 - The feature owns `HomeRoute`, `SessionDetailRoute`, and their `@Factory GrrNavEntry`. The app gathers
   entries with `koin.getAll<WeftNavEntry>()`; keep Navigation 3 registration in `grrEntry`, do not
   add Compose Navigation, Voyager, Decompose or a custom back stack, and retain Weft's default
   `WeftNavTransitions`.
-- `GrrApp` is the Koin-backed Navigation 3 host and cannot run in a preview. Keep its
-  `WEFT_MISSING_COMPOSE_PREVIEW` suppression and provide fixed-state previews for the individual
-  screens instead.
 - The settings card is the only place that changes recording preferences; keep the car Bluetooth
   picker there and keep the "no permission" and "no paired device" states explained to the user.
 - User-visible strings are Korean; comments, KDoc and preview names' descriptive part follow the
@@ -74,6 +80,6 @@ could be reused on another platform later. The parent map is
 ./gradlew :feature:home:compileAndroidMain
 ```
 
-`verifyWeftPlugins` reports `N composable(s), M preview(s)`; a missing preview fails the build. On the
-Mac mini, `prevue` renders the previews to PNG so layout regressions (button expansion, clipped lists,
-vertical text) are caught before a phone install.
+`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 45 and 25 after the design-system
+migration — and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
+so layout regressions (clipped lists, vertical text, inset overlap) are caught before a phone install.

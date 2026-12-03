@@ -2,7 +2,7 @@ package com.easternkite.grrdrivelog.android
 
 import android.app.Application
 import com.easternkite.grrdrivelog.core.DriveLogStore
-import com.easternkite.grrdrivelog.home.grrHomeModule
+import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
@@ -13,6 +13,9 @@ import kotlinx.coroutines.launch
 import org.koin.core.Koin
 import org.koin.core.context.startKoin
 import run.thespot.weft.bluetooth.initializeWeftBluetooth
+import run.thespot.weft.core.Weft
+import run.thespot.weft.navigation.WeftNavController
+import run.thespot.weft.navigation.WeftNavEntry
 import run.thespot.weft.sensor.gps.initializeWeftGps
 
 /**
@@ -23,6 +26,12 @@ import run.thespot.weft.sensor.gps.initializeWeftGps
  */
 class GrrApplication : Application() {
     public lateinit var koin: Koin
+        private set
+    lateinit var weft: Weft
+        private set
+    lateinit var navEntries: List<WeftNavEntry>
+        private set
+    lateinit var navController: WeftNavController
         private set
     lateinit var appScope: CoroutineScope
         private set
@@ -40,11 +49,12 @@ class GrrApplication : Application() {
 
         koin = startKoin {
             modules(
-                platformModule(this@GrrApplication),
-                GrrAppModule().module(),
-                grrHomeModule(),
+                GrrAppModule(this@GrrApplication).module(),
             )
         }.koin
+        weft = koin.get<Weft>()
+        navEntries = koin.getAll<WeftNavEntry>()
+        navController = koin.get<WeftNavController>()
         store = koin.get<DriveLogStore>()
         carLinkSource = koin.get<AndroidCarLinkSource>()
         controller = koin.get<DriveSessionController>()

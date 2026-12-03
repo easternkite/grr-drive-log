@@ -8,7 +8,6 @@ koin-compiler = "1.2.1"
 serialization = "1.11.0"
 activity = "1.13.0"
 weft = "0.1.0-SNAPSHOT"
-montage = "0.0.12"
 navigation3 = "1.2.0"
 
 [libraries]
@@ -22,13 +21,12 @@ compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", v
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
 compose-ui-tooling = { module = "org.jetbrains.compose.ui:ui-tooling", version.ref = "compose" }
 compose-ui-tooling-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "compose" }
-montage = { module = "run.thespot.montage:montage-kmp", version.ref = "montage" }
-
 weft-core = { module = "run.thespot.weft:weft-core", version.ref = "weft" }
 weft-gps = { module = "run.thespot.weft:weft-gps", version.ref = "weft" }
 weft-bluetooth = { module = "run.thespot.weft:weft-bluetooth", version.ref = "weft" }
 weft-live = { module = "run.thespot.weft:weft-live", version.ref = "weft" }
 weft-navigation = { module = "run.thespot.weft:weft-navigation", version.ref = "weft" }
+weft-designsystem-montage = { module = "run.thespot.weft:weft-designsystem-montage", version.ref = "weft" }
 
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

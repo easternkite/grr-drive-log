@@ -11,6 +11,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import com.easternkite.grrdrivelog.core.DriveLog
@@ -19,10 +20,13 @@ import com.easternkite.grrdrivelog.core.summary
 import com.easternkite.grrdrivelog.recording.DriveSessionController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import org.koin.core.Koin
+import run.thespot.weft.core.Weft
+import run.thespot.weft.core.WeftApp
 import run.thespot.weft.navigation.WeftNavController
 import run.thespot.weft.navigation.WeftNavEntry
 import run.thespot.weft.navigation.WeftNavHost
+import run.thespot.weft.navigation.WeftNavRoute
+import run.thespot.weft.navigation.weftNavRoute
 
 /** Registers the home and session-detail destinations owned by this feature. */
 public fun EntryProviderScope<NavKey>.grrEntry(
@@ -75,18 +79,16 @@ public fun EntryProviderScope<NavKey>.grrEntry(
     }
 }
 
-/**
- * Koin-backed Navigation 3 host. The host itself cannot run in a preview because it renders
- * NavDisplay; each feature screen is previewed with fixed state on its own.
- */
-// WEFT_MISSING_COMPOSE_PREVIEW: the Koin-backed Navigation 3 host renders NavDisplay and cannot run in a preview; each screen is previewed on its own
-@Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
+/** The app host applies Weft's installed theme and renders the entries supplied by the app shell. */
 @Composable
-public fun GrrApp(koin: Koin, offsetMillis: Long, hostActions: GrrHostActions) {
-    val entries = remember(koin) { koin.getAll<WeftNavEntry>() }
-    val controller = remember(koin) { koin.get<WeftNavController>() }
-
-    GrrTheme {
+public fun GrrApp(
+    weft: Weft,
+    entries: List<WeftNavEntry>,
+    controller: WeftNavController,
+    offsetMillis: Long,
+    hostActions: GrrHostActions,
+) {
+    WeftApp(weft) {
         CompositionLocalProvider(
             LocalGrrHostActions provides hostActions,
             LocalUtcOffsetMillis provides offsetMillis,
@@ -94,6 +96,29 @@ public fun GrrApp(koin: Koin, offsetMillis: Long, hostActions: GrrHostActions) {
             WeftNavHost(entries = entries, startRoute = HomeRoute, controller = controller)
         }
     }
+}
+
+private object PreviewHomeNavEntry : WeftNavEntry {
+    override val routes: List<WeftNavRoute<out NavKey>> = listOf(weftNavRoute<HomeRoute>())
+
+    override fun install(scope: EntryProviderScope<NavKey>): Unit {
+        scope.addEntryProvider(clazz = HomeRoute::class, metadata = emptyMap()) { _: HomeRoute ->
+            Box(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Preview(name = "GrrApp · 내비게이션 호스트", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun GrrAppPreview() {
+    // GrrApp applies the runtime's theme itself, so the preview hands it the same fake runtime.
+    GrrApp(
+        weft = previewWeft,
+        entries = listOf(PreviewHomeNavEntry),
+        controller = GrrNavigator(),
+        offsetMillis = 9L * 60L * 60L * 1000L,
+        hostActions = NoOpGrrHostActions,
+    )
 }
 
 private fun grrActions(

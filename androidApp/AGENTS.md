@@ -5,23 +5,25 @@
 This module is the only `com.android.application` project in the repository and the only place that
 knows about the Android framework lifecycle. It does not render screens and it does not record: it
 hosts the functional core built in `:feature:*` and `:core:*`, wires it through Koin in
-`GrrApplication`, and supplies the system entry points Android needs — an Activity, a foreground
-service, a manifest-declared Bluetooth receiver, and a `FileProvider` for sharing a session JSON.
-Keeping the shell this thin is deliberate: everything that can be unit-tested on the JVM lives in the
-other modules, and a change here should be about permissions, intents, notifications or wiring, not
+`GrrApplication`, and supplies the system entry points Android needs — an edge-to-edge Activity, a
+foreground service, a manifest-declared Bluetooth receiver, and a `FileProvider` for sharing a session
+JSON. Keeping the shell this thin is deliberate: everything that can be unit-tested on the JVM lives in
+the other modules, and a change here should be about permissions, intents, notifications or wiring, not
 about drive logic.
 
 ## Entry points and public surface
 
 - `GrrApplication.onCreate()` is the composition root. It initializes Weft GPS and Bluetooth, starts
-  Koin with `GrrAppModule`, `platformModule` and `grrHomeModule()`, then starts the car link and the
-  controller. `GrrAppModule` assembles `Weft` from the GPS, Bluetooth and live-activity
-  `WeftContribution` values. `RecorderSettingsHolder` synchronously seeds the selected car before a
-  cold Bluetooth broadcast can arrive, even when no screen exists.
-- `MainActivity` hosts `GrrApp(koin, offsetMillis, hostActions)` from `:feature:home` and implements
-  `GrrHostActions` for permission requests, foreground-service starts and JSON sharing. Navigation
-  owns session selection; the Activity requests runtime permissions (fine location,
-  `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, notifications) but keeps no selected-session state.
+  Koin with `GrrAppModule(this).module()`, then resolves the `Weft` runtime, the collected
+  `List<WeftNavEntry>`, the `WeftNavController`, the stores and the controller before starting the car
+  link and the controller. `GrrAppModule` assembles `Weft` from the GPS, Bluetooth, live-activity and
+  design-system `WeftContribution` values. `RecorderSettingsHolder` synchronously seeds the selected
+  car before a cold Bluetooth broadcast can arrive, even when no screen exists.
+- `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
+  `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
+  `GrrHostActions` for permission requests, foreground-service starts and JSON sharing. Navigation owns
+  session selection; the Activity requests runtime permissions (fine location, `BLUETOOTH_CONNECT`,
+  `BLUETOOTH_SCAN`, notifications) but keeps no selected-session state.
 - `DriveSessionService` holds the `location` foreground-service type, shows the ongoing notification
   with a stop action, and stops itself when the controller reports the session ended. It owns no
   recording state.
@@ -33,22 +35,25 @@ about drive logic.
 ## Dependencies and hierarchy
 
 This is the top of the dependency graph: it depends on `:feature:home`, `:feature:recording` and
-`:core:drivelog`, plus `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`, Koin core and
-annotations, the Koin Compiler Plugin, Compose runtime/UI and Montage KMP; `weft-navigation` and the
-AndroidX Navigation 3 artifacts arrive through `:feature:home`. Nothing depends on it. The module
-applies the `weft.android-app` convention, which turns on the dependency allowlist; capability plugins
-are installed through their `WeftContribution` values. The parent map is
-[the repository AGENTS.md](../AGENTS.md).
+`:core:drivelog`, plus `weft-core`, `weft-designsystem-montage` (the one design system the app
+installs), `weft-gps`, `weft-bluetooth`, `weft-live`, Koin core and annotations, the Koin Compiler
+Plugin, and Compose runtime/foundation/UI. It does not declare Montage KMP, Compose Material or
+Compose Material 3; `weft-navigation` and the AndroidX Navigation 3 artifacts arrive through
+`:feature:home`. Nothing depends on it. The module applies the `weft.android-app` convention, which
+turns on the dependency allowlist; capability plugins and the design system are installed through their
+`WeftContribution` values. The parent map is [the repository AGENTS.md](../AGENTS.md).
 
 ## Rules
 
 - Android framework code belongs here or in an `androidMain` source set, never in `commonMain`.
-- Keep annotated application graph definitions in `GrrAppModule`; `PlatformModule` is the small DSL
-  bridge that binds the `GrrApplication` instance because Koin annotation modules cannot take
-  constructor arguments. That one file records `// WEFT_ALLOW_MANUAL_KOIN_DSL: <reason>`, because
-  `verifyWeftPlugins` rejects every other hand-written `module { ... }`; add no second DSL module.
+- The Koin graph is fully annotated. `GrrAppModule` takes the process `GrrApplication` as a constructor
+  parameter, publishes it with one `@Single` definition, and includes `:feature:home`'s module with
+  `@Module(includes = [GrrHomeModule::class])`. No file writes a Koin DSL module and none carries a
+  `WEFT_ALLOW_MANUAL_KOIN_DSL` opt-out; keep it that way, and keep the module instance the only way
+  Android objects enter the graph.
 - Build `Weft` from the complete `List<WeftContribution>` in `GrrAppModule`; do not install
-  capabilities through a second registry or a direct `Weft { }` app graph.
+  capabilities or the design system through a second registry or a direct `Weft { }` app graph.
+  Exactly one design system is allowed, and it is the Montage contribution.
 - Keep `MainActivity` as the Android adapter for `GrrHostActions`; screen routing and selected-session
   state belong to the feature's Navigation 3 graph.
 - The application id is `com.easternkite.grrdrivelog`; the debug keystore is checked in because the
@@ -70,6 +75,7 @@ Run from the repository root:
 ```
 
 `check` also runs `verifyWeftAgents`, so this module cannot merge without the landmark you are
-reading. A manual smoke test needs a phone with Bluetooth and location permission: pair a car head
-unit, select it in the settings card, confirm the notification service starts on connection, and
-confirm the session is written when the link drops.
+reading. `verifyWeftPlugins` scans 7 files, reports the one design-system install and no wiring
+findings. A manual smoke test needs a phone with Bluetooth and location permission: pair a car head
+unit, select it in the settings card, confirm the content clears the status bar and gesture bar, confirm
+the notification service starts on connection, and confirm the session is written when the link drops.

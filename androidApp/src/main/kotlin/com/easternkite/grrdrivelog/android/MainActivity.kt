@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.easternkite.grrdrivelog.home.GrrApp
@@ -22,12 +23,15 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         requestMissingPermissions()
 
         setContent {
             GrrApp(
-                koin = app.koin,
+                weft = app.weft,
+                entries = app.navEntries,
+                controller = app.navController,
                 offsetMillis = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong(),
                 hostActions = this,
             )

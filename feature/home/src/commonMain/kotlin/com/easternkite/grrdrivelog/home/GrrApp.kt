@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -35,16 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
@@ -63,14 +60,23 @@ import com.easternkite.grrdrivelog.recording.ControllerState
 import com.easternkite.grrdrivelog.recording.GpsState
 import com.easternkite.grrdrivelog.recording.RecorderSettings
 import com.easternkite.grrdrivelog.recording.RecorderSnapshot
-import com.wanted.android.wanted.design.actions.button.WantedOutlinedButton
-import com.wanted.android.wanted.design.actions.button.WantedSolidButton
-import com.wanted.android.wanted.design.actions.button.config.WantedButtonDefaults
-import com.wanted.android.wanted.design.actions.button.textbutton.WantedTextButton
-import com.wanted.android.wanted.design.theme.DesignSystemTheme
-import com.wanted.android.wanted.design.util.ButtonSize
-import com.wanted.android.wanted.design.util.ButtonType
-import com.wanted.android.wanted.design.util.ButtonVariant
+import run.thespot.weft.core.Weft
+import run.thespot.weft.core.WeftApp
+import run.thespot.weft.core.designsystem.LocalWeftTheme
+import run.thespot.weft.core.designsystem.WeftButton
+import run.thespot.weft.core.designsystem.WeftButtonVariant
+import run.thespot.weft.core.designsystem.WeftCard
+import run.thespot.weft.core.designsystem.WeftDivider
+import run.thespot.weft.core.designsystem.WeftScaffold
+import run.thespot.weft.core.designsystem.WeftSurface
+import run.thespot.weft.core.designsystem.WeftSwitch
+import run.thespot.weft.core.designsystem.WeftText
+import run.thespot.weft.core.designsystem.WeftTextRole
+import run.thespot.weft.core.designsystem.WeftTopBar
+import run.thespot.weft.designsystem.montage.koin.MontageDesignSystemWeftContribution
+
+/** The shared preview runtime installs the same Weft design-system implementation as the app. */
+internal val previewWeft: Weft = Weft(listOf(MontageDesignSystemWeftContribution()))
 
 /** Callbacks the app shell provides to the shared UI. */
 public data class GrrActions(
@@ -91,306 +97,268 @@ public data class GrrActions(
 
 @Composable
 internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
-    val colors = DesignSystemTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        colors.backgroundElevatedNormal,
-                        colors.backgroundNormalNormal,
-                        colors.backgroundNormalAlternative,
-                    ),
-                ),
+    val spacing = LocalWeftTheme.current.spacing
+    WeftScaffold(
+        topBar = {
+            WeftTopBar(
+                title = "GRR DRIVE LOG",
+                actions = { DeviceStatusBadge(state.carLink.status, state.carLink.deviceName) },
             )
-            .padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(24.dp))
-        Header(carLink = state.carLink.status, deviceName = state.carLink.deviceName)
-        Spacer(Modifier.height(20.dp))
-        RecordingCard(state = state, offsetMillis = offsetMillis)
-        Spacer(Modifier.height(16.dp))
-        PrimaryButton(isRecording = state.recorder.isRecording, onStart = actions.onStart, onStop = actions.onStop)
-        state.message?.let { message ->
-            Spacer(Modifier.height(10.dp))
-            MessageBar(message = message, onDismiss = actions.onDismissMessage)
-        }
-        Spacer(Modifier.height(18.dp))
-        SettingsCard(state = state, actions = actions)
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GrrText("최근 주행", style = grrType().sectionTitle, color = colors.labelNormal)
-            Spacer(Modifier.weight(1f))
-            WantedTextButton(
-                text = "새로고침",
-                size = ButtonSize.SMALL,
-                // montage-kmp 0.0.12 lays its text button out at the largest size it is offered, so a
-                // row that places one beside text has to pin both of its sides.
-                modifier = Modifier.size(width = 88.dp, height = 32.dp),
-                onClick = actions.onRefresh,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        if (state.sessions.isEmpty()) {
-            EmptySessions()
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(state.sessions, key = { it.id }) { session ->
-                    SessionRow(
-                        summary = session,
-                        offsetMillis = offsetMillis,
-                        onClick = { actions.onOpenSession(session.id) },
-                    )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .padding(horizontal = spacing.lg),
+        ) {
+            Spacer(Modifier.height(spacing.md))
+            RecordingCard(state = state, offsetMillis = offsetMillis)
+            Spacer(Modifier.height(spacing.lg))
+            PrimaryButton(isRecording = state.recorder.isRecording, onStart = actions.onStart, onStop = actions.onStop)
+            state.message?.let { message ->
+                Spacer(Modifier.height(spacing.sm))
+                MessageBar(message = message, onDismiss = actions.onDismissMessage)
+            }
+            Spacer(Modifier.height(spacing.lg))
+            SettingsCard(state = state, actions = actions)
+            Spacer(Modifier.height(spacing.lg))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
+                Spacer(Modifier.weight(1f))
+                WeftButton(
+                    text = "새로고침",
+                    onClick = actions.onRefresh,
+                    modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                    variant = WeftButtonVariant.Text,
+                )
+            }
+            Spacer(Modifier.height(spacing.xs))
+            if (state.sessions.isEmpty()) {
+                EmptySessions()
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing.sm),
+                ) {
+                    items(state.sessions, key = { it.id }) { session ->
+                        SessionRow(
+                            summary = session,
+                            offsetMillis = offsetMillis,
+                            onClick = { actions.onOpenSession(session.id) },
+                        )
+                    }
+                    item { Spacer(Modifier.height(spacing.xxl)) }
                 }
-                item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
 }
 
 @Composable
-private fun Header(carLink: CarLinkStatus, deviceName: String?) {
-    val colors = DesignSystemTheme.colors
+private fun DeviceStatusBadge(carLink: CarLinkStatus, deviceName: String?) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            GrrText(
-                "GRR",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 26.sp,
-                color = colors.primaryNormal,
-            )
-            GrrText(
-                "DRIVE LOG",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                letterSpacing = 3.sp,
-                color = colors.labelAlternative,
-            )
-        }
-        Spacer(Modifier.weight(1f))
         Row(
             modifier = Modifier
-                .background(colors.backgroundNormalAlternative, RoundedCornerShape(50))
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .background(colors.surfaceVariant, theme.shapes.pill)
+                .padding(horizontal = theme.spacing.md, vertical = theme.spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val (label, color) = when (carLink) {
-                CarLinkStatus.CONNECTED -> (deviceName ?: "차량 연결됨") to colors.statusPositive
-                CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to colors.labelAlternative
-                CarLinkStatus.UNKNOWN -> "연결 확인 중" to colors.labelAlternative
+                CarLinkStatus.CONNECTED -> (deviceName ?: "차량 연결됨") to colors.success
+                CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to colors.onSurfaceVariant
+                CarLinkStatus.UNKNOWN -> "연결 확인 중" to colors.onSurfaceVariant
             }
             Box(Modifier.size(7.dp).background(color, CircleShape))
-            Spacer(Modifier.width(7.dp))
-            GrrText(label, fontSize = 11.sp, color = colors.labelAlternative, maxLines = 1)
+            Spacer(Modifier.width(theme.spacing.xs))
+            WeftText(
+                label,
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
 private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     val session = state.recorder.session
     val recording = session != null
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.backgroundNormalAlternative, RoundedCornerShape(24.dp))
-            .then(
-                if (recording) {
-                    Modifier.background(colors.primaryNormal.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
-                } else {
-                    Modifier
-                },
-            )
-            .padding(20.dp),
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = if (recording) colors.primary.copy(alpha = 0.12f) else colors.surfaceVariant,
+        shape = theme.shapes.large,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (recording) {
-                PulsingDot()
-                Spacer(Modifier.width(8.dp))
-                GrrText(
-                    "RECORDING",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.sp,
-                    color = colors.primaryNormal,
+        Column(Modifier.padding(theme.spacing.lg)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (recording) {
+                    PulsingDot()
+                    Spacer(Modifier.width(theme.spacing.sm))
+                    WeftText("RECORDING", role = WeftTextRole.Label, color = colors.primary)
+                } else {
+                    WeftText("STANDBY", role = WeftTextRole.Label, color = colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.weight(1f))
+                GpsBadge(state.recorder.gpsState)
+            }
+            Spacer(Modifier.height(theme.spacing.md))
+            Row(verticalAlignment = Alignment.Bottom) {
+                WeftText(
+                    formatSpeedReadout(session?.speedKph),
+                    role = WeftTextRole.Display,
+                    color = if (recording) colors.onSurface else colors.onDisabled,
                 )
-            } else {
-                GrrText(
-                    "STANDBY",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.sp,
-                    color = colors.labelAlternative,
+                Spacer(Modifier.width(theme.spacing.sm))
+                WeftText(
+                    "km/h",
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = theme.spacing.sm),
                 )
             }
-            Spacer(Modifier.weight(1f))
-            GpsBadge(state.recorder.gpsState)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            GrrText(
-                formatSpeedReadout(session?.speedKph),
-                style = grrType().speedReadout,
-                color = if (recording) colors.labelNormal else colors.labelDisable,
-            )
-            Spacer(Modifier.width(8.dp))
-            GrrText(
-                "km/h",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                color = colors.labelAlternative,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Row {
-            Metric("시간", formatDuration(session?.durationMillis ?: 0L))
-            Spacer(Modifier.width(26.dp))
-            Metric("거리", formatDistance(session?.distanceMeters ?: 0.0))
-            Spacer(Modifier.width(26.dp))
-            Metric("지점", "${session?.sampleCount ?: 0}")
-        }
-        if (state.pendingStopAtMillis != null) {
-            Spacer(Modifier.height(10.dp))
-            GrrText(
-                "차량 연결이 끊겨 잠시 후 자동 종료합니다",
-                fontSize = 12.sp,
-                color = colors.primaryNormal,
-            )
-        }
-        state.recorder.gpsMessage?.takeIf { state.recorder.gpsState != GpsState.LIVE }?.let { message ->
-            Spacer(Modifier.height(10.dp))
-            GrrText(message, fontSize = 11.sp, color = colors.labelAlternative)
-        }
-        state.recorder.lastDiscardReason?.let { reason ->
-            Spacer(Modifier.height(10.dp))
-            GrrText(
-                when (reason) {
-                    com.easternkite.grrdrivelog.recording.DiscardReason.TOO_SHORT -> "짧은 세션은 저장하지 않았습니다"
-                    com.easternkite.grrdrivelog.recording.DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
-                },
-                fontSize = 11.sp,
-                color = colors.labelAlternative,
-            )
+            Spacer(Modifier.height(theme.spacing.xs))
+            Row {
+                Metric("시간", formatDuration(session?.durationMillis ?: 0L))
+                Spacer(Modifier.width(theme.spacing.xl))
+                Metric("거리", formatDistance(session?.distanceMeters ?: 0.0))
+                Spacer(Modifier.width(theme.spacing.xl))
+                Metric("지점", "${session?.sampleCount ?: 0}")
+            }
+            if (state.pendingStopAtMillis != null) {
+                Spacer(Modifier.height(theme.spacing.sm))
+                WeftText(
+                    "차량 연결이 끊겨 잠시 후 자동 종료합니다",
+                    role = WeftTextRole.Caption,
+                    color = colors.primary,
+                )
+            }
+            state.recorder.gpsMessage?.takeIf { state.recorder.gpsState != GpsState.LIVE }?.let { message ->
+                Spacer(Modifier.height(theme.spacing.sm))
+                WeftText(message, role = WeftTextRole.Caption, color = colors.onSurfaceVariant)
+            }
+            state.recorder.lastDiscardReason?.let { reason ->
+                Spacer(Modifier.height(theme.spacing.sm))
+                WeftText(
+                    when (reason) {
+                        com.easternkite.grrdrivelog.recording.DiscardReason.TOO_SHORT -> "짧은 세션은 저장하지 않았습니다"
+                        com.easternkite.grrdrivelog.recording.DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
+                    },
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun PulsingDot() {
-    val colors = DesignSystemTheme.colors
+    val colors = LocalWeftTheme.current.colors
     val transition = rememberInfiniteTransition()
     val alpha by transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
     )
-    Box(Modifier.size(8.dp).background(colors.statusNegative.copy(alpha = alpha), CircleShape))
+    Box(Modifier.size(8.dp).background(colors.error.copy(alpha = alpha), CircleShape))
 }
 
 @Composable
 private fun GpsBadge(state: GpsState) {
-    val colors = DesignSystemTheme.colors
+    val colors = LocalWeftTheme.current.colors
     val (label, color) = when (state) {
-        GpsState.LIVE -> "GPS 수신" to colors.statusPositive
-        GpsState.WAITING_FOR_FIX -> "GPS 대기" to colors.primaryNormal
-        GpsState.IDLE -> "GPS 대기" to colors.labelAlternative
-        GpsState.PERMISSION_REQUIRED -> "위치 권한 필요" to colors.statusNegative
-        GpsState.UNAVAILABLE -> "위치 사용 불가" to colors.statusNegative
-        GpsState.ERROR -> "GPS 오류" to colors.statusNegative
+        GpsState.LIVE -> "GPS 수신" to colors.success
+        GpsState.WAITING_FOR_FIX -> "GPS 대기" to colors.primary
+        GpsState.IDLE -> "GPS 대기" to colors.onSurfaceVariant
+        GpsState.PERMISSION_REQUIRED -> "위치 권한 필요" to colors.error
+        GpsState.UNAVAILABLE -> "위치 사용 불가" to colors.error
+        GpsState.ERROR -> "GPS 오류" to colors.error
     }
-    GrrText(label, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = color)
+    WeftText(label, role = WeftTextRole.Caption, color = color)
 }
 
 @Composable
 private fun Metric(label: String, value: String) {
-    val colors = DesignSystemTheme.colors
+    val colors = LocalWeftTheme.current.colors
     Column {
-        GrrText(label, fontSize = 10.sp, color = colors.labelAlternative)
-        Spacer(Modifier.height(2.dp))
-        GrrText(
-            value,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 17.sp,
-            color = colors.labelNormal,
-        )
+        WeftText(label, role = WeftTextRole.Caption, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(LocalWeftTheme.current.spacing.xxs))
+        WeftText(value, role = WeftTextRole.Title, color = colors.onSurface)
     }
 }
 
 @Composable
 private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
-    val colors = DesignSystemTheme.colors
     val label = if (isRecording) "기록 정지" else "주행 기록 시작"
-    val type = if (isRecording) ButtonType.ASSISTIVE else ButtonType.PRIMARY
-    WantedSolidButton(
+    WeftButton(
         text = label,
-        modifier = Modifier.fillMaxWidth(),
-        type = type,
-        size = ButtonSize.LARGE,
         onClick = { if (isRecording) onStop() else onStart() },
-        buttonDefault = WantedButtonDefaults.getDefault(
-            variant = ButtonVariant.SOLID,
-            type = type,
-            size = ButtonSize.LARGE,
-        ).copy(
-            backgroundColor = if (isRecording) colors.fillStrong else colors.primaryNormal,
-            contentColor = colors.labelNormal,
-            borderShape = RoundedCornerShape(18.dp),
-        ),
+        modifier = Modifier.fillMaxWidth(),
+        variant = if (isRecording) WeftButtonVariant.Secondary else WeftButtonVariant.Primary,
     )
 }
 
 @Composable
 private fun MessageBar(message: String, onDismiss: () -> Unit) {
-    val colors = DesignSystemTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.fillStrong, RoundedCornerShape(14.dp))
-            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val theme = LocalWeftTheme.current
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = theme.colors.disabledContainer,
+        shape = theme.shapes.medium,
     ) {
-        GrrText(message, fontSize = 12.sp, color = colors.labelAlternative, modifier = Modifier.weight(1f))
-        WantedTextButton(
-            text = "확인",
-            size = ButtonSize.SMALL,
-            modifier = Modifier.size(width = 56.dp, height = 32.dp),
-            onClick = onDismiss,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = theme.spacing.md, vertical = theme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WeftText(
+                message,
+                role = WeftTextRole.Caption,
+                color = theme.colors.onDisabled,
+                modifier = Modifier.weight(1f),
+            )
+            WeftButton(
+                text = "확인",
+                onClick = onDismiss,
+                modifier = Modifier.size(width = 56.dp, height = 32.dp),
+                variant = WeftButtonVariant.Text,
+            )
+        }
     }
 }
 
 @Composable
 private fun SettingsCard(state: ControllerState, actions: GrrActions) {
-    val colors = DesignSystemTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+    val theme = LocalWeftTheme.current
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = theme.colors.surfaceVariant,
+        shape = theme.shapes.large,
     ) {
-        CarBluetoothSection(state = state, actions = actions)
-        GrrDivider()
-        ToggleRow(
-            title = "차량 블루투스 연결 시 자동 기록",
-            subtitle = "선택한 차량 블루투스가 연결되면 바로 시작합니다",
-            checked = state.settings.autoStartOnCarBluetooth,
-            onCheckedChange = actions.onToggleAutoStart,
-        )
-        GrrDivider()
-        ToggleRow(
-            title = "연결이 끊기면 자동 종료",
-            subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
-            checked = state.settings.autoStopOnCarDisconnect,
-            onCheckedChange = actions.onToggleAutoStop,
-        )
+        Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
+            CarBluetoothSection(state = state, actions = actions)
+            WeftDivider()
+            ToggleRow(
+                title = "차량 블루투스 연결 시 자동 기록",
+                subtitle = "선택한 차량 블루투스가 연결되면 바로 시작합니다",
+                checked = state.settings.autoStartOnCarBluetooth,
+                onCheckedChange = actions.onToggleAutoStart,
+            )
+            WeftDivider()
+            ToggleRow(
+                title = "연결이 끊기면 자동 종료",
+                subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
+                checked = state.settings.autoStopOnCarDisconnect,
+                onCheckedChange = actions.onToggleAutoStop,
+            )
+        }
     }
 }
 
@@ -400,7 +368,8 @@ private fun CarBluetoothSection(
     actions: GrrActions,
     initiallyExpanded: Boolean = false,
 ) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     var expanded by remember { mutableStateOf(initiallyExpanded) }
     LaunchedEffect(expanded) {
         if (expanded) actions.onRefreshCarBluetooth()
@@ -413,60 +382,61 @@ private fun CarBluetoothSection(
         ?: selectedAddress?.takeIf { it.isNotBlank() }
         ?: "선택 안 함"
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GrrText(
+            WeftText(
                 "차량 블루투스 기기",
                 modifier = Modifier.weight(1f),
-                fontSize = 14.sp,
-                color = colors.labelNormal,
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
                 maxLines = 1,
             )
-            Spacer(Modifier.width(8.dp))
-            GrrText(
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftText(
                 selectionLabel,
-                fontSize = 11.sp,
-                color = colors.labelAlternative,
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(theme.spacing.xxs))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GrrText(
+            WeftText(
                 if (hasSelection) {
                     "이 기기가 연결될 때만 자동 기록합니다"
                 } else {
                     "기기를 선택해야 자동 기록이 시작됩니다"
                 },
                 modifier = Modifier.weight(1f),
-                fontSize = 11.sp,
-                color = colors.labelAlternative,
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
             )
-            Spacer(Modifier.width(8.dp))
-            WantedTextButton(
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftButton(
                 text = if (expanded) "닫기" else "기기 선택",
-                size = ButtonSize.SMALL,
-                modifier = Modifier.size(width = 88.dp, height = 32.dp),
                 onClick = { expanded = !expanded },
+                modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                variant = WeftButtonVariant.Text,
             )
         }
 
         if (expanded) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(theme.spacing.sm))
             if (!state.carBluetoothPermissionGranted) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    GrrText(
+                    WeftText(
                         "블루투스 권한을 허용하면 페어링된 기기를 불러옵니다",
                         modifier = Modifier.weight(1f),
-                        fontSize = 11.sp,
-                        color = colors.labelAlternative,
+                        role = WeftTextRole.Caption,
+                        color = colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    WantedTextButton(
+                    Spacer(Modifier.width(theme.spacing.sm))
+                    WeftButton(
                         text = "권한 허용",
-                        size = ButtonSize.SMALL,
-                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
                         onClick = actions.onRequestBluetoothPermission,
+                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
+                        variant = WeftButtonVariant.Text,
                     )
                 }
             } else {
@@ -485,11 +455,11 @@ private fun CarBluetoothSection(
                         },
                     )
                     if (state.carBluetoothDevices.isEmpty()) {
-                        GrrText(
+                        WeftText(
                             "페어링된 기기가 없습니다. 폰 설정에서 차량 블루투스를 먼저 연결하세요.",
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            fontSize = 11.sp,
-                            color = colors.labelAlternative,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
+                            role = WeftTextRole.Caption,
+                            color = colors.onSurfaceVariant,
                         )
                     } else {
                         state.carBluetoothDevices.forEach { device ->
@@ -519,35 +489,36 @@ private fun CarBluetoothDeviceRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = theme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            GrrText(
+            WeftText(
                 device?.name?.takeIf { it.isNotBlank() } ?: device?.address ?: "선택 안 함",
-                fontSize = 12.sp,
-                color = colors.labelNormal,
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             device?.let {
-                Spacer(Modifier.height(2.dp))
-                GrrText(
+                Spacer(Modifier.height(theme.spacing.xxs))
+                WeftText(
                     it.address,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.sp,
-                    color = colors.labelAlternative,
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
         }
         if (selected) {
-            Spacer(Modifier.width(8.dp))
-            GrrText("선택됨", fontSize = 10.sp, color = colors.primaryNormal, maxLines = 1)
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftText("선택됨", role = WeftTextRole.Label, color = colors.primary, maxLines = 1)
         }
     }
 }
@@ -559,20 +530,21 @@ private fun ToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 12.dp),
+            .padding(vertical = theme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            GrrText(title, fontSize = 14.sp, color = colors.labelNormal)
-            Spacer(Modifier.height(2.dp))
-            GrrText(subtitle, fontSize = 11.sp, color = colors.labelAlternative)
+            WeftText(title, role = WeftTextRole.Label, color = colors.onSurface)
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(subtitle, role = WeftTextRole.Caption, color = colors.onSurfaceVariant)
         }
-        GrrSwitch(
+        WeftSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
         )
@@ -581,79 +553,74 @@ private fun ToggleRow(
 
 @Composable
 private fun EmptySessions() {
-    val colors = DesignSystemTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val theme = LocalWeftTheme.current
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = theme.colors.surfaceVariant,
+        shape = theme.shapes.large,
     ) {
-        GrrText("아직 기록이 없습니다", fontSize = 14.sp, color = colors.labelNormal)
-        Spacer(Modifier.height(4.dp))
-        GrrText(
-            "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
-            fontSize = 11.sp,
-            color = colors.labelAlternative,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(theme.spacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            WeftText("아직 기록이 없습니다", role = WeftTextRole.Title, color = theme.colors.onSurface)
+            Spacer(Modifier.height(theme.spacing.xs))
+            WeftText(
+                "시동을 걸고 블루투스가 연결되면 자동으로 시작합니다",
+                role = WeftTextRole.Caption,
+                color = theme.colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
 @Composable
 private fun SessionRow(summary: DriveLogSummary, offsetMillis: Long, onClick: () -> Unit) {
-    val colors = DesignSystemTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.backgroundNormalAlternative, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GrrText(
-                    formatSessionDate(summary.startedAtMillis, offsetMillis),
-                    fontSize = 14.sp,
-                    color = colors.labelNormal,
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    WeftCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftText(
+                        formatSessionDate(summary.startedAtMillis, offsetMillis),
+                        role = WeftTextRole.Label,
+                        color = colors.onSurface,
+                    )
+                    Spacer(Modifier.width(theme.spacing.sm))
+                    TriggerBadge(summary.trigger)
+                }
+                Spacer(Modifier.height(theme.spacing.xs))
+                WeftText(
+                    "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} · ${formatDuration(summary.stats.durationMillis)} · ${formatDistance(summary.stats.distanceMeters)}",
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(8.dp))
-                TriggerBadge(summary.trigger)
             }
-            Spacer(Modifier.height(6.dp))
-            GrrText(
-                "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} · ${formatDuration(summary.stats.durationMillis)} · ${formatDistance(summary.stats.distanceMeters)}",
-                fontSize = 11.sp,
-                color = colors.labelAlternative,
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            GrrText(
-                formatSpeed(summary.stats.maxSpeedKph),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 16.sp,
-                color = colors.labelNormal,
-            )
-            GrrText("최고 km/h", fontSize = 9.sp, color = colors.labelAlternative)
+            Column(horizontalAlignment = Alignment.End) {
+                WeftText(formatSpeed(summary.stats.maxSpeedKph), role = WeftTextRole.Title, color = colors.onSurface)
+                WeftText("최고 km/h", role = WeftTextRole.Caption, color = colors.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
 private fun TriggerBadge(trigger: TriggerKind) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     val (label, color) = when (trigger) {
-        TriggerKind.CAR_BLUETOOTH -> "자동" to colors.statusPositive
-        TriggerKind.MANUAL -> "수동" to colors.labelAlternative
+        TriggerKind.CAR_BLUETOOTH -> "자동" to colors.success
+        TriggerKind.MANUAL -> "수동" to colors.onSurfaceVariant
     }
-    GrrText(
-        label,
-        fontSize = 9.sp,
+    WeftText(
+        text = label,
+        role = WeftTextRole.Caption,
         color = color,
         modifier = Modifier
-            .background(colors.fillStrong, RoundedCornerShape(50))
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .background(colors.disabledContainer, theme.shapes.pill)
+            .padding(horizontal = theme.spacing.sm, vertical = theme.spacing.xxs),
     )
 }
 
@@ -664,87 +631,69 @@ internal fun SessionDetailScreen(
     offsetMillis: Long,
     actions: GrrActions,
 ) {
-    val colors = DesignSystemTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.backgroundNormalNormal)
-            .padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WantedTextButton(
-                text = "← 목록",
-                size = ButtonSize.SMALL,
-                color = ButtonType.ASSISTIVE,
-                modifier = Modifier.size(width = 76.dp, height = 32.dp),
-                onClick = actions.onCloseSession,
+    val theme = LocalWeftTheme.current
+    WeftScaffold(
+        topBar = {
+            WeftTopBar(
+                title = formatSessionDate(summary.startedAtMillis, offsetMillis),
+                navigationIcon = {
+                    WeftButton(
+                        text = "← 목록",
+                        onClick = actions.onCloseSession,
+                        modifier = Modifier.size(width = 76.dp, height = 32.dp),
+                        variant = WeftButtonVariant.Text,
+                    )
+                },
+                actions = { TriggerBadge(summary.trigger) },
             )
-            Spacer(Modifier.weight(1f))
-            TriggerBadge(summary.trigger)
-        }
-        Spacer(Modifier.height(8.dp))
-        GrrText(
-            formatSessionDate(summary.startedAtMillis, offsetMillis),
-            style = grrType().screenTitle,
-            color = colors.labelNormal,
-        )
-        GrrText(
-            "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
-            fontSize = 12.sp,
-            color = colors.labelAlternative,
-        )
-        Spacer(Modifier.height(18.dp))
-        RouteCanvas(
-            samples = log?.samples.orEmpty(),
+        },
+    ) { innerPadding ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp)),
-        )
-        Spacer(Modifier.height(16.dp))
-        StatsGrid(log = log, summary = summary)
-        Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            WantedSolidButton(
-                text = "JSON 내보내기",
-                modifier = Modifier.weight(1f),
-                type = ButtonType.PRIMARY,
-                size = ButtonSize.MEDIUM,
-                onClick = { actions.onShareSession(summary.id) },
-                buttonDefault = WantedButtonDefaults.getDefault(
-                    variant = ButtonVariant.SOLID,
-                    type = ButtonType.PRIMARY,
-                    size = ButtonSize.MEDIUM,
-                ).copy(
-                    backgroundColor = colors.primaryNormal,
-                    contentColor = colors.labelNormal,
-                    borderShape = RoundedCornerShape(16.dp),
-                ),
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .padding(horizontal = theme.spacing.lg),
+        ) {
+            Spacer(Modifier.height(theme.spacing.md))
+            WeftText(
+                "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
+                role = WeftTextRole.Caption,
+                color = theme.colors.onSurfaceVariant,
             )
-            WantedOutlinedButton(
-                text = "삭제",
-                modifier = Modifier.width(110.dp),
-                type = ButtonType.ASSISTIVE,
-                size = ButtonSize.MEDIUM,
-                onClick = { actions.onDeleteSession(summary.id) },
-                buttonDefault = WantedButtonDefaults.getDefault(
-                    variant = ButtonVariant.OUTLINED,
-                    type = ButtonType.ASSISTIVE,
-                    size = ButtonSize.MEDIUM,
-                ).copy(
-                    contentColor = colors.statusNegative,
-                    borderColor = colors.lineNormalNormal,
-                    borderShape = RoundedCornerShape(16.dp),
-                ),
-            )
+            Spacer(Modifier.height(theme.spacing.lg))
+            WeftSurface(
+                modifier = Modifier.fillMaxWidth().height(260.dp),
+                color = theme.colors.surfaceVariant,
+                shape = theme.shapes.large,
+            ) {
+                RouteCanvas(samples = log?.samples.orEmpty(), modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.height(theme.spacing.lg))
+            StatsGrid(log = log, summary = summary)
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.spacing.sm)) {
+                WeftButton(
+                    text = "JSON 내보내기",
+                    onClick = { actions.onShareSession(summary.id) },
+                    modifier = Modifier.weight(1f),
+                    variant = WeftButtonVariant.Primary,
+                )
+                WeftButton(
+                    text = "삭제",
+                    onClick = { actions.onDeleteSession(summary.id) },
+                    modifier = Modifier.width(110.dp),
+                    variant = WeftButtonVariant.Secondary,
+                )
+            }
+            Spacer(Modifier.height(theme.spacing.xl))
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
 private fun StatsGrid(log: DriveLog?, summary: DriveLogSummary) {
+    val spacing = LocalWeftTheme.current.spacing
     val stats = log?.stats() ?: summary.stats
     Column {
         Row {
@@ -752,7 +701,7 @@ private fun StatsGrid(log: DriveLog?, summary: DriveLogSummary) {
             StatCell("이동 거리", formatDistance(stats.distanceMeters), Modifier.weight(1f))
             StatCell("최고 속도", "${formatSpeed(stats.maxSpeedKph)} km/h", Modifier.weight(1f))
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(spacing.md))
         Row {
             StatCell("평균 속도", "${formatSpeed(stats.averageSpeedKph)} km/h", Modifier.weight(1f))
             StatCell("기록 지점", "${stats.sampleCount}", Modifier.weight(1f))
@@ -763,26 +712,26 @@ private fun StatsGrid(log: DriveLog?, summary: DriveLogSummary) {
 
 @Composable
 private fun StatCell(label: String, value: String, modifier: Modifier) {
-    val colors = DesignSystemTheme.colors
+    val theme = LocalWeftTheme.current
     Column(modifier) {
-        GrrText(label, fontSize = 10.sp, color = colors.labelAlternative)
-        Spacer(Modifier.height(3.dp))
-        GrrText(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = colors.labelNormal)
+        WeftText(label, role = WeftTextRole.Caption, color = theme.colors.onSurfaceVariant)
+        Spacer(Modifier.height(theme.spacing.xxs))
+        WeftText(value, role = WeftTextRole.Label, color = theme.colors.onSurface)
     }
 }
 
-/** North-up route preview: the whole track fitted to the canvas, start and end marked. */
+/** Draws a north-up route with semantic Weft colors and marked start and end points. */
 @Composable
 public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier) {
-    val colors = DesignSystemTheme.colors
+    val colors = LocalWeftTheme.current.colors
     val points = remember(samples) { samples.map { it.lat to it.lon } }
-    Canvas(modifier = modifier.padding(18.dp)) {
+    Canvas(modifier = modifier.padding(LocalWeftTheme.current.spacing.lg)) {
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
 
         // Subtle grid so an empty canvas still reads as a map surface.
-        val gridColor = colors.lineSolidAlternative
+        val gridColor = colors.outline
         for (index in 1..3) {
             val y = height * index / 4f
             drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
@@ -815,15 +764,15 @@ public fun RouteCanvas(samples: List<DriveSample>, modifier: Modifier = Modifier
             val projected = project(point)
             if (index == 0) path.moveTo(projected.x, projected.y) else path.lineTo(projected.x, projected.y)
         }
-        drawPath(path, colors.primaryNormal.copy(alpha = 0.18f), style = Stroke(width = 10f, cap = StrokeCap.Round))
-        drawPath(path, colors.primaryNormal, style = Stroke(width = 3f, cap = StrokeCap.Round))
+        drawPath(path, colors.primary.copy(alpha = 0.18f), style = Stroke(width = 10f, cap = StrokeCap.Round))
+        drawPath(path, colors.primary, style = Stroke(width = 3f, cap = StrokeCap.Round))
 
         val start = project(points.first())
         val end = project(points.last())
-        drawCircle(colors.statusPositive, radius = 5f, center = start)
-        drawCircle(colors.backgroundNormalNormal, radius = 2f, center = start)
-        drawCircle(colors.statusNegative, radius = 6f, center = end)
-        drawCircle(colors.backgroundNormalNormal, radius = 2.5f, center = end)
+        drawCircle(colors.success, radius = 5f, center = start)
+        drawCircle(colors.background, radius = 2f, center = start)
+        drawCircle(colors.error, radius = 6f, center = end)
+        drawCircle(colors.background, radius = 2.5f, center = end)
     }
 }
 
@@ -1027,7 +976,7 @@ private fun previewRouteLog(): DriveLog {
 @Preview(name = "HomeScreen · 대기 (연결됨)", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 private fun HomeScreenStandbyPreview() {
-    GrrTheme {
+    WeftApp(previewWeft) {
         HomeScreen(
             state = previewControllerState(),
             offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
@@ -1039,7 +988,7 @@ private fun HomeScreenStandbyPreview() {
 @Preview(name = "HomeScreen · 연결 끊김 (자동 종료 대기)", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 private fun HomeScreenAutoStopPreview() {
-    GrrTheme {
+    WeftApp(previewWeft) {
         HomeScreen(
             state = previewControllerState(
                 recorder = previewRecording().copy(
@@ -1059,7 +1008,7 @@ private fun HomeScreenAutoStopPreview() {
 @Preview(name = "HomeScreen · 첫 실행 (권한 필요)", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 private fun HomeScreenFirstRunPreview() {
-    GrrTheme {
+    WeftApp(previewWeft) {
         HomeScreen(
             state = previewControllerState(
                 recorder = RecorderSnapshot(
@@ -1083,7 +1032,7 @@ private fun HomeScreenFirstRunPreview() {
 @Composable
 private fun SessionDetailScreenPreview() {
     val log = previewRouteLog()
-    GrrTheme {
+    WeftApp(previewWeft) {
         SessionDetailScreen(
             summary = log.summary(),
             log = log,
@@ -1096,7 +1045,7 @@ private fun SessionDetailScreenPreview() {
 @Preview(name = "SessionDetailScreen · 경로 로딩", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 private fun SessionDetailScreenLoadingPreview() {
-    GrrTheme {
+    WeftApp(previewWeft) {
         SessionDetailScreen(
             summary = previewSessions().first(),
             log = null,
@@ -1106,13 +1055,14 @@ private fun SessionDetailScreenLoadingPreview() {
     }
 }
 
-@Preview(name = "Header · 연결됨", showBackground = true, widthDp = 372)
+@Preview(name = "장치 상태 · 연결됨", showBackground = true, widthDp = 372)
 @Composable
-private fun HeaderPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Header(carLink = CarLinkStatus.CONNECTED, deviceName = PREVIEW_CAR_NAME)
+private fun DeviceStatusBadgePreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                DeviceStatusBadge(CarLinkStatus.CONNECTED, PREVIEW_CAR_NAME)
+            }
         }
     }
 }
@@ -1120,16 +1070,17 @@ private fun HeaderPreview() {
 @Preview(name = "RecordingCard · 기록 중", showBackground = true, widthDp = 372)
 @Composable
 private fun RecordingCardPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            RecordingCard(
-                state = previewControllerState(
-                    recorder = previewRecording(),
-                    pendingStopAtMillis = PREVIEW_MORNING_START + 1_122_000L + 45_000L,
-                ),
-                offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
-            )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                RecordingCard(
+                    state = previewControllerState(
+                        recorder = previewRecording(),
+                        pendingStopAtMillis = PREVIEW_MORNING_START + 1_122_000L + 45_000L,
+                    ),
+                    offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
+                )
+            }
         }
     }
 }
@@ -1137,13 +1088,18 @@ private fun RecordingCardPreview() {
 @Preview(name = "PulsingDot · 기록 표시", showBackground = true, widthDp = 372)
 @Composable
 private fun PulsingDotPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PulsingDot()
-                Spacer(Modifier.width(8.dp))
-                GrrText("RECORDING", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.primaryNormal)
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PulsingDot()
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
+                    WeftText(
+                        "RECORDING",
+                        role = WeftTextRole.Label,
+                        color = LocalWeftTheme.current.colors.primary,
+                    )
+                }
             }
         }
     }
@@ -1152,12 +1108,13 @@ private fun PulsingDotPreview() {
 @Preview(name = "GpsBadge · 상태별", showBackground = true, widthDp = 372)
 @Composable
 private fun GpsBadgePreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            GpsState.entries.forEach { state ->
-                GpsBadge(state)
-                Spacer(Modifier.height(6.dp))
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                GpsState.entries.forEach { state ->
+                    GpsBadge(state)
+                    Spacer(Modifier.height(LocalWeftTheme.current.spacing.xs))
+                }
             }
         }
     }
@@ -1166,15 +1123,16 @@ private fun GpsBadgePreview() {
 @Preview(name = "Metric · 주행 지표", showBackground = true, widthDp = 372)
 @Composable
 private fun MetricPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Row {
-                Metric("시간", "18:42")
-                Spacer(Modifier.width(26.dp))
-                Metric("거리", "9.8 km")
-                Spacer(Modifier.width(26.dp))
-                Metric("지점", "1,120")
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row {
+                    Metric("시간", "18:42")
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.xl))
+                    Metric("거리", "9.8 km")
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.xl))
+                    Metric("지점", "1,120")
+                }
             }
         }
     }
@@ -1183,12 +1141,13 @@ private fun MetricPreview() {
 @Preview(name = "PrimaryButton · 시작/정지", showBackground = true, widthDp = 372)
 @Composable
 private fun PrimaryButtonPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            PrimaryButton(isRecording = false, onStart = {}, onStop = {})
-            Spacer(Modifier.height(12.dp))
-            PrimaryButton(isRecording = true, onStart = {}, onStop = {})
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                PrimaryButton(isRecording = false, onStart = {}, onStop = {})
+                Spacer(Modifier.height(LocalWeftTheme.current.spacing.md))
+                PrimaryButton(isRecording = true, onStart = {}, onStop = {})
+            }
         }
     }
 }
@@ -1196,10 +1155,11 @@ private fun PrimaryButtonPreview() {
 @Preview(name = "MessageBar · 안내", showBackground = true, widthDp = 372)
 @Composable
 private fun MessageBarPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            MessageBar(message = "주행 로그를 저장했습니다 · 112개 지점", onDismiss = {})
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                MessageBar(message = "주행 로그를 저장했습니다 · 112개 지점", onDismiss = {})
+            }
         }
     }
 }
@@ -1207,10 +1167,11 @@ private fun MessageBarPreview() {
 @Preview(name = "SettingsCard · 자동 기록 설정", showBackground = true, widthDp = 372)
 @Composable
 private fun SettingsCardPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            SettingsCard(state = previewControllerState(), actions = previewActions)
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                SettingsCard(state = previewControllerState(), actions = previewActions)
+            }
         }
     }
 }
@@ -1219,25 +1180,27 @@ private fun SettingsCardPreview() {
 @Composable
 private fun CarBluetoothSectionSelectedPreview() {
     val car = previewBondedBluetoothDevices().first()
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-            ) {
-                CarBluetoothSection(
-                    state = previewControllerState(
-                        settings = RecorderSettings(
-                            selectedCarBluetoothAddress = car.address,
-                            selectedCarBluetoothName = car.name,
-                        ),
-                    ),
-                    actions = previewActions,
-                    initiallyExpanded = true,
-                )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                WeftSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = LocalWeftTheme.current.colors.surfaceVariant,
+                    shape = LocalWeftTheme.current.shapes.large,
+                ) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                        CarBluetoothSection(
+                            state = previewControllerState(
+                                settings = RecorderSettings(
+                                    selectedCarBluetoothAddress = car.address,
+                                    selectedCarBluetoothName = car.name,
+                                ),
+                            ),
+                            actions = previewActions,
+                            initiallyExpanded = true,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1246,20 +1209,22 @@ private fun CarBluetoothSectionSelectedPreview() {
 @Preview(name = "차량 블루투스 기기 · 권한 필요", showBackground = true, widthDp = 372)
 @Composable
 private fun CarBluetoothSectionPermissionPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-            ) {
-                CarBluetoothSection(
-                    state = previewControllerState(carBluetoothPermissionGranted = false),
-                    actions = previewActions,
-                    initiallyExpanded = true,
-                )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                WeftSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = LocalWeftTheme.current.colors.surfaceVariant,
+                    shape = LocalWeftTheme.current.shapes.large,
+                ) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                        CarBluetoothSection(
+                            state = previewControllerState(carBluetoothPermissionGranted = false),
+                            actions = previewActions,
+                            initiallyExpanded = true,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1268,20 +1233,22 @@ private fun CarBluetoothSectionPermissionPreview() {
 @Preview(name = "차량 블루투스 기기 · 페어링 기기 없음", showBackground = true, widthDp = 372)
 @Composable
 private fun CarBluetoothSectionEmptyPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-            ) {
-                CarBluetoothSection(
-                    state = previewControllerState(carBluetoothDevices = emptyList()),
-                    actions = previewActions,
-                    initiallyExpanded = true,
-                )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                WeftSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = LocalWeftTheme.current.colors.surfaceVariant,
+                    shape = LocalWeftTheme.current.shapes.large,
+                ) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                        CarBluetoothSection(
+                            state = previewControllerState(carBluetoothDevices = emptyList()),
+                            actions = previewActions,
+                            initiallyExpanded = true,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1290,19 +1257,15 @@ private fun CarBluetoothSectionEmptyPreview() {
 @Preview(name = "페어링된 블루투스 기기 · 선택됨", showBackground = true, widthDp = 372)
 @Composable
 private fun CarBluetoothDeviceRowPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-        ) {
-            CarBluetoothDeviceRow(
-                device = previewBondedBluetoothDevices().first(),
-                selected = true,
-                onClick = {},
-            )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                CarBluetoothDeviceRow(
+                    device = previewBondedBluetoothDevices().first(),
+                    selected = true,
+                    onClick = {},
+                )
+            }
         }
     }
 }
@@ -1310,27 +1273,23 @@ private fun CarBluetoothDeviceRowPreview() {
 @Preview(name = "ToggleRow · 켜짐/꺼짐", showBackground = true, widthDp = 372)
 @Composable
 private fun ToggleRowPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp))
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-        ) {
-            ToggleRow(
-                title = "차량 블루투스 연결 시 자동 기록",
-                subtitle = "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
-                checked = true,
-                onCheckedChange = {},
-            )
-            GrrDivider()
-            ToggleRow(
-                title = "연결이 끊기면 자동 종료",
-                subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
-                checked = false,
-                onCheckedChange = {},
-            )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                ToggleRow(
+                    title = "차량 블루투스 연결 시 자동 기록",
+                    subtitle = "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
+                    checked = true,
+                    onCheckedChange = {},
+                )
+                WeftDivider()
+                ToggleRow(
+                    title = "연결이 끊기면 자동 종료",
+                    subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
+                    checked = false,
+                    onCheckedChange = {},
+                )
+            }
         }
     }
 }
@@ -1338,10 +1297,11 @@ private fun ToggleRowPreview() {
 @Preview(name = "EmptySessions · 기록 없음", showBackground = true, widthDp = 372)
 @Composable
 private fun EmptySessionsPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            EmptySessions()
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                EmptySessions()
+            }
         }
     }
 }
@@ -1349,12 +1309,13 @@ private fun EmptySessionsPreview() {
 @Preview(name = "SessionRow · 최근 주행 목록", showBackground = true, widthDp = 372)
 @Composable
 private fun SessionRowPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            previewSessions().forEach { summary ->
-                SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
-                Spacer(Modifier.height(10.dp))
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                previewSessions().forEach { summary ->
+                    SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
+                    Spacer(Modifier.height(LocalWeftTheme.current.spacing.sm))
+                }
             }
         }
     }
@@ -1363,13 +1324,14 @@ private fun SessionRowPreview() {
 @Preview(name = "TriggerBadge · 수동/자동", showBackground = true, widthDp = 372)
 @Composable
 private fun TriggerBadgePreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TriggerBadge(TriggerKind.CAR_BLUETOOTH)
-                Spacer(Modifier.width(8.dp))
-                TriggerBadge(TriggerKind.MANUAL)
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TriggerBadge(TriggerKind.CAR_BLUETOOTH)
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
+                    TriggerBadge(TriggerKind.MANUAL)
+                }
             }
         }
     }
@@ -1379,10 +1341,11 @@ private fun TriggerBadgePreview() {
 @Composable
 private fun StatsGridPreview() {
     val log = previewRouteLog()
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            StatsGrid(log = log, summary = log.summary())
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                StatsGrid(log = log, summary = log.summary())
+            }
         }
     }
 }
@@ -1390,13 +1353,14 @@ private fun StatsGridPreview() {
 @Preview(name = "StatCell · 통계 한 칸", showBackground = true, widthDp = 372)
 @Composable
 private fun StatCellPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            Row {
-                StatCell("주행 시간", "18:42", Modifier.weight(1f))
-                StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
-                StatCell("최고 속도", "92 km/h", Modifier.weight(1f))
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row {
+                    StatCell("주행 시간", "18:42", Modifier.weight(1f))
+                    StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
+                    StatCell("최고 속도", "92 km/h", Modifier.weight(1f))
+                }
             }
         }
     }
@@ -1405,16 +1369,20 @@ private fun StatCellPreview() {
 @Preview(name = "RouteCanvas · 판교 루프", showBackground = true, widthDp = 372, heightDp = 300)
 @Composable
 private fun RouteCanvasPreview() {
-    GrrTheme {
-        val colors = DesignSystemTheme.colors
-        Column(Modifier.fillMaxWidth().background(colors.backgroundNormalNormal).padding(20.dp)) {
-            RouteCanvas(
-                samples = previewRouteLog().samples,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-                    .background(colors.backgroundNormalAlternative, RoundedCornerShape(20.dp)),
-            )
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                WeftSurface(
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    color = LocalWeftTheme.current.colors.surfaceVariant,
+                    shape = LocalWeftTheme.current.shapes.large,
+                ) {
+                    RouteCanvas(
+                        samples = previewRouteLog().samples,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }

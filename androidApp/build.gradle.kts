@@ -20,8 +20,8 @@ android {
 
     defaultConfig {
         applicationId = "com.easternkite.grrdrivelog"
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 }
 
@@ -40,7 +40,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
-    implementation(libs.montage)
+    implementation(libs.weft.designsystem.montage)
     // Android Studio and layoutlib renderers inflate a @Preview through
     // androidx.compose.ui.tooling's ComposeViewAdapter; debug-only, never in a release build.
     debugImplementation(libs.compose.ui.tooling)

@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.android
 
 import com.easternkite.grrdrivelog.core.DriveLogStore
+import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.DriveRecorder
 import com.easternkite.grrdrivelog.recording.DriveSessionController
@@ -19,6 +20,7 @@ import run.thespot.weft.bluetooth.BluetoothPlugin
 import run.thespot.weft.bluetooth.koin.BluetoothWeftContribution
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftContribution
+import run.thespot.weft.designsystem.montage.MontageDesignSystem
 import run.thespot.weft.live.AndroidLiveActivityPlatform
 import run.thespot.weft.live.LiveActivityPlatform
 import run.thespot.weft.live.LiveActivityPlugin
@@ -26,11 +28,23 @@ import run.thespot.weft.live.koin.WeftLiveWeftContribution
 import run.thespot.weft.sensor.gps.GpsPlugin
 import run.thespot.weft.sensor.gps.koin.GpsWeftContribution
 
-/** Koin-annotated application graph; platform lifecycle startup remains in [GrrApplication]. */
-@Module
+/**
+ * Koin-annotated application graph; platform lifecycle startup remains in [GrrApplication].
+ *
+ * The module instance carries the process [GrrApplication] into the graph, and it includes
+ * `:feature:home`'s module so the app graph knows the entries and navigator the feature defines.
+ */
+@Module(includes = [GrrHomeModule::class])
 @ComponentScan
 @Configuration
-public class GrrAppModule {
+public class GrrAppModule(private val application: GrrApplication) {
+    /**
+     * Publishes the process instance the module was created with, so every definition below can
+     * inject [GrrApplication] without a hand-written Koin DSL module.
+     */
+    @Single
+    public fun grrApplication(): GrrApplication = application
+
     @Single
     public fun liveActivityPlatform(app: GrrApplication): LiveActivityPlatform = AndroidLiveActivityPlatform(
         context = app,
@@ -49,6 +63,15 @@ public class GrrAppModule {
 
     @Single
     public fun liveContribution(platform: LiveActivityPlatform): WeftContribution = WeftLiveWeftContribution(platform)
+
+    /** The app's one design system: Montage, always in its dark cabin theme. */
+    @Single
+    public fun designSystemContribution(): WeftContribution =
+        WeftContribution { config ->
+            config.install(MontageDesignSystem) {
+                darkTheme = true
+            }
+        }
 
     /** Koin injects all definitions of this type into the capability list. */
     @Single
