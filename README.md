@@ -39,7 +39,7 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
 `./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0
 failed; `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,693,935 bytes, sha256 `43d40687…36fc12f`, `versionName 0.2.3`, `versionCode 5`), all 95 host tests
+(53,693,935 bytes, sha256 `af6a18eb…d0897b`, `versionName 0.2.4`, `versionCode 6`), all 95 host tests
 passed (41 in `:core:drivelog`, 53 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
 reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system
 install, 52 composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and

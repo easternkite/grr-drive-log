@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,11 +79,13 @@ import run.thespot.weft.core.designsystem.WeftButtonVariant
 import run.thespot.weft.core.designsystem.WeftCard
 import run.thespot.weft.core.designsystem.WeftDivider
 import run.thespot.weft.core.designsystem.WeftScaffold
+import run.thespot.weft.core.designsystem.WeftSnackbarHost
 import run.thespot.weft.core.designsystem.WeftSurface
 import run.thespot.weft.core.designsystem.WeftSwitch
 import run.thespot.weft.core.designsystem.WeftText
 import run.thespot.weft.core.designsystem.WeftTextRole
 import run.thespot.weft.core.designsystem.WeftTopBar
+import run.thespot.weft.core.designsystem.rememberWeftSnackbarState
 import run.thespot.weft.designsystem.montage.koin.MontageDesignSystemWeftContribution
 import kotlin.math.roundToInt
 
@@ -112,6 +117,23 @@ public data class GrrActions(
 @Composable
 internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
     val spacing = LocalWeftTheme.current.spacing
+    val snackbar = rememberWeftSnackbarState()
+    // The pinned bar reports its measured height. The installed design system lays the scaffold's
+    // snackbar host on the bottom edge of the frame, over a bottom bar, so a message is lifted by
+    // exactly that height to sit above the start/stop button instead of covering it. Measuring keeps
+    // the offset correct at any font scale instead of hard-coding the button height.
+    var bottomBarHeight by remember { mutableIntStateOf(0) }
+    val snackbarOffset = with(LocalDensity.current) { bottomBarHeight.toDp() }
+
+    // One message at a time: the snackbar replaces its text, and clearing the controller's message
+    // here retires it from the state so the same text is not shown again by a later recomposition
+    // and a message that repeats later still shows.
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbar.show(message)
+        actions.onDismissMessage()
+    }
+
     WeftScaffold(
         topBar = {
             WeftTopBar(
@@ -119,12 +141,25 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
                 actions = { DeviceStatusBadge(state.carLink.status, state.carLink.deviceName) },
             )
         },
+        bottomBar = {
+            HomeBottomBar(
+                isRecording = state.recorder.isRecording,
+                onStart = actions.onStart,
+                onStop = actions.onStop,
+                modifier = Modifier.onSizeChanged { bottomBarHeight = it.height },
+            )
+        },
+        snackbarHost = {
+            WeftSnackbarHost(state = snackbar, modifier = Modifier.padding(bottom = snackbarOffset))
+        },
     ) { innerPadding ->
         // The whole screen is one LazyColumn. Holding the recording card, the controls and the settings
         // card in a fixed Column and giving the session list `weight(1f)` meant that an expanded
         // settings card (the Bluetooth and ELM327 adapter pickers) pushed the list to zero height and
         // left the screen unable to scroll at all. Every block is a lazy item now, so the screen always
-        // scrolls to whatever is below it, however tall a card grows.
+        // scrolls to whatever is below it, however tall a card grows. The start/stop control is not a
+        // list item any more: it lives in the scaffold's bottom bar and stays reachable while the list
+        // scrolls under it.
         val layoutDirection = LocalLayoutDirection.current
         LazyColumn(
             modifier = Modifier
@@ -140,18 +175,6 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
         ) {
             item(key = "recording-card") {
                 RecordingCard(state = state, offsetMillis = offsetMillis)
-            }
-            item(key = "recording-controls") {
-                PrimaryButton(
-                    isRecording = state.recorder.isRecording,
-                    onStart = actions.onStart,
-                    onStop = actions.onStop,
-                )
-            }
-            state.message?.let { message ->
-                item(key = "message") {
-                    MessageBar(message = message, onDismiss = actions.onDismissMessage)
-                }
             }
             item(key = "settings-card") {
                 SettingsCard(state = state, actions = actions)
@@ -329,41 +352,53 @@ private fun Metric(label: String, value: String) {
 }
 
 @Composable
-private fun PrimaryButton(isRecording: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+private fun PrimaryButton(
+    isRecording: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val label = if (isRecording) "기록 정지" else "주행 기록 시작"
     WeftButton(
         text = label,
         onClick = { if (isRecording) onStop() else onStart() },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         variant = if (isRecording) WeftButtonVariant.Secondary else WeftButtonVariant.Primary,
     )
 }
 
+/**
+ * The pinned start/stop bar below the scrolling home content.
+ *
+ * It draws its own surface and a top divider, so the session list scrolls under a visible edge
+ * instead of ending at nothing. The frame it sits in already applies `WindowInsets.safeDrawing` and
+ * places the bar inside that area, so the bar adds no safe-area padding of its own: a
+ * `navigationBarsPadding()` here would lift the button a second time above the gesture bar. The
+ * Montage frame also hands the content zero `innerPadding`, so nothing double-counts the bar height.
+ */
 @Composable
-private fun MessageBar(message: String, onDismiss: () -> Unit) {
+private fun HomeBottomBar(
+    isRecording: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val theme = LocalWeftTheme.current
-    WeftSurface(
-        modifier = Modifier.fillMaxWidth(),
-        color = theme.colors.disabledContainer,
-        shape = theme.shapes.medium,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(theme.colors.surface),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = theme.spacing.md, vertical = theme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WeftText(
-                message,
-                role = WeftTextRole.Caption,
-                color = theme.colors.onDisabled,
-                modifier = Modifier.weight(1f),
-            )
-            WeftButton(
-                text = "확인",
-                onClick = onDismiss,
-                modifier = Modifier.size(width = 56.dp, height = 32.dp),
-                variant = WeftButtonVariant.Text,
-            )
-        }
+        WeftDivider()
+        PrimaryButton(
+            isRecording = isRecording,
+            onStart = onStart,
+            onStop = onStop,
+            modifier = Modifier.padding(
+                horizontal = theme.spacing.lg,
+                vertical = theme.spacing.md,
+            ),
+        )
     }
 }
 
@@ -1442,14 +1477,23 @@ private fun PrimaryButtonPreview() {
     }
 }
 
-@Preview(name = "MessageBar · 안내", showBackground = true, widthDp = 372)
+@Preview(name = "HomeBottomBar · 대기/기록 중", showBackground = true, widthDp = 412)
 @Composable
-private fun MessageBarPreview() {
+private fun HomeBottomBarPreview() {
     WeftApp(previewWeft) {
-        WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                MessageBar(message = "주행 로그를 저장했습니다 · 112개 지점", onDismiss = {})
+        Column {
+            WeftSurface(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp)) {
+                    WeftText(
+                        "목록이 이 위로 스크롤되고, 시작/정지 버튼은 하단에 고정됩니다",
+                        role = WeftTextRole.Caption,
+                        color = LocalWeftTheme.current.colors.onSurfaceVariant,
+                    )
+                }
             }
+            HomeBottomBar(isRecording = false, onStart = {}, onStop = {})
+            Spacer(Modifier.height(LocalWeftTheme.current.spacing.md))
+            HomeBottomBar(isRecording = true, onStart = {}, onStop = {})
         }
     }
 }

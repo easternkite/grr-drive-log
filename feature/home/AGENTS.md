@@ -3,9 +3,11 @@
 ## Role / responsibility
 
 This module owns the whole user interface and its Navigation 3 destinations: the home screen (status
-top bar, live recording card with the live OBD-II readout, primary start/stop button, message bar,
-settings card with the car-Bluetooth and ELM327 adapter pickers, recent session list), the session detail screen (route canvas, statistics grid, export/delete actions), and the small
-formatting helpers the screens share. It is a Compose Multiplatform module written against
+top bar, live recording card with the live OBD-II readout, start/stop bar pinned in the scaffold's
+bottom bar, snackbar host for the controller's one-line message, settings card with the car-Bluetooth
+and ELM327 adapter pickers, recent session list), the session detail screen (route canvas, statistics
+grid, export/delete actions), and the small formatting helpers the screens share. It is a Compose
+Multiplatform module written against
 `:weft-core`, not against a UI library: every screen is a `WeftScaffold` frame, every text, button,
 switch, card, surface and divider is a `Weft*` component, and every colour, type role, spacing step and
 shape comes from `LocalWeftTheme.current`. The one design system the app installs is Montage
@@ -40,6 +42,8 @@ which keeps every screen renderable in a preview.
   stored sessions, pending stop time and the one-line message.
 - `RouteCanvas(samples, modifier)` draws a north-up route preview with Compose Canvas only, using the
   theme's `primary`, `success`, `error`, `outline` and `background` roles.
+- `HomeScreen` feeds `ControllerState.message` into one `WeftSnackbarHost` and exposes no message row
+  of its own; `onDismissMessage` retires the message from the state as soon as it is shown.
 
 ## Dependencies and hierarchy
 
@@ -68,6 +72,17 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
   nothing scrolls. Such a screen carries the insets in `contentPadding` (`innerPadding` plus the token
   spacing) and keeps each block as its own lazy item, so an expanded settings card, a long session
   list or a short landscape viewport is always reachable by scrolling.
+- The start/stop control is the scaffold's `bottomBar`, never a lazy item: it must stay reachable
+  while the settings card and the session list scroll under it. `HomeBottomBar` draws its own
+  `surface` fill plus a `WeftDivider` top edge, and because the frame already applies
+  `WindowInsets.safeDrawing` and places the bar inside it, the bar adds no `navigationBarsPadding()`
+  of its own.
+- Montage's frame anchors the `snackbarHost` on the bottom edge of the whole screen, over any bottom
+  bar, so `HomeScreen` measures the bar with `onSizeChanged` and lifts `WeftSnackbarHost` by exactly
+  that height. Measuring, not a hard-coded button height, keeps the snackbar above the button at any
+  font scale. The message is shown once from `LaunchedEffect(state.message)` and immediately cleared
+  with `onDismissMessage()`: adding it back as a list row would both duplicate it and leave stale text
+  to reappear on the next recomposition.
 - Every concrete `@Composable` keeps a `@Preview @Composable` wrapper at the bottom of its file, with
   fixed sample state, no GPS/Bluetooth/file access, and `WeftApp(previewWeft) { ... }` around it. The
   Weft scanner (`verifyWeftPlugins`) counts them and fails on a gap; this module carries no
@@ -90,6 +105,6 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 ./gradlew :feature:home:compileAndroidMain
 ```
 
-`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 45 and 25 after the design-system
-migration — and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
+`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 52 and 29 after the pinned bottom bar —
+and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
 so layout regressions (clipped lists, vertical text, inset overlap) are caught before a phone install.
