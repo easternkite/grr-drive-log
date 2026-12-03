@@ -11,8 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -116,50 +120,63 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
             )
         },
     ) { innerPadding ->
-        Column(
+        // The whole screen is one LazyColumn. Holding the recording card, the controls and the settings
+        // card in a fixed Column and giving the session list `weight(1f)` meant that an expanded
+        // settings card (the Bluetooth and ELM327 adapter pickers) pushed the list to zero height and
+        // left the screen unable to scroll at all. Every block is a lazy item now, so the screen always
+        // scrolls to whatever is below it, however tall a card grows.
+        val layoutDirection = LocalLayoutDirection.current
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .padding(horizontal = spacing.lg),
+                .consumeWindowInsets(innerPadding),
+            contentPadding = PaddingValues(
+                start = innerPadding.calculateStartPadding(layoutDirection) + spacing.lg,
+                end = innerPadding.calculateEndPadding(layoutDirection) + spacing.lg,
+                top = innerPadding.calculateTopPadding() + spacing.md,
+                bottom = innerPadding.calculateBottomPadding() + spacing.xxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(spacing.md),
         ) {
-            Spacer(Modifier.height(spacing.md))
-            RecordingCard(state = state, offsetMillis = offsetMillis)
-            Spacer(Modifier.height(spacing.lg))
-            PrimaryButton(isRecording = state.recorder.isRecording, onStart = actions.onStart, onStop = actions.onStop)
-            state.message?.let { message ->
-                Spacer(Modifier.height(spacing.sm))
-                MessageBar(message = message, onDismiss = actions.onDismissMessage)
+            item(key = "recording-card") {
+                RecordingCard(state = state, offsetMillis = offsetMillis)
             }
-            Spacer(Modifier.height(spacing.lg))
-            SettingsCard(state = state, actions = actions)
-            Spacer(Modifier.height(spacing.lg))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
-                Spacer(Modifier.weight(1f))
-                WeftButton(
-                    text = "새로고침",
-                    onClick = actions.onRefresh,
-                    modifier = Modifier.size(width = 88.dp, height = 32.dp),
-                    variant = WeftButtonVariant.Text,
+            item(key = "recording-controls") {
+                PrimaryButton(
+                    isRecording = state.recorder.isRecording,
+                    onStart = actions.onStart,
+                    onStop = actions.onStop,
                 )
             }
-            Spacer(Modifier.height(spacing.xs))
+            state.message?.let { message ->
+                item(key = "message") {
+                    MessageBar(message = message, onDismiss = actions.onDismissMessage)
+                }
+            }
+            item(key = "settings-card") {
+                SettingsCard(state = state, actions = actions)
+            }
+            item(key = "sessions-header") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
+                    Spacer(Modifier.weight(1f))
+                    WeftButton(
+                        text = "새로고침",
+                        onClick = actions.onRefresh,
+                        modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                        variant = WeftButtonVariant.Text,
+                    )
+                }
+            }
             if (state.sessions.isEmpty()) {
-                EmptySessions()
+                item(key = "sessions-empty") { EmptySessions() }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(spacing.sm),
-                ) {
-                    items(state.sessions, key = { it.id }) { session ->
-                        SessionRow(
-                            summary = session,
-                            offsetMillis = offsetMillis,
-                            onClick = { actions.onOpenSession(session.id) },
-                        )
-                    }
-                    item { Spacer(Modifier.height(spacing.xxl)) }
+                items(items = state.sessions, key = { it.id }) { session ->
+                    SessionRow(
+                        summary = session,
+                        offsetMillis = offsetMillis,
+                        onClick = { actions.onOpenSession(session.id) },
+                    )
                 }
             }
         }
@@ -874,45 +891,57 @@ internal fun SessionDetailScreen(
             )
         },
     ) { innerPadding ->
-        Column(
+        // Same shape as the home screen: one lazy list for the whole detail, so the route, the stats and
+        // the export/delete row stay reachable on a short screen instead of being clipped by a Column
+        // whose children do not fit.
+        val layoutDirection = LocalLayoutDirection.current
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .padding(horizontal = theme.spacing.lg),
+                .consumeWindowInsets(innerPadding),
+            contentPadding = PaddingValues(
+                start = innerPadding.calculateStartPadding(layoutDirection) + theme.spacing.lg,
+                end = innerPadding.calculateEndPadding(layoutDirection) + theme.spacing.lg,
+                top = innerPadding.calculateTopPadding() + theme.spacing.md,
+                bottom = innerPadding.calculateBottomPadding() + theme.spacing.xl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(theme.spacing.lg),
         ) {
-            Spacer(Modifier.height(theme.spacing.md))
-            WeftText(
-                "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
-                role = WeftTextRole.Caption,
-                color = theme.colors.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(theme.spacing.lg))
-            WeftSurface(
-                modifier = Modifier.fillMaxWidth().height(260.dp),
-                color = theme.colors.surfaceVariant,
-                shape = theme.shapes.large,
-            ) {
-                RouteCanvas(samples = log?.samples.orEmpty(), modifier = Modifier.fillMaxSize())
-            }
-            Spacer(Modifier.height(theme.spacing.lg))
-            StatsGrid(log = log, summary = summary)
-            Spacer(Modifier.weight(1f))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.spacing.sm)) {
-                WeftButton(
-                    text = "JSON 내보내기",
-                    onClick = { actions.onShareSession(summary.id) },
-                    modifier = Modifier.weight(1f),
-                    variant = WeftButtonVariant.Primary,
-                )
-                WeftButton(
-                    text = "삭제",
-                    onClick = { actions.onDeleteSession(summary.id) },
-                    modifier = Modifier.width(110.dp),
-                    variant = WeftButtonVariant.Secondary,
+            item(key = "session-meta") {
+                WeftText(
+                    "${formatLocalStamp(summary.startedAtMillis, offsetMillis)} 시작 · ${summary.vehicleName}",
+                    role = WeftTextRole.Caption,
+                    color = theme.colors.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(theme.spacing.xl))
+            item(key = "session-route") {
+                WeftSurface(
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    color = theme.colors.surfaceVariant,
+                    shape = theme.shapes.large,
+                ) {
+                    RouteCanvas(samples = log?.samples.orEmpty(), modifier = Modifier.fillMaxSize())
+                }
+            }
+            item(key = "session-stats") {
+                StatsGrid(log = log, summary = summary)
+            }
+            item(key = "session-actions") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.spacing.sm)) {
+                    WeftButton(
+                        text = "JSON 내보내기",
+                        onClick = { actions.onShareSession(summary.id) },
+                        modifier = Modifier.weight(1f),
+                        variant = WeftButtonVariant.Primary,
+                    )
+                    WeftButton(
+                        text = "삭제",
+                        onClick = { actions.onDeleteSession(summary.id) },
+                        modifier = Modifier.width(110.dp),
+                        variant = WeftButtonVariant.Secondary,
+                    )
+                }
+            }
         }
     }
 }

@@ -63,6 +63,11 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
   root followed by `consumeWindowInsets(innerPadding)`, with `contentWindowInsets` left at its
   `WindowInsets.safeDrawing` default. That pair is what keeps the content clear of the status bar, the
   display cutout, the gesture bar and the iOS safe area; do not drop it or add a second set of insets.
+- A screen whose content can outgrow the viewport is one root `LazyColumn`, never a fixed `Column`
+  with a `weight(1f)` child: the weighted child collapses to zero height once a card above it grows and
+  nothing scrolls. Such a screen carries the insets in `contentPadding` (`innerPadding` plus the token
+  spacing) and keeps each block as its own lazy item, so an expanded settings card, a long session
+  list or a short landscape viewport is always reachable by scrolling.
 - Every concrete `@Composable` keeps a `@Preview @Composable` wrapper at the bottom of its file, with
   fixed sample state, no GPS/Bluetooth/file access, and `WeftApp(previewWeft) { ... }` around it. The
   Weft scanner (`verifyWeftPlugins`) counts them and fails on a gap; this module carries no
