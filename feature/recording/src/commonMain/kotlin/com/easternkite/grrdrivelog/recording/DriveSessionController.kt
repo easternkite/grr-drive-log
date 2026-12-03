@@ -5,9 +5,11 @@ import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import run.thespot.weft.live.LiveActivityPlugin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,10 @@ public data class ControllerState(
     public val initialized: Boolean = false,
     public val carBluetoothDevices: List<BondedBluetoothDevice> = emptyList(),
     public val carBluetoothPermissionGranted: Boolean = true,
+    public val obd: ObdStatus = ObdStatus(),
+    public val obdDevices: List<ObdAdapterDevice> = emptyList(),
+    public val obdScanning: Boolean = false,
+    public val obdPermissionGranted: Boolean = true,
 )
 
 /**
@@ -43,6 +49,7 @@ public class DriveSessionController(
     private val time: TimeSource,
     private val carBluetooth: CarBluetoothDeviceCatalog? = null,
     private val liveActivity: LiveActivityPlugin? = null,
+    private val obd: ObdTelemetrySource? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -53,6 +60,8 @@ public class DriveSessionController(
     )
 
     private var stopJob: Job? = null
+    private var obdScanJob: Job? = null
+    private var obdPollJob: Job? = null
     private var started = false
 
     /** Loads settings and stored sessions, then subscribes to the car link and recorder. */
@@ -69,7 +78,11 @@ public class DriveSessionController(
                 }
             }
             launch { carLink.events.collect { event -> onCarLink(event) } }
+            obd?.let { source ->
+                launch { source.status.collect { status -> mutableState.update { it.copy(obd = status) } } }
+            }
             refreshCarBluetoothDevices()
+            refreshObdPermission()
         }
     }
 
@@ -77,14 +90,19 @@ public class DriveSessionController(
     public fun startManual(): Boolean {
         if (recorder.isRecording) return false
         cancelPendingStop()
-        return recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        val started = recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        if (started) startObdPolling()
+        return started
     }
 
     /** Ends the active session now. */
     public suspend fun stopRecording(): FinishedSession? {
         cancelPendingStop()
+        stopObdPolling()
         val finished = recorder.stop()
         if (finished != null) livePresenter.onFinished(finished)
+        // Disconnecting hands the adapter back to other diagnostic apps on the phone.
+        obd?.let { source -> runCatching { source.disconnect() } }
         refreshSessions()
         if (finished != null) {
             mutableState.update {
@@ -133,6 +151,114 @@ public class DriveSessionController(
         refreshCarBluetoothDevices()
     }
 
+    /** Re-reads whether the app may scan for BLE peripherals. */
+    public fun refreshObdPermission() {
+        mutableState.update { it.copy(obdPermissionGranted = obd?.canScan() == true) }
+    }
+
+    /**
+     * Collects nearby BLE peripherals for a few seconds. Every device is listed, because the
+     * advertisement does not always name the vendor service; devices that do advertise `0xFFF0`
+     * sort first and carry the picker's OBD badge.
+     */
+    public fun scanObdAdapters() {
+        val source = obd ?: return
+        if (!source.canScan()) {
+            mutableState.update {
+                it.copy(
+                    obdPermissionGranted = false,
+                    message = "블루투스 권한을 허용하면 OBD-II 어댑터를 찾을 수 있습니다",
+                )
+            }
+            return
+        }
+        obdScanJob?.cancel()
+        mutableState.update {
+            it.copy(obdScanning = true, obdDevices = emptyList(), obdPermissionGranted = true)
+        }
+        obdScanJob = scope.launch {
+            val found = linkedMapOf<String, ObdAdapterDevice>()
+            try {
+                withTimeoutOrNull(OBD_SCAN_DURATION_MILLIS) {
+                    source.scan().collect { device ->
+                        val known = found[device.id]
+                        if (known == null || (device.rssi ?: Int.MIN_VALUE) >= (known.rssi ?: Int.MIN_VALUE)) {
+                            found[device.id] = device
+                        }
+                        mutableState.update { it.copy(obdDevices = found.values.sortedWith(OBD_ADAPTER_ORDER)) }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update { it.copy(message = "OBD-II 어댑터 검색에 실패했습니다") }
+            } finally {
+                mutableState.update { it.copy(obdScanning = false) }
+            }
+        }
+    }
+
+    /** Persists the picked adapter and connects to it; clearing the pick closes the link. */
+    public suspend fun selectObdAdapter(device: ObdAdapterDevice?) {
+        updateSettings { current ->
+            current.copy(
+                selectedObdAdapterAddress = device?.id,
+                selectedObdAdapterName = device?.name,
+                obdTelemetryEnabled = if (device == null) current.obdTelemetryEnabled else true,
+            )
+        }
+        obdScanJob?.cancel()
+        obdScanJob = null
+        mutableState.update { it.copy(obdDevices = emptyList(), obdScanning = false) }
+        if (device == null) disconnectObdAdapter() else connectObdAdapter()
+    }
+
+    /** Opens the selected adapter, configures it, and reads one round so the user sees it works. */
+    public suspend fun connectObdAdapter() {
+        val source = obd ?: return
+        val address = mutableState.value.settings.selectedObdAdapterAddress?.takeIf { it.isNotBlank() }
+        if (address == null) {
+            mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
+            return
+        }
+        stopObdPolling()
+        try {
+            source.connect(address)
+            val reading = source.poll()
+            val identity = source.status.value.adapterIdentity?.takeIf { it.isNotBlank() } ?: "ELM327"
+            mutableState.update {
+                it.copy(
+                    obd = source.status.value,
+                    message = if (reading == null) {
+                        "$identity 연결됨 · 차량 응답 없음"
+                    } else {
+                        "$identity 연결됨 · 실시간 데이터 수신 중"
+                    },
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            mutableState.update {
+                it.copy(obd = source.status.value, message = "OBD-II 어댑터에 연결하지 못했습니다")
+            }
+        }
+    }
+
+    /** Closes the adapter link and stops polling, so another diagnostic app can take it. */
+    public suspend fun disconnectObdAdapter() {
+        stopObdPolling()
+        val source = obd ?: return
+        runCatching { source.disconnect() }
+        mutableState.update { it.copy(obd = source.status.value) }
+    }
+
+    /** Turns telemetry on or off; turning it off also releases the adapter. */
+    public suspend fun setObdTelemetryEnabled(enabled: Boolean) {
+        updateSettings { it.copy(obdTelemetryEnabled = enabled) }
+        if (!enabled) disconnectObdAdapter()
+    }
+
     public suspend fun refreshSessions() {
         mutableState.update { it.copy(sessions = store.list()) }
     }
@@ -156,6 +282,7 @@ public class DriveSessionController(
             .onCarLink(event, recorder.isRecording, time.nowMillis())) {
             is TriggerDecision.StartSession -> {
                 if (recorder.start(TriggerInfo(decision.trigger, decision.deviceName, decision.deviceAddress))) {
+                    startObdPolling()
                     mutableState.update { it.copy(message = "차량 블루투스 연결로 기록을 시작했습니다") }
                 }
             }
@@ -181,9 +308,55 @@ public class DriveSessionController(
         }
     }
 
+    /**
+     * Connects the selected adapter if needed and polls it for as long as the session runs. A failure
+     * only ends polling: the drive keeps recording, because telemetry is a bonus on top of the track.
+     */
+    private fun startObdPolling() {
+        val source = obd ?: return
+        val settings = mutableState.value.settings
+        if (!settings.obdTelemetryEnabled) return
+        val address = settings.selectedObdAdapterAddress?.takeIf { it.isNotBlank() } ?: return
+        obdPollJob?.cancel()
+        obdPollJob = scope.launch {
+            try {
+                if (!source.status.value.isConnected) source.connect(address)
+                while (recorder.isRecording) {
+                    source.poll()
+                    delay(settings.obdPollIntervalMillis.coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(obd = source.status.value, message = "OBD-II 데이터 수신이 중단됐습니다 · 주행 기록은 계속됩니다")
+                }
+            }
+        }
+    }
+
+    private fun stopObdPolling() {
+        obdPollJob?.cancel()
+        obdPollJob = null
+    }
+
     private fun cancelPendingStop() {
         stopJob?.cancel()
         stopJob = null
         mutableState.update { it.copy(pendingStopAtMillis = null) }
+    }
+
+    private companion object {
+        /** How long the adapter picker listens before it stops the scan by itself. */
+        const val OBD_SCAN_DURATION_MILLIS: Long = 12_000L
+
+        /** A faster round than this would starve the adapter, which needs time between commands. */
+        const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 300L
+
+        /** Adapters that advertise the vendor service first, then the strongest signal. */
+        val OBD_ADAPTER_ORDER: Comparator<ObdAdapterDevice> =
+            compareByDescending<ObdAdapterDevice> { it.advertisesElm327Service }
+                .thenByDescending { it.rssi ?: Int.MIN_VALUE }
+                .thenBy { it.name ?: it.id }
     }
 }

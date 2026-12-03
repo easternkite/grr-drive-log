@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
+import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.SessionMeta
 import com.easternkite.grrdrivelog.core.TriggerInfo
@@ -58,6 +59,9 @@ import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
 import com.easternkite.grrdrivelog.recording.GpsState
+import com.easternkite.grrdrivelog.recording.ObdAdapterDevice
+import com.easternkite.grrdrivelog.recording.ObdConnectionState
+import com.easternkite.grrdrivelog.recording.ObdStatus
 import com.easternkite.grrdrivelog.recording.RecorderSettings
 import com.easternkite.grrdrivelog.recording.RecorderSnapshot
 import run.thespot.weft.core.Weft
@@ -74,6 +78,7 @@ import run.thespot.weft.core.designsystem.WeftText
 import run.thespot.weft.core.designsystem.WeftTextRole
 import run.thespot.weft.core.designsystem.WeftTopBar
 import run.thespot.weft.designsystem.montage.koin.MontageDesignSystemWeftContribution
+import kotlin.math.roundToInt
 
 /** The shared preview runtime installs the same Weft design-system implementation as the app. */
 internal val previewWeft: Weft = Weft(listOf(MontageDesignSystemWeftContribution()))
@@ -87,6 +92,11 @@ public data class GrrActions(
     public val onSelectCarBluetooth: (BondedBluetoothDevice?) -> Unit = {},
     public val onRefreshCarBluetooth: () -> Unit = {},
     public val onRequestBluetoothPermission: () -> Unit = {},
+    public val onToggleObdTelemetry: (Boolean) -> Unit = {},
+    public val onRefreshObdAdapters: () -> Unit = {},
+    public val onSelectObdAdapter: (ObdAdapterDevice?) -> Unit = {},
+    public val onConnectObd: () -> Unit = {},
+    public val onDisconnectObd: () -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -232,6 +242,12 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                 Spacer(Modifier.width(theme.spacing.xl))
                 Metric("지점", "${session?.sampleCount ?: 0}")
             }
+            state.obd.telemetry?.let { telemetry ->
+                Spacer(Modifier.height(theme.spacing.md))
+                WeftDivider()
+                Spacer(Modifier.height(theme.spacing.sm))
+                ObdTelemetryRow(telemetry)
+            }
             if (state.pendingStopAtMillis != null) {
                 Spacer(Modifier.height(theme.spacing.sm))
                 WeftText(
@@ -344,6 +360,15 @@ private fun SettingsCard(state: ControllerState, actions: GrrActions) {
     ) {
         Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
             CarBluetoothSection(state = state, actions = actions)
+            WeftDivider()
+            ObdAdapterSection(state = state, actions = actions)
+            WeftDivider()
+            ToggleRow(
+                title = "OBD-II 주행 데이터 기록",
+                subtitle = "RPM·스로틀·냉각수를 표준 OBD-II PID로 함께 기록합니다",
+                checked = state.settings.obdTelemetryEnabled,
+                onCheckedChange = actions.onToggleObdTelemetry,
+            )
             WeftDivider()
             ToggleRow(
                 title = "차량 블루투스 연결 시 자동 기록",
@@ -520,6 +545,207 @@ private fun CarBluetoothDeviceRow(
             Spacer(Modifier.width(theme.spacing.sm))
             WeftText("선택됨", role = WeftTextRole.Label, color = colors.primary, maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun ObdAdapterSection(
+    state: ControllerState,
+    actions: GrrActions,
+    initiallyExpanded: Boolean = false,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    LaunchedEffect(expanded) {
+        if (expanded) actions.onRefreshObdAdapters()
+    }
+
+    val selectedAddress = state.settings.selectedObdAdapterAddress
+    val selectedName = state.settings.selectedObdAdapterName
+    val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
+    val selectionLabel = selectedName?.takeIf { it.isNotBlank() }
+        ?: selectedAddress?.takeIf { it.isNotBlank() }
+        ?: "선택 안 함"
+    val statusLabel = when {
+        state.obd.message != null && state.obd.connection == ObdConnectionState.ERROR ->
+            state.obd.message ?: "연결 오류"
+        state.obd.isConnected -> buildString {
+            append(state.obd.adapterIdentity?.takeIf { it.isNotBlank() } ?: "ELM327")
+            state.obd.deviceName?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+        }
+        state.obd.connection == ObdConnectionState.CONNECTING -> "연결 중"
+        state.obd.connection == ObdConnectionState.ERROR -> "연결 오류"
+        hasSelection -> "연결 안 됨"
+        else -> "선택 안 함"
+    }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftText(
+                "ELM327 OBD-II 어댑터",
+                modifier = Modifier.weight(1f),
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftText(
+                selectionLabel,
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(theme.spacing.xxs))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftText(
+                statusLabel,
+                modifier = Modifier.weight(1f),
+                role = WeftTextRole.Caption,
+                color = if (state.obd.isConnected) colors.success else colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftButton(
+                text = if (expanded) "닫기" else "어댑터 선택",
+                onClick = { expanded = !expanded },
+                modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                variant = WeftButtonVariant.Text,
+            )
+        }
+
+        if (expanded) {
+            Spacer(Modifier.height(theme.spacing.sm))
+            if (!state.obdPermissionGranted) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftText(
+                        "블루투스 권한을 허용하면 OBD-II 어댑터를 찾을 수 있습니다",
+                        modifier = Modifier.weight(1f),
+                        role = WeftTextRole.Caption,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(theme.spacing.sm))
+                    WeftButton(
+                        text = "권한 허용",
+                        onClick = actions.onRequestBluetoothPermission,
+                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
+                        variant = WeftButtonVariant.Text,
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftButton(
+                        text = if (state.obdScanning) "검색 중…" else "주변 기기 검색",
+                        onClick = actions.onRefreshObdAdapters,
+                        modifier = Modifier.size(width = 112.dp, height = 32.dp),
+                        variant = WeftButtonVariant.Text,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (hasSelection) {
+                        WeftButton(
+                            text = if (state.obd.isConnected) "연결 해제" else "연결",
+                            onClick = if (state.obd.isConnected) actions.onDisconnectObd else actions.onConnectObd,
+                            modifier = Modifier.size(width = 76.dp, height = 32.dp),
+                            variant = WeftButtonVariant.Text,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(theme.spacing.xs))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    ObdAdapterRow(
+                        device = null,
+                        selected = !hasSelection,
+                        onClick = { actions.onSelectObdAdapter(null) },
+                    )
+                    if (state.obdDevices.isEmpty()) {
+                        WeftText(
+                            if (state.obdScanning) {
+                                "가까운 ELM327 어댑터를 찾는 중입니다"
+                            } else {
+                                "검색된 기기가 없습니다. 어댑터를 차에 꽂고 검색하세요."
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
+                            role = WeftTextRole.Caption,
+                            color = colors.onSurfaceVariant,
+                        )
+                    } else {
+                        state.obdDevices.forEach { device ->
+                            ObdAdapterRow(
+                                device = device,
+                                selected = !selectedAddress.isNullOrBlank() &&
+                                    selectedAddress.equals(device.id, ignoreCase = true),
+                                onClick = { actions.onSelectObdAdapter(device) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObdAdapterRow(
+    device: ObdAdapterDevice?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = theme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            WeftText(
+                device?.name?.takeIf { it.isNotBlank() } ?: device?.id ?: "선택 안 함",
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            device?.let {
+                Spacer(Modifier.height(theme.spacing.xxs))
+                WeftText(
+                    buildString {
+                        append(it.id)
+                        it.rssi?.let { rssi -> append(" · ").append(rssi).append(" dBm") }
+                        if (it.advertisesElm327Service) append(" · OBD")
+                    },
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftText("선택됨", role = WeftTextRole.Label, color = colors.primary, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ObdTelemetryRow(telemetry: ObdTelemetry) {
+    val theme = LocalWeftTheme.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Metric("RPM", telemetry.rpm?.let { "${it.roundToInt()}" } ?: "-")
+        Spacer(Modifier.width(theme.spacing.xl))
+        Metric("스로틀", telemetry.throttlePct?.let { "${it.roundToInt()} %" } ?: "-")
+        Spacer(Modifier.width(theme.spacing.xl))
+        Metric("냉각수", telemetry.coolantTempC?.let { "${it.roundToInt()} °C" } ?: "-")
     }
 }
 
@@ -805,6 +1031,16 @@ private val previewActions: GrrActions = GrrActions()
 
 private val previewVehicle: VehicleProfile = VehicleProfile(name = PREVIEW_CAR_NAME)
 
+private fun previewObdAdapters(): List<ObdAdapterDevice> = listOf(
+    ObdAdapterDevice(
+        id = "66:1E:21:22:09:E0",
+        name = "ELM327 BLE",
+        rssi = -55,
+        advertisesElm327Service = true,
+    ),
+    ObdAdapterDevice(id = "0C:8B:FD:71:24:31", name = "OBDII", rssi = -78),
+)
+
 private fun previewBondedBluetoothDevices(): List<BondedBluetoothDevice> = listOf(
     BondedBluetoothDevice(name = PREVIEW_CAR_NAME, address = PREVIEW_CAR_ADDRESS),
     BondedBluetoothDevice(name = PREVIEW_EARBUD_NAME, address = PREVIEW_EARBUD_ADDRESS),
@@ -879,6 +1115,22 @@ private fun previewCarLink(status: CarLinkStatus, source: String? = "a2dp"): Car
         CarLinkStatus.UNKNOWN -> CarLinkEvent(status = status)
     }
 
+private fun previewObdTelemetry(): ObdTelemetry = ObdTelemetry(
+    rpm = 1726.0,
+    speedKph = 41.0,
+    throttlePct = 12.5,
+    coolantTempC = 83.0,
+    engineLoadPct = 30.2,
+)
+
+private fun previewObdConnected(): ObdStatus = ObdStatus(
+    connection = ObdConnectionState.CONNECTED,
+    deviceName = "ELM327 BLE",
+    adapterIdentity = "ELM327 v2.2",
+    telemetry = previewObdTelemetry(),
+    readingAtMillis = PREVIEW_MORNING_START + 1_100_000L,
+)
+
 /** A recorded session as the home screen sees it while the car is still linked. */
 private fun previewRecording(): RecorderSnapshot = RecorderSnapshot(
     session = ActiveSession(
@@ -909,6 +1161,10 @@ private fun previewControllerState(
     message: String? = null,
     carBluetoothDevices: List<BondedBluetoothDevice> = previewBondedBluetoothDevices(),
     carBluetoothPermissionGranted: Boolean = true,
+    obd: ObdStatus = ObdStatus(),
+    obdDevices: List<ObdAdapterDevice> = previewObdAdapters(),
+    obdScanning: Boolean = false,
+    obdPermissionGranted: Boolean = true,
 ): ControllerState = ControllerState(
     recorder = recorder,
     carLink = carLink,
@@ -919,6 +1175,10 @@ private fun previewControllerState(
     initialized = true,
     carBluetoothDevices = carBluetoothDevices,
     carBluetoothPermissionGranted = carBluetoothPermissionGranted,
+    obd = obd,
+    obdDevices = obdDevices,
+    obdScanning = obdScanning,
+    obdPermissionGranted = obdPermissionGranted,
 )
 
 /**
@@ -1077,6 +1337,7 @@ private fun RecordingCardPreview() {
                     state = previewControllerState(
                         recorder = previewRecording(),
                         pendingStopAtMillis = PREVIEW_MORNING_START + 1_122_000L + 45_000L,
+                        obd = previewObdConnected(),
                     ),
                     offsetMillis = PREVIEW_UTC_OFFSET_MILLIS,
                 )
@@ -1265,6 +1526,65 @@ private fun CarBluetoothDeviceRowPreview() {
                     selected = true,
                     onClick = {},
                 )
+            }
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 · 연결됨/목록 펼침", showBackground = true, widthDp = 372, heightDp = 520)
+@Composable
+private fun ObdAdapterSectionConnectedPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                ObdAdapterSection(
+                    state = previewControllerState(
+                        settings = RecorderSettings(
+                            selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                            selectedObdAdapterName = "ELM327 BLE",
+                        ),
+                        obd = previewObdConnected(),
+                    ),
+                    actions = previewActions,
+                    initiallyExpanded = true,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 · 연결 안 됨", showBackground = true, widthDp = 372)
+@Composable
+private fun ObdAdapterSectionIdlePreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                ObdAdapterSection(state = previewControllerState(), actions = previewActions)
+            }
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 행 · OBD 표시", showBackground = true, widthDp = 372)
+@Composable
+private fun ObdAdapterRowPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                ObdAdapterRow(device = previewObdAdapters().first(), selected = true, onClick = {})
+                ObdAdapterRow(device = previewObdAdapters().last(), selected = false, onClick = {})
+            }
+        }
+    }
+}
+
+@Preview(name = "OBD 텔레메트리 · 기록 중", showBackground = true, widthDp = 372)
+@Composable
+private fun ObdTelemetryRowPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                ObdTelemetryRow(previewObdTelemetry())
             }
         }
     }

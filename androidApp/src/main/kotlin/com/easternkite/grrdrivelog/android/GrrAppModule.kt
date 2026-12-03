@@ -3,10 +3,12 @@ package com.easternkite.grrdrivelog.android
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
+import com.easternkite.grrdrivelog.recording.AndroidElm327TelemetrySource
 import com.easternkite.grrdrivelog.recording.DriveRecorder
 import com.easternkite.grrdrivelog.recording.DriveSessionController
 import com.easternkite.grrdrivelog.recording.FileDriveLogStore
 import com.easternkite.grrdrivelog.recording.RecorderSettingsStore
+import com.easternkite.grrdrivelog.recording.TimedObdTelemetry
 import com.easternkite.grrdrivelog.recording.SharedPreferencesSettingsStore
 import com.easternkite.grrdrivelog.recording.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -105,18 +107,34 @@ public class GrrAppModule(private val application: GrrApplication) {
     public fun recorderSettingsStore(store: SharedPreferencesSettingsStore): RecorderSettingsStore = store
 
     @Single
+    public fun obdTelemetrySource(
+        app: GrrApplication,
+        bluetooth: BluetoothPlugin,
+        scope: CoroutineScope,
+    ): AndroidElm327TelemetrySource = AndroidElm327TelemetrySource(
+        context = app,
+        bluetooth = bluetooth,
+        scope = scope,
+    )
+
+    @Single
     public fun driveRecorder(
         gps: GpsPlugin,
         store: DriveLogStore,
         scope: CoroutineScope,
         time: TimeSource,
         settings: RecorderSettingsHolder,
+        obd: AndroidElm327TelemetrySource,
     ): DriveRecorder = DriveRecorder(
         gps = gps,
         store = store,
         scope = scope,
         time = time,
         settings = { settings.current },
+        obdTelemetry = {
+            val status = obd.status.value
+            status.telemetry?.let { telemetry -> TimedObdTelemetry(telemetry, status.readingAtMillis) }
+        },
     )
 
     @Single
@@ -141,6 +159,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         scope: CoroutineScope,
         time: TimeSource,
         liveActivity: LiveActivityPlugin,
+        obd: AndroidElm327TelemetrySource,
     ): DriveSessionController = DriveSessionController(
         recorder = recorder,
         carLink = carLink,
@@ -150,5 +169,6 @@ public class GrrAppModule(private val application: GrrApplication) {
         time = time,
         carBluetooth = carLink,
         liveActivity = liveActivity,
+        obd = obd,
     )
 }

@@ -10,7 +10,7 @@ top-view marker following the route.
 grr-drive-log/
   androidApp/            Android entry point: Activity, foreground service, Bluetooth receiver, sharing
   core/drivelog/         Drive-log schema, JSON codec, track math, statistics, store contract
-  feature/recording/     Recorder, car-link trigger policy, Android Bluetooth source, file storage
+  feature/recording/     Recorder, car-link trigger policy, OBD-II source, Android Bluetooth, storage
   feature/home/          Compose HUD screens (recording card, session list, route detail)
   build-logic/           Included build with the weft.* convention plugins
   overlay/               Browser preview and headless 60 fps renderer (node + canvas + ffmpeg)
@@ -31,18 +31,19 @@ export JAVA_HOME=/workspace/.toolchains/jdk17
 export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
-./gradlew :core:drivelog:testAndroidHostTest            # log schema, track math (20 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy (47 tests)
+./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, track math (41 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD (53 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
 Verified on 2026-12-03 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
-`./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 267 tasks executed, 0
+`./gradlew check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0
 failed; `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,628,399 bytes, `versionName 0.2.0`), all 67 host tests passed, `:androidApp:lintDebug` reported 0
-errors and 21 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install, 45
-composables and 25 previews in `:feature:home`, no preview or wiring suppressions) and
-`verifyWeftDependencies` (16 / 3 / 13 / 8 declared dependencies) passed for all four modules.
+(53,677,551 bytes, sha256 `2ebfeca8…e7cf3c1`, `versionName 0.2.2`, `versionCode 4`), all 95 host tests
+passed (41 in `:core:drivelog`, 53 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
+reported 0 errors and 21 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system
+install, 52 composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and
+`verifyWeftDependencies` passed for all four modules.
 
 ## What the app does
 
@@ -62,6 +63,14 @@ composables and 25 previews in `:feature:home`, no preview or wiring suppression
 - **Background recording** — `DriveSessionService` holds the `location` foreground-service type and an
   ongoing notification with a stop action. `CarLinkReceiver` is manifest-declared so a Bluetooth
   broadcast can start the session with no screen open.
+- **OBD-II telemetry** — an ELM327-style BLE adapter (vendor service `0xFFF0`, notify `0xFFF1`,
+  write `0xFFF2`) is reset and configured on connect (`ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`,
+  `ATSP6`, with `ATSP0` as the fallback), then polled for `010C` RPM, `010D` speed, `0111` throttle,
+  `0105` coolant and `0104` engine load. The settings card scans for nearby BLE peripherals — every
+  device is listed and the ones advertising the `0xFFF0` service are marked `OBD` — and the picked
+  adapter is persisted by address. Polling runs only while a session records and stops when the
+  session ends, which hands the adapter back to other diagnostic apps. A slow, absent or failing
+  adapter never ends a recording; its reading is simply left out of the sample.
 - **Sessions** — the home screen shows a live recording card (speed, elapsed time, distance, fix
   count), the session list with distance and top speed, and a detail screen with a north-up route
   preview, statistics, JSON export through the share sheet, and delete.
@@ -79,7 +88,8 @@ composables and 25 previews in `:feature:home`, no preview or wiring suppression
     "trigger": { "kind": "car_bluetooth", "deviceName": "GRANDEUR" }
   },
   "samples": [
-    { "t": 0, "lat": 37.52, "lon": 126.92, "kph": 0, "brg": 47, "alt": 38 }
+    { "t": 0, "lat": 37.52, "lon": 126.92, "kph": 0, "brg": 47, "alt": 38,
+      "rpm": 786, "okph": 0, "thr": 11.8, "clt": 83, "load": 21.2 }
   ]
 }
 ```
@@ -87,6 +97,12 @@ composables and 25 previews in `:feature:home`, no preview or wiring suppression
 `t` is milliseconds since `startedAtMillis`, so the overlay never depends on the phone clock. The
 codec rejects wrong schema versions, non-monotonic offsets, impossible coordinates, negative speed,
 and bearings outside `[0, 360)`.
+
+The five OBD-II keys (`rpm`, `okph`, `thr`, `clt`, `load`) are additive within schema v1: they are
+written only when an adapter answered, so a log recorded without one keeps the older shape, and a
+reader that does not know them (including the overlay) ignores them. That is why the schema version
+does not change and older logs still load. Their ranges are validated too (RPM `0..20000`, throttle
+and load `0..100`, coolant `-40..250`).
 
 ## Overlay
 

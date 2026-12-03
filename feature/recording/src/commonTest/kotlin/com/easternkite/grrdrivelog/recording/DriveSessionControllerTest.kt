@@ -1,21 +1,27 @@
 package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
+import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import run.thespot.weft.sensor.gps.GpsLocation
 import run.thespot.weft.sensor.gps.GpsPlugin
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DriveSessionControllerTest {
@@ -45,6 +51,54 @@ class DriveSessionControllerTest {
         }
     }
 
+    private class FakeObd(
+        var permissionGranted: Boolean = true,
+        var failure: Exception? = null,
+        var devices: List<ObdAdapterDevice> = listOf(
+            ObdAdapterDevice(id = "0C:8B:FD:71:24:31", name = "OBDII", rssi = -81),
+            ObdAdapterDevice(id = "66:1E:21:22:09:E0", name = "ELM327 BLE", rssi = -55, advertisesElm327Service = true),
+        ),
+    ) : ObdTelemetrySource {
+        private val mutableStatus = MutableStateFlow(ObdStatus())
+        override val status: StateFlow<ObdStatus> = mutableStatus.asStateFlow()
+        var connectCalls: Int = 0
+            private set
+        var disconnectCalls: Int = 0
+            private set
+        var pollCalls: Int = 0
+            private set
+        var connectedId: String? = null
+            private set
+
+        override fun canScan(): Boolean = permissionGranted
+
+        override fun scan(): Flow<ObdAdapterDevice> = flow { devices.forEach { emit(it) } }
+
+        override suspend fun connect(deviceId: String) {
+            connectCalls += 1
+            failure?.let { throw it }
+            connectedId = deviceId
+            mutableStatus.value = ObdStatus(
+                connection = ObdConnectionState.CONNECTED,
+                deviceName = "ELM327 BLE",
+                adapterIdentity = "ELM327 v2.2",
+            )
+        }
+
+        override suspend fun poll(): ObdTelemetry? {
+            pollCalls += 1
+            val reading = ObdTelemetry(rpm = 1726.0, coolantTempC = 83.0)
+            mutableStatus.value = mutableStatus.value.copy(telemetry = reading, readingAtMillis = 1_796_193_000_000L)
+            return reading
+        }
+
+        override suspend fun disconnect() {
+            disconnectCalls += 1
+            connectedId = null
+            mutableStatus.value = ObdStatus()
+        }
+    }
+
     private class Clock(var now: Long = 1_796_193_000_000L) : TimeSource {
         override fun nowMillis(): Long = now
     }
@@ -64,18 +118,20 @@ class DriveSessionControllerTest {
     private inner class Fixture(
         scope: CoroutineScope,
         carBluetooth: CarBluetoothDeviceCatalog? = null,
+        recorderSettings: RecorderSettings = settings,
+        val obd: FakeObd? = null,
     ) {
         val gps = FakeGps()
         val carLink = FakeCarLink()
         val store = InMemoryDriveLogStore()
-        val settingsStore = InMemoryRecorderSettingsStore(settings)
+        val settingsStore = InMemoryRecorderSettingsStore(recorderSettings)
         val clock = Clock()
         val recorder = DriveRecorder(
             gps = gps,
             store = store,
             scope = scope,
             time = clock,
-            settings = { settings },
+            settings = { recorderSettings },
             sessionIdFactory = { "session-1" },
         )
         val controller = DriveSessionController(
@@ -86,6 +142,7 @@ class DriveSessionControllerTest {
             scope = scope,
             time = clock,
             carBluetooth = carBluetooth,
+            obd = obd,
         )
     }
 
@@ -96,6 +153,98 @@ class DriveSessionControllerTest {
         bearingDegrees = 0.0,
         timestampMillis = clock.now + offsetMillis,
     )
+
+    @Test
+    fun selectingAnObdAdapterPersistsItAndConnects() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(backgroundScope, obd = obd)
+        fixture.controller.start()
+        runCurrent()
+
+        val device = ObdAdapterDevice(id = "66:1E:21:22:09:E0", name = "ELM327 BLE", rssi = -55, advertisesElm327Service = true)
+        fixture.controller.selectObdAdapter(device)
+        runCurrent()
+
+        assertEquals("66:1E:21:22:09:E0", fixture.controller.state.value.settings.selectedObdAdapterAddress)
+        assertEquals("ELM327 BLE", fixture.controller.state.value.settings.selectedObdAdapterName)
+        assertEquals(1, obd.connectCalls)
+        assertTrue(fixture.controller.state.value.obd.isConnected)
+        assertNotNull(fixture.controller.state.value.message)
+    }
+
+    @Test
+    fun scanListsElm327AdaptersFirst() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(backgroundScope, obd = obd)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.scanObdAdapters()
+        runCurrent()
+
+        val devices = fixture.controller.state.value.obdDevices
+        assertEquals(2, devices.size)
+        assertTrue(devices.first().advertisesElm327Service, "the 0xFFF0 adapter sorts first")
+        assertFalse(fixture.controller.state.value.obdScanning)
+    }
+
+    @Test
+    fun aSessionPollsTheAdapterAndStopReleasesIt() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 300L,
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startManual()
+        runCurrent()
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        assertEquals(1, obd.connectCalls)
+        assertTrue(obd.pollCalls >= 2, "the adapter should be polled while recording: ${obd.pollCalls}")
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+        runCurrent()
+
+        assertEquals(1, obd.disconnectCalls, "stopping hands the adapter back")
+        assertNull(fixture.controller.state.value.recorder.session)
+    }
+
+    @Test
+    fun anObdFailureLeavesTheRecordingRunning() = runTest {
+        val obd = FakeObd(failure = IllegalStateException("adapter gone"))
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                obdPollIntervalMillis = 300L,
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startManual()
+        runCurrent()
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        assertNotNull(fixture.controller.state.value.recorder.session, "telemetry must never end a drive")
+        assertNotNull(fixture.controller.state.value.message)
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
 
     @Test
     fun carConnectionStartsSessionAutomatically() = runTest {

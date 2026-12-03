@@ -16,8 +16,8 @@ dependencies, rules and verification commands.
 | --- | --- | --- |
 | `:androidApp` | [androidApp/AGENTS.md](androidApp/AGENTS.md) | Application shell: Koin composition root, edge-to-edge Activity, location foreground service, Bluetooth receiver, FileProvider. |
 | `:feature:home` | [feature/home/AGENTS.md](feature/home/AGENTS.md) | Compose Multiplatform screens on the Weft components and theme tokens, Navigation 3 host, routes and entries, car Bluetooth picker, previews. |
-| `:feature:recording` | [feature/recording/AGENTS.md](feature/recording/AGENTS.md) | Recorder, trigger policy, session controller, live-activity presenter, settings, Android car-link source. |
-| `:core:drivelog` | [core/drivelog/AGENTS.md](core/drivelog/AGENTS.md) | Schema v1 models, JSON codec, track math, store contract. No Android, no Compose. |
+| `:feature:recording` | [feature/recording/AGENTS.md](feature/recording/AGENTS.md) | Recorder, trigger policy, session controller, live-activity presenter, settings, Android car-link source, ELM327 OBD-II telemetry source. |
+| `:core:drivelog` | [core/drivelog/AGENTS.md](core/drivelog/AGENTS.md) | Schema v1 models, JSON codec, ELM327/OBD-II protocol, track math, store contract. No Android, no Compose. |
 | `build-logic` | [build-logic/AGENTS.md](build-logic/AGENTS.md) | Included build with the `weft.*` convention plugins and the dependency allowlist. |
 
 Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`.

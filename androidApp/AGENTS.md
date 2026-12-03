@@ -21,6 +21,9 @@ about drive logic.
   `BluetoothWeftContribution`, `WeftLiveWeftContribution`, `GrrDesignSystemContribution`) so Koin keeps
   all four definitions. `RecorderSettingsHolder` synchronously seeds the selected
   car before a cold Bluetooth broadcast can arrive, even when no screen exists.
+- `GrrAppModule` also publishes the process's `AndroidElm327TelemetrySource` (the BLE OBD-II reader
+  from `:feature:recording`) and hands it to both the recorder (as the sample provider) and the
+  controller (as the polling and picker source).
 - `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
   `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
   `GrrHostActions` for permission requests, foreground-service starts and JSON sharing. Navigation owns

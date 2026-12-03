@@ -3,8 +3,8 @@
 ## Role / responsibility
 
 This module owns the whole user interface and its Navigation 3 destinations: the home screen (status
-top bar, live recording card, primary start/stop button, message bar, settings card, recent session
-list), the session detail screen (route canvas, statistics grid, export/delete actions), and the small
+top bar, live recording card with the live OBD-II readout, primary start/stop button, message bar,
+settings card with the car-Bluetooth and ELM327 adapter pickers, recent session list), the session detail screen (route canvas, statistics grid, export/delete actions), and the small
 formatting helpers the screens share. It is a Compose Multiplatform module written against
 `:weft-core`, not against a UI library: every screen is a `WeftScaffold` frame, every text, button,
 switch, card, surface and divider is a `Weft*` component, and every colour, type role, spacing step and
@@ -29,8 +29,11 @@ which keeps every screen renderable in a preview.
 - `GrrHostActions` is the Android host contract for recording starts, Bluetooth permissions and
   session sharing. `LocalGrrHostActions` and `LocalUtcOffsetMillis` provide those host values to
   destinations without adding Android types to this module.
-- `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth,
-  navigation, sharing, deletion, refresh and message dismissal. Android-only starts, permission
+- `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth, the
+  ELM327 OBD-II adapter (toggle, scan, select, connect, disconnect), navigation, sharing, deletion,
+  refresh and message dismissal.
+- `ObdAdapterSection` / `ObdAdapterRow` render the adapter picker from `ControllerState.obd` and
+  `obdDevices`; `ObdTelemetryRow` shows RPM, throttle and coolant on the recording card. Android-only starts, permission
   requests and sharing are delegated through `GrrHostActions`.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,
   settings (including the selected car Bluetooth device), paired device list and its permission flag,
@@ -68,8 +71,10 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
   entries with `koin.getAll<WeftNavEntry>()`; keep Navigation 3 registration in `grrEntry`, do not
   add Compose Navigation, Voyager, Decompose or a custom back stack, and retain Weft's default
   `WeftNavTransitions`.
-- The settings card is the only place that changes recording preferences; keep the car Bluetooth
-  picker there and keep the "no permission" and "no paired device" states explained to the user.
+- The settings card is the only place that changes recording preferences; keep the car Bluetooth and
+  ELM327 adapter pickers there and keep the "no permission", "no paired device" and "no adapter
+  found" states explained to the user. Adapter labels say `ELM327` / `OBD-II`; a brand name must not
+  appear in the UI.
 - User-visible strings are Korean; comments, KDoc and preview names' descriptive part follow the
   existing mixed style.
 

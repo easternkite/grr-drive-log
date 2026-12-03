@@ -6,8 +6,9 @@ This module turns "the phone got into the car" into a stored drive. It owns the 
 (`DriveRecorder`: Weft GPS updates → validated samples → periodic checkpoints → a saved `DriveLog`),
 the pure start/stop rules (`CarTriggerPolicy`), the orchestration point the UI observes
 (`DriveSessionController` and `ControllerState`), the user's recording preferences
-(`RecorderSettings` with `SharedPreferencesSettingsStore`), and the Android car-link detector
-(`AndroidCarLinkSource`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
+(`RecorderSettings` with `SharedPreferencesSettingsStore`), the Android car-link detector
+(`AndroidCarLinkSource`), and the OBD-II telemetry source (`ObdTelemetrySource` with the Android
+`AndroidElm327TelemetrySource`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
 Weft's `weft-live` capability. The automatic behaviour is the point of the app, so the decision logic
 stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Android plumbing lives in
 `androidMain`.
@@ -32,6 +33,12 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   and Weft's BLE scan, filtered to the selected device.
 - `RecorderSettingsStore` (with `InMemoryRecorderSettingsStore`) and `TimeSource` are the seams that
   make the controller testable.
+- OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `disconnect()`),
+  `ObdStatus`, `ObdAdapterDevice` and `TimedObdTelemetry` are the platform-neutral contract;
+  `AndroidElm327TelemetrySource` implements it over `weft-bluetooth` against `Elm327Gatt` (`0xFFF0`
+  service, `0xFFF1` notify, `0xFFF2` write). The controller owns scanning, the persisted selection
+  (`selectedObdAdapterAddress` / `selectedObdAdapterName`), connect and the polling loop, and the
+  recorder copies the newest reading into each sample through its `obdTelemetry` provider.
 - `GpsSampleFilter` rejects fixes with poor reported accuracy or implausible jumps, exempts jumps
   after long GPS gaps, and accepts a new anchor after repeated rejected jumps.
 
@@ -56,6 +63,11 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   and long gaps are recorded without spike checking.
 - Clearing the car selection must also stop the BLE watch, so a parked car cannot keep a session
   alive through a stale advertisement.
+- Telemetry is decoration on top of the track: a failing, absent or slow adapter must never stop,
+  cancel or discard a session, and only a reading younger than five seconds reaches a sample. Polling
+  runs only while a session records; stopping disconnects so another diagnostic app can take the
+  adapter. No identifier, string or comment names an adapter brand — the code speaks `ELM327` and
+  `OBD-II` only, and discovery works from the `0xFFF0` service or the user's pick.
 - Keep the module's declared dependencies inside the Weft allowlist; a new library needs a harness
   decision, not a local exception.
 
@@ -66,6 +78,6 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 ./gradlew :feature:recording:verifyWeftAgents :feature:recording:verifyWeftDependencies
 ```
 
-The host tests cover the trigger branches, the grace-period timer, discard rules and the controller's
-settings/selection flow with fakes. A behaviour change in the car-link source itself needs a phone
+The host tests cover the trigger branches, the grace-period timer, discard rules, the controller's
+settings/selection flow with fakes, the OBD-II selection/scan/poll flow and the sample stamping. A behaviour change in the car-link source itself needs a phone
 test: pair two headsets, select one, and confirm only that one starts and stops a session.

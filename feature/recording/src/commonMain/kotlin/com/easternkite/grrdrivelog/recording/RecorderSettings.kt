@@ -30,6 +30,14 @@ public data class RecorderSettings(
     public val maxPlausibleSpeedKph: Double = 300.0,
     /** Jumps spanning a longer gap than this (tunnel, lost fix) are not spike-checked. */
     public val maxJumpCheckGapMillis: Long = 30_000L,
+    /** Bluetooth address of the BLE OBD-II adapter, when one is selected. */
+    public val selectedObdAdapterAddress: String? = null,
+    /** Name of the selected OBD-II adapter, shown in the settings card. */
+    public val selectedObdAdapterName: String? = null,
+    /** Poll the selected adapter while recording and store RPM, throttle, coolant and load. */
+    public val obdTelemetryEnabled: Boolean = true,
+    /** Delay between two OBD-II polling rounds; the adapter needs time between commands. */
+    public val obdPollIntervalMillis: Long = 700L,
 ) {
     /** True when [deviceAddress]/[deviceName] is the car the user picked. No selection means no car. */
     public fun matchesCarBluetoothDevice(deviceAddress: String?, deviceName: String?): Boolean {
@@ -43,6 +51,10 @@ public data class RecorderSettings(
         val name = deviceName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         return selectedName.equals(name, ignoreCase = true)
     }
+
+    /** True when the user picked an OBD-II adapter, which is what enables telemetry at all. */
+    public fun hasObdAdapterSelection(): Boolean =
+        !selectedObdAdapterAddress?.trim().isNullOrEmpty() || !selectedObdAdapterName?.trim().isNullOrEmpty()
 }
 
 /** Reads and writes [RecorderSettings]; the Android implementation uses SharedPreferences. */

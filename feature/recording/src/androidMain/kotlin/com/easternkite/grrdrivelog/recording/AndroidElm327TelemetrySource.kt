@@ -1,0 +1,349 @@
+package com.easternkite.grrdrivelog.recording
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import com.easternkite.grrdrivelog.core.Elm327Protocol
+import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
+import com.easternkite.grrdrivelog.core.ObdPid
+import com.easternkite.grrdrivelog.core.ObdTelemetry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import run.thespot.weft.bluetooth.BluetoothConnection
+import run.thespot.weft.bluetooth.BluetoothException
+import run.thespot.weft.bluetooth.BluetoothFailureReason
+import run.thespot.weft.bluetooth.BluetoothPlugin
+import run.thespot.weft.bluetooth.BluetoothScanFilter
+
+/**
+ * Reads OBD-II PIDs from a BLE ELM327 adapter over Weft's Bluetooth central.
+ *
+ * The adapter is a serial terminal behind two GATT characteristics: commands are written to
+ * `0xFFF2` and answers arrive as notifications on `0xFFF1`, terminated by the `>` prompt. One
+ * [connect] resets the adapter, turns its echo and formatting off, selects ISO 15765-4 CAN and falls
+ * back to protocol auto-detection if the selected bus is rejected. Each [poll] writes the standard
+ * PID queries in turn and merges the answers; a PID the car does not expose is simply absent.
+ *
+ * Every conversation is serialized by [operationMutex] because the transport allows one outstanding
+ * GATT operation at a time. Notifications are buffered in [incoming] by [readerJob] so a response can
+ * never be written before its answer is being collected.
+ */
+public class AndroidElm327TelemetrySource(
+    private val context: Context,
+    private val bluetooth: BluetoothPlugin,
+    private val scope: CoroutineScope,
+) : ObdTelemetrySource {
+    private val mutableStatus = MutableStateFlow(ObdStatus())
+    override val status: StateFlow<ObdStatus> = mutableStatus.asStateFlow()
+
+    private val framer = Elm327ResponseFramer()
+    private val operationMutex = Mutex()
+
+    private var connection: BluetoothConnection? = null
+    private var readerJob: Job? = null
+    private var incoming: Channel<String> = Channel(Channel.UNLIMITED)
+
+    override fun canScan(): Boolean = hasScanPermission() && hasConnectPermission()
+
+    override fun scan(): Flow<ObdAdapterDevice> =
+        bluetooth.scan(BluetoothScanFilter()).map { device ->
+            ObdAdapterDevice(
+                id = device.id,
+                name = device.name,
+                rssi = device.rssi,
+                advertisesElm327Service = device.advertisedServiceUuids.any { uuid ->
+                    uuid.equals(Elm327Gatt.SERVICE_UUID, ignoreCase = true)
+                },
+            )
+        }
+
+    override suspend fun connect(deviceId: String) {
+        disconnect()
+        mutableStatus.update {
+            it.copy(
+                connection = ObdConnectionState.CONNECTING,
+                telemetry = null,
+                adapterIdentity = null,
+                message = null,
+            )
+        }
+        try {
+            val link = bluetooth.connect(deviceId)
+            connection = link
+            val channel = Channel<String>(Channel.UNLIMITED)
+            incoming = channel
+            framer.reset()
+            readerJob = scope.launch {
+                try {
+                    link.observe(Elm327Gatt.SERVICE_UUID, Elm327Gatt.NOTIFY_CHARACTERISTIC_UUID)
+                        .collect { bytes -> channel.trySend(String(bytes, Charsets.UTF_8)) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    channel.close(error)
+                } finally {
+                    channel.close()
+                }
+            }
+            // Give the notification subscription time to write its CCCD before the first command, so
+            // the adapter's reset answer cannot arrive while nobody is listening.
+            delay(SUBSCRIPTION_SETTLE_MILLIS)
+            val identity = initialize()
+            mutableStatus.update {
+                it.copy(
+                    connection = ObdConnectionState.CONNECTED,
+                    deviceName = runCatching { link.device.name }.getOrNull() ?: deviceId,
+                    adapterIdentity = identity,
+                    message = null,
+                )
+            }
+        } catch (error: CancellationException) {
+            closeLink()
+            throw error
+        } catch (error: Exception) {
+            closeLink()
+            mutableStatus.update {
+                it.copy(
+                    connection = ObdConnectionState.ERROR,
+                    telemetry = null,
+                    message = error.toKoreanMessage(),
+                    readingAtMillis = 0L,
+                )
+            }
+            throw error.toObdException()
+        }
+    }
+
+    override suspend fun poll(): ObdTelemetry? {
+        if (connection == null) return null
+        var reading = ObdTelemetry()
+        var answered = false
+        for (pid in POLLED_PIDS) {
+            val response = try {
+                request(pid.command, Elm327Gatt.PID_TIMEOUT_MILLIS)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                markLinkLost(error)
+                return null
+            }
+            val value = response?.let { Elm327Protocol.parsePid(it, pid.command, pid) } ?: continue
+            reading = reading.with(pid, value)
+            answered = true
+        }
+        val result = if (answered) reading else null
+        mutableStatus.update {
+            it.copy(
+                telemetry = result,
+                readingAtMillis = if (result != null) System.currentTimeMillis() else 0L,
+            )
+        }
+        return result
+    }
+
+    override suspend fun disconnect() {
+        closeLink()
+        mutableStatus.update {
+            it.copy(
+                connection = ObdConnectionState.DISCONNECTED,
+                telemetry = null,
+                adapterIdentity = null,
+                message = null,
+                readingAtMillis = 0L,
+            )
+        }
+    }
+
+    private suspend fun initialize(): String? {
+        // The adapter reboots on reset, so its identification can be late or missing entirely.
+        val resetResponse = request("ATZ", Elm327Gatt.RESET_TIMEOUT_MILLIS, tolerateTimeout = true)
+        delay(SETTLE_MILLIS)
+        Elm327Protocol.initCommands.drop(1).forEach { command ->
+            request(command, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        }
+        val identity = resetResponse?.let(Elm327Protocol::parseAdapterIdentity)
+
+        // A car that does not answer on the chosen 500 kbit/s CAN bus still needs auto-detection.
+        val supported = request(SUPPORTED_PIDS_COMMAND, PROTOCOL_SEARCH_TIMEOUT_MILLIS, tolerateTimeout = true)
+        if (supported == null || supported.isBlank()) {
+            request(Elm327Protocol.AUTO_PROTOCOL_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+            delay(SETTLE_MILLIS)
+            request(SUPPORTED_PIDS_COMMAND, PROTOCOL_SEARCH_TIMEOUT_MILLIS, tolerateTimeout = true)
+        }
+        return identity
+    }
+
+    /**
+     * Writes one command and waits for its prompt. Returns `null` when the adapter did not answer in
+     * time; a closed link surfaces as an [ObdException] so [poll] can report it once.
+     */
+    private suspend fun request(
+        command: String,
+        timeoutMillis: Long,
+        tolerateTimeout: Boolean = true,
+    ): String? = operationMutex.withLock {
+        val link = connection ?: throw ObdException(
+            ObdFailureReason.NO_DEVICE_SELECTED,
+            "No OBD-II adapter is connected.",
+        )
+        discardPendingInput()
+        val payload = "$command\r".toByteArray(Charsets.US_ASCII)
+        try {
+            writeCommand(link, payload)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw ObdException(ObdFailureReason.CONNECTION_FAILED, "The adapter write failed.", error)
+        }
+
+        try {
+            withTimeoutOrNull(timeoutMillis) {
+                var answer: String? = null
+                while (answer == null) {
+                    val chunk = incoming.receive()
+                    answer = framer.feed(chunk).firstOrNull()
+                }
+                answer
+            }
+        } catch (error: ClosedReceiveChannelException) {
+            throw ObdException(ObdFailureReason.CONNECTION_FAILED, "The adapter link closed.", error)
+        }.let { response: String? ->
+            if (response == null && !tolerateTimeout) {
+                throw ObdException(ObdFailureReason.NO_RESPONSE, "The adapter did not answer $command.")
+            }
+            response
+        }
+    }
+
+    /**
+     * Writes one command, acknowledging it when the adapter supports that. Cheap adapters expose only
+     * write-without-response on `0xFFF2`, and their answers still arrive as notifications.
+     */
+    private suspend fun writeCommand(link: BluetoothConnection, payload: ByteArray) {
+        try {
+            link.write(
+                Elm327Gatt.SERVICE_UUID,
+                Elm327Gatt.WRITE_CHARACTERISTIC_UUID,
+                payload,
+                withResponse = true,
+            )
+        } catch (error: BluetoothException) {
+            if (error.reason != BluetoothFailureReason.OPERATION_NOT_SUPPORTED) throw error
+            link.write(
+                Elm327Gatt.SERVICE_UUID,
+                Elm327Gatt.WRITE_CHARACTERISTIC_UUID,
+                payload,
+                withResponse = false,
+            )
+        }
+    }
+
+    private fun discardPendingInput() {
+        framer.reset()
+        while (incoming.tryReceive().getOrNull() != null) {
+            // A late answer to an earlier command must not be read as the answer to this one.
+        }
+    }
+
+    private suspend fun markLinkLost(error: Exception) {
+        closeLink()
+        mutableStatus.update {
+            it.copy(
+                connection = ObdConnectionState.ERROR,
+                telemetry = null,
+                message = error.toKoreanMessage(),
+                readingAtMillis = 0L,
+            )
+        }
+    }
+
+    /** Cancels the reader and closes the GATT link; the stack's own failure is not worth reporting. */
+    private suspend fun closeLink() {
+        val link = connection
+        connection = null
+        readerJob?.cancel()
+        readerJob = null
+        incoming.close()
+        incoming = Channel(Channel.UNLIMITED)
+        framer.reset()
+        if (link != null) {
+            try {
+                link.disconnect()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // The stack may already have dropped the device; there is nothing left to close.
+            }
+        }
+    }
+
+    private fun hasConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasScanPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+
+    private fun Exception.toObdException(): ObdException = when (this) {
+        is ObdException -> this
+        is BluetoothException -> ObdException(
+            reason = when (reason) {
+                run.thespot.weft.bluetooth.BluetoothFailureReason.PERMISSION_REQUIRED ->
+                    ObdFailureReason.PERMISSION_REQUIRED
+                run.thespot.weft.bluetooth.BluetoothFailureReason.BLUETOOTH_UNAVAILABLE,
+                run.thespot.weft.bluetooth.BluetoothFailureReason.BLUETOOTH_DISABLED,
+                run.thespot.weft.bluetooth.BluetoothFailureReason.PLATFORM_NOT_INITIALIZED,
+                -> ObdFailureReason.BLUETOOTH_UNAVAILABLE
+                else -> ObdFailureReason.CONNECTION_FAILED
+            },
+            message = message ?: "The Bluetooth adapter could not be opened.",
+            cause = this,
+        )
+        else -> ObdException(ObdFailureReason.CONNECTION_FAILED, message ?: "The OBD-II link failed.", this)
+    }
+
+    private fun Exception.toKoreanMessage(): String = when (this) {
+        is ObdException -> when (reason) {
+            ObdFailureReason.PERMISSION_REQUIRED -> "블루투스 권한이 필요합니다"
+            ObdFailureReason.BLUETOOTH_UNAVAILABLE -> "블루투스를 켠 뒤 다시 시도하세요"
+            ObdFailureReason.NO_DEVICE_SELECTED -> "OBD-II 어댑터를 먼저 선택하세요"
+            ObdFailureReason.NO_RESPONSE -> "어댑터가 응답하지 않습니다"
+            ObdFailureReason.CONNECTION_FAILED -> "OBD-II 어댑터에 연결하지 못했습니다"
+            ObdFailureReason.PLATFORM_NOT_INITIALIZED -> "블루투스가 준비되지 않았습니다"
+        }
+        is BluetoothException -> "OBD-II 어댑터에 연결하지 못했습니다"
+        else -> "OBD-II 어댑터 연결 오류"
+    }
+
+    private companion object {
+        val POLLED_PIDS: List<ObdPid> = listOf(
+            ObdPid.ENGINE_RPM,
+            ObdPid.VEHICLE_SPEED,
+            ObdPid.THROTTLE,
+            ObdPid.COOLANT_TEMP,
+            ObdPid.ENGINE_LOAD,
+        )
+
+        const val SUPPORTED_PIDS_COMMAND: String = "0100"
+        const val SETTLE_MILLIS: Long = 250L
+        const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
+        const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
+        const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
+    }
+}

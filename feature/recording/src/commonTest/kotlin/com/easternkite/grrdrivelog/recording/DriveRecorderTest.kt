@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
+import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,6 +68,7 @@ class DriveRecorderTest {
         store: DriveLogStore,
         clock: Clock,
         settings: RecorderSettings,
+        obd: () -> TimedObdTelemetry? = { null },
     ) = DriveRecorder(
         gps = gps,
         store = store,
@@ -74,6 +76,7 @@ class DriveRecorderTest {
         time = clock,
         settings = { settings },
         sessionIdFactory = { "session-1" },
+        obdTelemetry = obd,
     )
 
     @Test
@@ -106,6 +109,72 @@ class DriveRecorderTest {
         assertEquals(TriggerKind.CAR_BLUETOOTH, saved.session.trigger.kind)
         assertEquals(clock.now, saved.session.endedAtMillis)
         assertNull(recorder.snapshot.value.session)
+    }
+
+    @Test
+    fun stampsTheLatestObdReadingIntoTheSample() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val reading = ObdTelemetry(
+            rpm = 1726.0,
+            speedKph = 41.0,
+            throttlePct = 12.5,
+            coolantTempC = 83.0,
+            engineLoadPct = 30.0,
+        )
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        clock.now += 1_000
+        recorder.stop()
+
+        val sample = assertNotNull(store.read("session-1")).samples.single()
+        assertEquals(1726.0, sample.rpm)
+        assertEquals(41.0, sample.obdSpeedKph)
+        assertEquals(12.5, sample.throttlePct)
+        assertEquals(83.0, sample.coolantTempC)
+        assertEquals(30.0, sample.engineLoadPct)
+        // The GPS speed stays the tracker's own value; the OBD speed is a separate field.
+        assertEquals(40.0, sample.speedKph!!, absoluteTolerance = 0.001)
+    }
+
+    @Test
+    fun dropsAStaleObdReading() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(ObdTelemetry(rpm = 900.0), clock.now - 6_000L) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        clock.now += 1_000
+        recorder.stop()
+
+        val sample = assertNotNull(store.read("session-1")).samples.single()
+        assertNull(sample.rpm, "an adapter that stopped answering must not stamp old values")
+        assertEquals(40.0, sample.speedKph!!, absoluteTolerance = 0.001)
     }
 
     @Test

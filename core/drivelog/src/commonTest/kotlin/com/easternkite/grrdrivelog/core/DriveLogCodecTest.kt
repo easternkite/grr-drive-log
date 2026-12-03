@@ -96,6 +96,63 @@ class DriveLogCodecTest {
     }
 
     @Test
+    fun obdFieldsRoundTripUnderShortKeys() {
+        val withTelemetry = DriveSample(
+            offsetMillis = 0,
+            lat = 37.5,
+            lon = 127.0,
+            speedKph = 42.0,
+            rpm = 1726.0,
+            obdSpeedKph = 41.0,
+            throttlePct = 12.5,
+            coolantTempC = 83.0,
+            engineLoadPct = 30.0,
+        )
+        val text = DriveLogCodec.encode(log(withTelemetry))
+        assertTrue(text.contains("\"rpm\":1726.0"))
+        assertTrue(text.contains("\"okph\":41.0"))
+        assertTrue(text.contains("\"thr\":12.5"))
+        assertTrue(text.contains("\"clt\":83.0"))
+        assertTrue(text.contains("\"load\":30.0"))
+        assertEquals(withTelemetry, DriveLogCodec.decode(text).samples.single())
+    }
+
+    @Test
+    fun aSampleWithoutTelemetryKeepsTheOldShape() {
+        val text = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0)))
+        listOf("rpm", "okph", "thr", "clt", "load").forEach { key ->
+            assertTrue(!text.contains("\"$key\""), "$key must stay absent without an adapter: $text")
+        }
+    }
+
+    @Test
+    fun oldLogsWithoutTelemetryStillDecode() {
+        val text = DriveLogCodec.encode(log(sample(0)))
+        val decoded = DriveLogCodec.decode(text).samples.single()
+        assertNull(decoded.rpm)
+        assertNull(decoded.throttlePct)
+        assertEquals(42.0, decoded.speedKph)
+    }
+
+    @Test
+    fun rejectsOutOfRangeTelemetry() {
+        val rpm = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, rpm = -1.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, rpm.reason)
+
+        val coolant = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, coolantTempC = 400.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, coolant.reason)
+
+        val throttle = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, throttlePct = 120.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, throttle.reason)
+    }
+
+    @Test
     fun storeListsNewestFirstAndDeletes() = kotlinx.coroutines.test.runTest {
         val store = InMemoryDriveLogStore()
         val older = log(sample(0)).let { it.copy(session = it.session.copy(id = "old", startedAtMillis = 1_000L)) }

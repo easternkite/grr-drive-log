@@ -38,6 +38,16 @@ public class SharedPreferencesSettingsStore(
             maxAccuracyMeters = prefs.getFloat("maxAccuracyMeters", defaults.maxAccuracyMeters.toFloat()).toDouble(),
             maxPlausibleSpeedKph = prefs.getFloat("maxPlausibleSpeedKph", defaults.maxPlausibleSpeedKph.toFloat()).toDouble(),
             maxJumpCheckGapMillis = prefs.getLong("maxJumpCheckGapMillis", defaults.maxJumpCheckGapMillis),
+            selectedObdAdapterAddress = prefs.getString(
+                "selectedObdAdapterAddress",
+                defaults.selectedObdAdapterAddress,
+            ),
+            selectedObdAdapterName = prefs.getString(
+                "selectedObdAdapterName",
+                defaults.selectedObdAdapterName,
+            ),
+            obdTelemetryEnabled = prefs.getBoolean("obdTelemetryEnabled", defaults.obdTelemetryEnabled),
+            obdPollIntervalMillis = prefs.getLong("obdPollIntervalMillis", defaults.obdPollIntervalMillis),
         )
     }
 
@@ -59,6 +69,10 @@ public class SharedPreferencesSettingsStore(
             .putFloat("maxAccuracyMeters", settings.maxAccuracyMeters.toFloat())
             .putFloat("maxPlausibleSpeedKph", settings.maxPlausibleSpeedKph.toFloat())
             .putLong("maxJumpCheckGapMillis", settings.maxJumpCheckGapMillis)
+            .putString("selectedObdAdapterAddress", settings.selectedObdAdapterAddress)
+            .putString("selectedObdAdapterName", settings.selectedObdAdapterName)
+            .putBoolean("obdTelemetryEnabled", settings.obdTelemetryEnabled)
+            .putLong("obdPollIntervalMillis", settings.obdPollIntervalMillis)
             .apply()
     }
 }

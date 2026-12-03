@@ -87,6 +87,40 @@ public object DriveLogCodec {
                     message = "Sample $index has bearing $bearing",
                 )
             }
+            validateTelemetry(index, sample)
         }
     }
+
+    /** OBD-II values come from a car bus, so an out-of-range number means a corrupted sample. */
+    private fun validateTelemetry(index: Int, sample: DriveSample) {
+        sample.rpm?.let { rpm ->
+            requireTelemetry(index, "rpm", rpm, 0.0, MAX_RPM)
+        }
+        sample.obdSpeedKph?.let { speed ->
+            requireTelemetry(index, "obd speed", speed, 0.0, MAX_OBD_SPEED_KPH)
+        }
+        sample.throttlePct?.let { throttle ->
+            requireTelemetry(index, "throttle", throttle, 0.0, 100.0)
+        }
+        sample.coolantTempC?.let { coolant ->
+            requireTelemetry(index, "coolant", coolant, MIN_COOLANT_C, MAX_COOLANT_C)
+        }
+        sample.engineLoadPct?.let { load ->
+            requireTelemetry(index, "engine load", load, 0.0, 100.0)
+        }
+    }
+
+    private fun requireTelemetry(index: Int, name: String, value: Double, minimum: Double, maximum: Double) {
+        if (!value.isFinite() || value < minimum || value > maximum) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TELEMETRY,
+                message = "Sample $index has $name $value outside $minimum..$maximum",
+            )
+        }
+    }
+
+    private const val MAX_RPM: Double = 20_000.0
+    private const val MAX_OBD_SPEED_KPH: Double = 500.0
+    private const val MIN_COOLANT_C: Double = -40.0
+    private const val MAX_COOLANT_C: Double = 250.0
 }

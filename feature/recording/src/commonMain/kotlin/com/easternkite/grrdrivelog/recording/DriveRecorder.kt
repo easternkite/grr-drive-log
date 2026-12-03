@@ -83,6 +83,11 @@ public class DriveRecorder(
     private val time: TimeSource,
     private val settings: () -> RecorderSettings,
     private val sessionIdFactory: (Long) -> String = { newSessionId(it) },
+    /**
+     * The newest OBD-II reading. Telemetry is optional decoration on a drive: a missing, stale or
+     * failing adapter leaves the GPS sample untouched and the recording runs on.
+     */
+    private val obdTelemetry: () -> TimedObdTelemetry? = { null },
 ) {
     private val mutableSnapshot = MutableStateFlow(RecorderSnapshot.Idle)
     public val snapshot: StateFlow<RecorderSnapshot> = mutableSnapshot.asStateFlow()
@@ -178,6 +183,9 @@ public class DriveRecorder(
                 if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@collect
 
                 val speedKph = location.speedMetersPerSecond?.let { it * 3.6 }?.coerceAtLeast(0.0)
+                val reading = obdTelemetry()?.takeIf { timed ->
+                    time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
+                }?.telemetry
                 val sample = DriveSample(
                     offsetMillis = offset,
                     lat = location.latitude,
@@ -186,6 +194,11 @@ public class DriveRecorder(
                     bearingDegrees = location.bearingDegrees?.normalizeBearing(),
                     altitudeMeters = location.altitudeMeters,
                     accuracyMeters = location.horizontalAccuracyMeters,
+                    rpm = reading?.rpm,
+                    obdSpeedKph = reading?.speedKph,
+                    throttlePct = reading?.throttlePct,
+                    coolantTempC = reading?.coolantTempC,
+                    engineLoadPct = reading?.engineLoadPct,
                 )
                 val filter = gpsSampleFilter ?: return@collect
                 when (filter.decide(sample, last)) {
@@ -246,4 +259,9 @@ public class DriveRecorder(
 
     /** Rough progress used by the notification: total distance rounded to 100 m. */
     public fun distanceHundredMeters(): Long = (distanceMeters / 100.0).roundToLong()
+
+    private companion object {
+        /** A reading older than this is not copied into a sample; the adapter stopped answering. */
+        const val OBD_READING_MAX_AGE_MILLIS: Long = 5_000L
+    }
 }

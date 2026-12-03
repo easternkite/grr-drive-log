@@ -49,6 +49,11 @@ public data class SessionMeta(
  * [offsetMillis] is relative to [SessionMeta.startedAtMillis] so the overlay can scrub the log
  * without depending on the device clock. Keys are short because a one-hour drive at 1 Hz is 3600
  * samples in a file that is shared to a PC by hand.
+ *
+ * The OBD-II fields are additive within schema v1: they are absent when no adapter was connected, so
+ * a log recorded without one stays byte-identical, and a reader that does not know them ignores them
+ * (`ignoreUnknownKeys`). Because appending optional keys breaks no reader, the schema version does
+ * not change and logs recorded by earlier versions stay loadable.
  */
 @Serializable
 public data class DriveSample(
@@ -59,6 +64,11 @@ public data class DriveSample(
     @SerialName("brg") public val bearingDegrees: Double? = null,
     @SerialName("alt") public val altitudeMeters: Double? = null,
     @SerialName("acc") public val accuracyMeters: Double? = null,
+    @SerialName("rpm") public val rpm: Double? = null,
+    @SerialName("okph") public val obdSpeedKph: Double? = null,
+    @SerialName("thr") public val throttlePct: Double? = null,
+    @SerialName("clt") public val coolantTempC: Double? = null,
+    @SerialName("load") public val engineLoadPct: Double? = null,
 )
 
 /** A complete drive log file: the header plus the ordered location samples. */
@@ -84,6 +94,7 @@ public class DriveLogFormatException(
         INVALID_COORDINATE,
         INVALID_SPEED,
         INVALID_BEARING,
+        INVALID_TELEMETRY,
     }
 }
 

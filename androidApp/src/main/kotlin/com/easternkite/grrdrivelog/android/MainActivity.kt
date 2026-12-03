@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity(), GrrHostActions {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             app.controller.refreshCarBluetoothDevices()
+            app.controller.refreshObdPermission()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {

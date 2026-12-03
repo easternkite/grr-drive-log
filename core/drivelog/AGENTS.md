@@ -5,7 +5,8 @@
 This module owns the data contract of a recorded drive and nothing else. It defines the schema v1
 models (`DriveLog`, `SessionMeta`, `DriveSample`, `DriveStats`, `DriveLogSummary`, `VehicleProfile`,
 `TriggerInfo`, `TriggerKind`), the JSON codec and its validation, the session-id format, the
-`DriveLogStore` interface with an in-memory implementation, and the geometry/statistics helpers
+`DriveLogStore` interface with an in-memory implementation, the ELM327/OBD-II protocol helpers
+(`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`), and the geometry/statistics helpers
 (haversine distance, initial bearing, effective bearing, track distance with a GPS-gap rule, and
 `DriveStats`/`DriveLog.summary()`). It is plain Kotlin: no Android type, no Compose type, no file
 system, no clock. The overlay that renders the video uses the same JSON, so this module is the
@@ -23,6 +24,10 @@ contract between the app and the overlay rather than an internal detail of the U
   the GPS accuracy radius; `TrackDistance.of(samples, gapMillis)` uses it while keeping gap counting
   independent. `DriveStats.Companion.of(...)` derives the session statistics.
 - `SessionIds.newSessionId(...)` produces ids in the `yyyyMMddTHHmmss-xxxx` form used as file names.
+- `Elm327Protocol` frames the adapter's ASCII stream (`>` prompt, echo, `SEARCHING...`, `NO DATA`,
+  `?`, `7F` negative responses) and decodes the standard PIDs; `Elm327ResponseFramer` buffers the
+  chunks a BLE notification delivers. Both are pure Kotlin so the framing rules are host-tested;
+  the Bluetooth transport lives in `:feature:recording`'s `androidMain`.
 
 ## Dependencies and hierarchy
 
@@ -37,7 +42,9 @@ is [the repository AGENTS.md](../../AGENTS.md).
   module.
 - The schema is a versioned public contract: bump `DRIVE_LOG_SCHEMA_VERSION` in Kotlin and the
   overlay validator (`overlay/src/schema.js`), and update the fixture (`overlay/samples/sample-drive.json`)
-  in the same change.
+  in the same change. The one exception is an additive optional key: the OBD-II fields (`rpm`, `okph`,
+  `thr`, `clt`, `load`) were added inside v1 because they are absent without an adapter, every reader
+  ignores unknown keys, and a version bump would have made earlier logs unreadable.
 - Statistics are deterministic and testable on the host; keep them free of wall-clock access and pass
   timestamps in.
 - Keep every declaration `public` only when another module needs it; helpers stay internal.
@@ -50,6 +57,7 @@ is [the repository AGENTS.md](../../AGENTS.md).
 ./gradlew :core:drivelog:verifyWeftAgents :core:drivelog:verifyWeftDependencies
 ```
 
-The tests cover codec round-trips and rejection, session ids, haversine/bearing math and statistics.
+The tests cover codec round-trips and rejection (including the OBD-II ranges), the ELM327 framing and
+PID decoding, session ids, haversine/bearing math and statistics.
 When the schema changes, also run `cd overlay && npm test` so the JavaScript validator and the Kotlin
 codec still agree.
