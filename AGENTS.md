@@ -4,7 +4,7 @@ An Android drive recorder for the "모닝 그르릉" channel: it watches the pho
 records GPS traces into a versioned JSON session, and shows the sessions in a Compose Multiplatform UI
 built on Montage KMP. The repository is a Weft app (`kmp-core-client-only` profile): top-level
 `core/<capability>` and `feature/<capability>` modules, a `build-logic` included build, no `shared/`
-wrapper. Weft main `d7a79fc` is consumed from source through a composite build.
+wrapper. Weft main `64c9c98` is consumed from source through a composite build.
 
 ## Module map
 
@@ -33,7 +33,7 @@ export ANDROID_HOME=/path/to/android-sdk
 cd overlay && npm test
 ```
 
-`../weft` must be a checkout of Weft main (`d7a79fc` or newer) with
+`../weft` must be a checkout of Weft main (`64c9c98` or newer) with
 `./gradlew :weft-gradle-plugin:publishToMavenLocal` run once, because the build includes it as a
 composite build and substitutes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live`,
 `weft-navigation`. Do not edit
@@ -47,6 +47,11 @@ composite build and substitutes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft
 - Each Weft-managed module keeps a hierarchical `AGENTS.md` landmark that names the module and covers
   role, entry points/public API, dependencies/hierarchy, rules and verification; `verifyWeftAgents`
   runs inside `check`.
+- Koin Annotations build the app graph and `Weft` is built from capability `WeftContribution` values.
+  App code writes no Koin DSL module and no app-owned `Weft { install(...) }` factory; `verifyWeftPlugins`
+  fails both. A configuration that only exists at runtime keeps `// WEFT_ALLOW_MANUAL_KOIN_DSL: <reason>`
+  or `// WEFT_ALLOW_MANUAL_WEFT_INSTALL: <reason>` on its own line — today only `platformModule` does,
+  for the `GrrApplication` instance.
 - `core/drivelog` stays free of Android and Compose types; the drive-log schema is the contract shared
   with the overlay. Changing it means bumping `DRIVE_LOG_SCHEMA_VERSION` in Kotlin **and** the overlay
   validator, plus a fixture update.

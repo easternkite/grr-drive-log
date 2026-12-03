@@ -15,14 +15,15 @@ grr-drive-log/
   build-logic/           Included build with the weft.* convention plugins
   overlay/               Browser preview and headless 60 fps renderer (node + canvas + ffmpeg)
   gradle/                Wrapper and version catalog
-  settings.gradle.kts    Includes ../weft as a composite build (Weft main @ 65aff0a)
+  settings.gradle.kts    Includes ../weft as a composite build (Weft main @ 64c9c98)
 ```
 
 ## Build and test
 
 Requirements: JDK 17, Android SDK platform **37.1**, and a Weft checkout at `../weft` (main @
-`65aff0a`). The app consumes `weft-core`, `weft-gps`, `weft-bluetooth` and `weft-live` from that
-checkout through `includeBuild("../weft")`; nothing has to be published first.
+`64c9c98`). The app consumes `weft-core`, `weft-gps`, `weft-bluetooth`, `weft-live` and
+`weft-navigation` from that checkout through `includeBuild("../weft")`; nothing has to be published
+first.
 
 ```bash
 export JAVA_HOME=/workspace/.toolchains/jdk17
@@ -30,13 +31,15 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
 ./gradlew :core:drivelog:testAndroidHostTest            # log schema, track math (20 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy (41 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy (47 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
-Verified on 2026-12-02 in the workspace container: `assembleDebug` produced
-`androidApp/build/outputs/apk/debug/androidApp-debug.apk` (13 MB), all 39 host tests passed, and the
-Weft plugin/dependency verification passed for all four modules.
+Verified on 2026-12-03 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `64c9c98`:
+`./gradlew check :androidApp:assembleDebug` → BUILD SUCCESSFUL, `assembleDebug` produced
+`androidApp/build/outputs/apk/debug/androidApp-debug.apk` (53,587,539 bytes), all 67 host tests passed,
+and `verifyWeftAgents`, `verifyWeftPlugins` (dependency-injection wiring included) and
+`verifyWeftDependencies` passed for all four modules.
 
 ## What the app does
 

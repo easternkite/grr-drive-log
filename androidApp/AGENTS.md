@@ -45,7 +45,8 @@ are installed through their `WeftContribution` values. The parent map is
 - Android framework code belongs here or in an `androidMain` source set, never in `commonMain`.
 - Keep annotated application graph definitions in `GrrAppModule`; `PlatformModule` is the small DSL
   bridge that binds the `GrrApplication` instance because Koin annotation modules cannot take
-  constructor arguments.
+  constructor arguments. That one file records `// WEFT_ALLOW_MANUAL_KOIN_DSL: <reason>`, because
+  `verifyWeftPlugins` rejects every other hand-written `module { ... }`; add no second DSL module.
 - Build `Weft` from the complete `List<WeftContribution>` in `GrrAppModule`; do not install
   capabilities through a second registry or a direct `Weft { }` app graph.
 - Keep `MainActivity` as the Android adapter for `GrrHostActions`; screen routing and selected-session
