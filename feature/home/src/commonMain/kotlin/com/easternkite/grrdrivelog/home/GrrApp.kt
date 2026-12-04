@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -27,8 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,7 +47,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
@@ -74,9 +72,11 @@ import com.easternkite.grrdrivelog.recording.RecorderSnapshot
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftApp
 import run.thespot.weft.core.designsystem.LocalWeftTheme
+import run.thespot.weft.core.designsystem.WeftBottomSheet
 import run.thespot.weft.core.designsystem.WeftButton
 import run.thespot.weft.core.designsystem.WeftButtonVariant
 import run.thespot.weft.core.designsystem.WeftCard
+import run.thespot.weft.core.designsystem.WeftDialog
 import run.thespot.weft.core.designsystem.WeftDivider
 import run.thespot.weft.core.designsystem.WeftScaffold
 import run.thespot.weft.core.designsystem.WeftSnackbarHost
@@ -118,12 +118,21 @@ public data class GrrActions(
 internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
     val spacing = LocalWeftTheme.current.spacing
     val snackbar = rememberWeftSnackbarState()
+    var carBluetoothSheetOpen by remember { mutableStateOf(false) }
+    var obdAdapterSheetOpen by remember { mutableStateOf(false) }
     // The pinned bar reports its measured height. The installed design system lays the scaffold's
     // snackbar host on the bottom edge of the frame, over a bottom bar, so a message is lifted by
     // exactly that height to sit above the start/stop button instead of covering it. Measuring keeps
     // the offset correct at any font scale instead of hard-coding the button height.
     var bottomBarHeight by remember { mutableIntStateOf(0) }
     val snackbarOffset = with(LocalDensity.current) { bottomBarHeight.toDp() }
+
+    LaunchedEffect(carBluetoothSheetOpen) {
+        if (carBluetoothSheetOpen) actions.onRefreshCarBluetooth()
+    }
+    LaunchedEffect(obdAdapterSheetOpen) {
+        if (obdAdapterSheetOpen) actions.onRefreshObdAdapters()
+    }
 
     // One message at a time: the snackbar replaces its text, and clearing the controller's message
     // here retires it from the state so the same text is not shown again by a later recomposition
@@ -134,74 +143,101 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
         actions.onDismissMessage()
     }
 
-    WeftScaffold(
-        topBar = {
-            WeftTopBar(
-                title = "GRR DRIVE LOG",
-                actions = { DeviceStatusBadge(state.carLink.status, state.carLink.deviceName) },
-            )
-        },
-        bottomBar = {
-            HomeBottomBar(
-                isRecording = state.recorder.isRecording,
-                onStart = actions.onStart,
-                onStop = actions.onStop,
-                modifier = Modifier.onSizeChanged { bottomBarHeight = it.height },
-            )
-        },
-        snackbarHost = {
-            WeftSnackbarHost(state = snackbar, modifier = Modifier.padding(bottom = snackbarOffset))
-        },
-    ) { innerPadding ->
-        // The whole screen is one LazyColumn. Holding the recording card, the controls and the settings
-        // card in a fixed Column and giving the session list `weight(1f)` meant that an expanded
-        // settings card (the Bluetooth and ELM327 adapter pickers) pushed the list to zero height and
-        // left the screen unable to scroll at all. Every block is a lazy item now, so the screen always
-        // scrolls to whatever is below it, however tall a card grows. The start/stop control is not a
-        // list item any more: it lives in the scaffold's bottom bar and stays reachable while the list
-        // scrolls under it.
-        val layoutDirection = LocalLayoutDirection.current
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .consumeWindowInsets(innerPadding),
-            contentPadding = PaddingValues(
-                start = innerPadding.calculateStartPadding(layoutDirection) + spacing.lg,
-                end = innerPadding.calculateEndPadding(layoutDirection) + spacing.lg,
-                top = innerPadding.calculateTopPadding() + spacing.md,
-                bottom = innerPadding.calculateBottomPadding() + spacing.xxl,
-            ),
-            verticalArrangement = Arrangement.spacedBy(spacing.md),
+    // WeftBottomSheet in the installed Montage leaf renders a full-screen scrim and bottom-aligned
+    // sheet inside its caller's layout bounds rather than a separate Window, so both picker sheets
+    // sit as siblings above WeftScaffold instead of inside the settings LazyColumn item.
+    Box(Modifier.fillMaxSize()) {
+        WeftScaffold(
+            topBar = {
+                WeftTopBar(
+                    title = "GRR DRIVE LOG",
+                    actions = { DeviceStatusBadge(state.carLink.status, state.carLink.deviceName) },
+                )
+            },
+            bottomBar = {
+                HomeBottomBar(
+                    isRecording = state.recorder.isRecording,
+                    onStart = actions.onStart,
+                    onStop = actions.onStop,
+                    modifier = Modifier.onSizeChanged { bottomBarHeight = it.height },
+                )
+            },
+            snackbarHost = {
+                WeftSnackbarHost(state = snackbar, modifier = Modifier.padding(bottom = snackbarOffset))
+            },
+        ) { innerPadding ->
+            // The whole screen is one LazyColumn with no nested vertical scroll containers: each
+            // block is a lazy item, the start/stop control lives in the scaffold's bottom bar, and
+            // the Bluetooth / ELM327 pickers open modal WeftBottomSheet overlays outside this list.
+            val layoutDirection = LocalLayoutDirection.current
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .consumeWindowInsets(innerPadding),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + spacing.lg,
+                    end = innerPadding.calculateEndPadding(layoutDirection) + spacing.lg,
+                    top = innerPadding.calculateTopPadding() + spacing.md,
+                    bottom = innerPadding.calculateBottomPadding() + spacing.xxl,
+                ),
+                verticalArrangement = Arrangement.spacedBy(spacing.md),
+            ) {
+                item(key = "recording-card") {
+                    RecordingCard(state = state, offsetMillis = offsetMillis)
+                }
+                item(key = "settings-card") {
+                    SettingsCard(
+                        state = state,
+                        actions = actions,
+                        onOpenCarBluetoothPicker = { carBluetoothSheetOpen = true },
+                        onOpenObdAdapterPicker = { obdAdapterSheetOpen = true },
+                    )
+                }
+                item(key = "sessions-header") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
+                        Spacer(Modifier.weight(1f))
+                        WeftButton(
+                            text = "새로고침",
+                            onClick = actions.onRefresh,
+                            variant = WeftButtonVariant.Text,
+                        )
+                    }
+                }
+                if (state.sessions.isEmpty()) {
+                    item(key = "sessions-empty") { EmptySessions() }
+                } else {
+                    items(items = state.sessions, key = { it.id }) { session ->
+                        SessionRow(
+                            summary = session,
+                            offsetMillis = offsetMillis,
+                            onClick = { actions.onOpenSession(session.id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        WeftBottomSheet(
+            visible = carBluetoothSheetOpen,
+            onDismissRequest = { carBluetoothSheetOpen = false },
         ) {
-            item(key = "recording-card") {
-                RecordingCard(state = state, offsetMillis = offsetMillis)
-            }
-            item(key = "settings-card") {
-                SettingsCard(state = state, actions = actions)
-            }
-            item(key = "sessions-header") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
-                    Spacer(Modifier.weight(1f))
-                    WeftButton(
-                        text = "새로고침",
-                        onClick = actions.onRefresh,
-                        modifier = Modifier.size(width = 88.dp, height = 32.dp),
-                        variant = WeftButtonVariant.Text,
-                    )
-                }
-            }
-            if (state.sessions.isEmpty()) {
-                item(key = "sessions-empty") { EmptySessions() }
-            } else {
-                items(items = state.sessions, key = { it.id }) { session ->
-                    SessionRow(
-                        summary = session,
-                        offsetMillis = offsetMillis,
-                        onClick = { actions.onOpenSession(session.id) },
-                    )
-                }
-            }
+            CarBluetoothPickerSheetContent(
+                state = state,
+                actions = actions,
+                onDismiss = { carBluetoothSheetOpen = false },
+            )
+        }
+
+        WeftBottomSheet(
+            visible = obdAdapterSheetOpen,
+            onDismissRequest = { obdAdapterSheetOpen = false },
+        ) {
+            ObdAdapterPickerSheetContent(
+                state = state,
+                actions = actions,
+                onDismiss = { obdAdapterSheetOpen = false },
+            )
         }
     }
 }
@@ -222,7 +258,7 @@ private fun DeviceStatusBadge(carLink: CarLinkStatus, deviceName: String?) {
                 CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to colors.onSurfaceVariant
                 CarLinkStatus.UNKNOWN -> "연결 확인 중" to colors.onSurfaceVariant
             }
-            Box(Modifier.size(7.dp).background(color, CircleShape))
+            Box(Modifier.size(theme.spacing.sm).background(color, CircleShape))
             Spacer(Modifier.width(theme.spacing.xs))
             WeftText(
                 label,
@@ -317,14 +353,14 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
 
 @Composable
 private fun PulsingDot() {
-    val colors = LocalWeftTheme.current.colors
+    val theme = LocalWeftTheme.current
     val transition = rememberInfiniteTransition()
     val alpha by transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
     )
-    Box(Modifier.size(8.dp).background(colors.error.copy(alpha = alpha), CircleShape))
+    Box(Modifier.size(theme.spacing.sm).background(theme.colors.error.copy(alpha = alpha), CircleShape))
 }
 
 @Composable
@@ -403,7 +439,12 @@ private fun HomeBottomBar(
 }
 
 @Composable
-private fun SettingsCard(state: ControllerState, actions: GrrActions) {
+private fun SettingsCard(
+    state: ControllerState,
+    actions: GrrActions,
+    onOpenCarBluetoothPicker: () -> Unit = {},
+    onOpenObdAdapterPicker: () -> Unit = {},
+) {
     val theme = LocalWeftTheme.current
     WeftSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -411,9 +452,9 @@ private fun SettingsCard(state: ControllerState, actions: GrrActions) {
         shape = theme.shapes.large,
     ) {
         Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
-            CarBluetoothSection(state = state, actions = actions)
+            CarBluetoothSection(state = state, onOpenPicker = onOpenCarBluetoothPicker)
             WeftDivider()
-            ObdAdapterSection(state = state, actions = actions)
+            ObdAdapterSection(state = state, onOpenPicker = onOpenObdAdapterPicker)
             WeftDivider()
             ToggleRow(
                 title = "OBD-II 주행 데이터 기록",
@@ -442,16 +483,10 @@ private fun SettingsCard(state: ControllerState, actions: GrrActions) {
 @Composable
 private fun CarBluetoothSection(
     state: ControllerState,
-    actions: GrrActions,
-    initiallyExpanded: Boolean = false,
+    onOpenPicker: () -> Unit,
 ) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-    LaunchedEffect(expanded) {
-        if (expanded) actions.onRefreshCarBluetooth()
-    }
-
     val selectedAddress = state.settings.selectedCarBluetoothAddress
     val selectedName = state.settings.selectedCarBluetoothName
     val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
@@ -491,69 +526,100 @@ private fun CarBluetoothSection(
             )
             Spacer(Modifier.width(theme.spacing.sm))
             WeftButton(
-                text = if (expanded) "닫기" else "기기 선택",
-                onClick = { expanded = !expanded },
-                modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                text = "기기 선택",
+                onClick = onOpenPicker,
                 variant = WeftButtonVariant.Text,
             )
         }
+    }
+}
 
-        if (expanded) {
-            Spacer(Modifier.height(theme.spacing.sm))
-            if (!state.carBluetoothPermissionGranted) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+@Composable
+private fun CarBluetoothPickerSheetContent(
+    state: ControllerState,
+    actions: GrrActions,
+    onDismiss: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    val selectedAddress = state.settings.selectedCarBluetoothAddress
+    val selectedName = state.settings.selectedCarBluetoothName
+    val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeftText(
+            "차량 블루투스 기기",
+            modifier = Modifier.weight(1f),
+            role = WeftTextRole.Title,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(theme.spacing.sm))
+        WeftButton(
+            text = "닫기",
+            onClick = onDismiss,
+            variant = WeftButtonVariant.Text,
+        )
+    }
+    Spacer(Modifier.height(theme.spacing.md))
+    if (!state.carBluetoothPermissionGranted) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftText(
+                "블루투스 권한을 허용하면 페어링된 기기를 불러옵니다",
+                modifier = Modifier.weight(1f),
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftButton(
+                text = "권한 허용",
+                onClick = actions.onRequestBluetoothPermission,
+                variant = WeftButtonVariant.Text,
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = theme.spacing.xxl * 8),
+        ) {
+            item(key = "car-bt-none") {
+                CarBluetoothDeviceRow(
+                    device = null,
+                    selected = !hasSelection,
+                    onClick = {
+                        actions.onSelectCarBluetooth(null)
+                        onDismiss()
+                    },
+                )
+            }
+            if (state.carBluetoothDevices.isEmpty()) {
+                item(key = "car-bt-empty") {
                     WeftText(
-                        "블루투스 권한을 허용하면 페어링된 기기를 불러옵니다",
-                        modifier = Modifier.weight(1f),
+                        "페어링된 기기가 없습니다. 폰 설정에서 차량 블루투스를 먼저 연결하세요.",
+                        modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
                         role = WeftTextRole.Caption,
                         color = colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(theme.spacing.sm))
-                    WeftButton(
-                        text = "권한 허용",
-                        onClick = actions.onRequestBluetoothPermission,
-                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
-                        variant = WeftButtonVariant.Text,
-                    )
                 }
             } else {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
+                items(items = state.carBluetoothDevices, key = { it.address }) { device ->
                     CarBluetoothDeviceRow(
-                        device = null,
-                        selected = !hasSelection,
+                        device = device,
+                        selected = if (!selectedAddress.isNullOrBlank()) {
+                            selectedAddress.equals(device.address, ignoreCase = true)
+                        } else {
+                            selectedName?.equals(device.name, ignoreCase = true) == true
+                        },
                         onClick = {
-                            actions.onSelectCarBluetooth(null)
-                            expanded = false
+                            actions.onSelectCarBluetooth(device)
+                            onDismiss()
                         },
                     )
-                    if (state.carBluetoothDevices.isEmpty()) {
-                        WeftText(
-                            "페어링된 기기가 없습니다. 폰 설정에서 차량 블루투스를 먼저 연결하세요.",
-                            modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
-                            role = WeftTextRole.Caption,
-                            color = colors.onSurfaceVariant,
-                        )
-                    } else {
-                        state.carBluetoothDevices.forEach { device ->
-                            CarBluetoothDeviceRow(
-                                device = device,
-                                selected = if (!selectedAddress.isNullOrBlank()) {
-                                    selectedAddress.equals(device.address, ignoreCase = true)
-                                } else {
-                                    selectedName?.equals(device.name, ignoreCase = true) == true
-                                },
-                                onClick = {
-                                    actions.onSelectCarBluetooth(device)
-                                    expanded = false
-                                },
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -603,16 +669,10 @@ private fun CarBluetoothDeviceRow(
 @Composable
 private fun ObdAdapterSection(
     state: ControllerState,
-    actions: GrrActions,
-    initiallyExpanded: Boolean = false,
+    onOpenPicker: () -> Unit,
 ) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-    LaunchedEffect(expanded) {
-        if (expanded) actions.onRefreshObdAdapters()
-    }
-
     val selectedAddress = state.settings.selectedObdAdapterAddress
     val selectedName = state.settings.selectedObdAdapterName
     val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
@@ -662,82 +722,114 @@ private fun ObdAdapterSection(
             )
             Spacer(Modifier.width(theme.spacing.sm))
             WeftButton(
-                text = if (expanded) "닫기" else "어댑터 선택",
-                onClick = { expanded = !expanded },
-                modifier = Modifier.size(width = 88.dp, height = 32.dp),
+                text = "어댑터 선택",
+                onClick = onOpenPicker,
                 variant = WeftButtonVariant.Text,
             )
         }
+    }
+}
 
-        if (expanded) {
-            Spacer(Modifier.height(theme.spacing.sm))
-            if (!state.obdPermissionGranted) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+@Composable
+private fun ObdAdapterPickerSheetContent(
+    state: ControllerState,
+    actions: GrrActions,
+    onDismiss: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    val selectedAddress = state.settings.selectedObdAdapterAddress
+    val selectedName = state.settings.selectedObdAdapterName
+    val hasSelection = !selectedAddress.isNullOrBlank() || !selectedName.isNullOrBlank()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeftText(
+            "ELM327 OBD-II 어댑터",
+            modifier = Modifier.weight(1f),
+            role = WeftTextRole.Title,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(theme.spacing.sm))
+        WeftButton(
+            text = "닫기",
+            onClick = onDismiss,
+            variant = WeftButtonVariant.Text,
+        )
+    }
+    Spacer(Modifier.height(theme.spacing.md))
+    if (!state.obdPermissionGranted) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftText(
+                "블루투스 권한을 허용하면 OBD-II 어댑터를 찾을 수 있습니다",
+                modifier = Modifier.weight(1f),
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftButton(
+                text = "권한 허용",
+                onClick = actions.onRequestBluetoothPermission,
+                variant = WeftButtonVariant.Text,
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WeftButton(
+                text = if (state.obdScanning) "검색 중…" else "주변 기기 검색",
+                onClick = actions.onRefreshObdAdapters,
+                variant = WeftButtonVariant.Text,
+            )
+            Spacer(Modifier.weight(1f))
+            if (hasSelection) {
+                WeftButton(
+                    text = if (state.obd.isConnected) "연결 해제" else "연결",
+                    onClick = if (state.obd.isConnected) actions.onDisconnectObd else actions.onConnectObd,
+                    variant = WeftButtonVariant.Text,
+                )
+            }
+        }
+        Spacer(Modifier.height(theme.spacing.xs))
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = theme.spacing.xxl * 8),
+        ) {
+            item(key = "obd-none") {
+                ObdAdapterRow(
+                    device = null,
+                    selected = !hasSelection,
+                    onClick = { actions.onSelectObdAdapter(null) },
+                )
+            }
+            if (state.obdDevices.isEmpty()) {
+                item(key = "obd-empty") {
                     WeftText(
-                        "블루투스 권한을 허용하면 OBD-II 어댑터를 찾을 수 있습니다",
-                        modifier = Modifier.weight(1f),
+                        if (state.obdScanning) {
+                            "가까운 ELM327 어댑터를 찾는 중입니다"
+                        } else {
+                            "검색된 기기가 없습니다. 어댑터를 차에 꽂고 검색하세요."
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
                         role = WeftTextRole.Caption,
                         color = colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(theme.spacing.sm))
-                    WeftButton(
-                        text = "권한 허용",
-                        onClick = actions.onRequestBluetoothPermission,
-                        modifier = Modifier.size(width = 84.dp, height = 32.dp),
-                        variant = WeftButtonVariant.Text,
-                    )
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    WeftButton(
-                        text = if (state.obdScanning) "검색 중…" else "주변 기기 검색",
-                        onClick = actions.onRefreshObdAdapters,
-                        modifier = Modifier.size(width = 112.dp, height = 32.dp),
-                        variant = WeftButtonVariant.Text,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (hasSelection) {
-                        WeftButton(
-                            text = if (state.obd.isConnected) "연결 해제" else "연결",
-                            onClick = if (state.obd.isConnected) actions.onDisconnectObd else actions.onConnectObd,
-                            modifier = Modifier.size(width = 76.dp, height = 32.dp),
-                            variant = WeftButtonVariant.Text,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(theme.spacing.xs))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
+                items(items = state.obdDevices, key = { it.id }) { device ->
                     ObdAdapterRow(
-                        device = null,
-                        selected = !hasSelection,
-                        onClick = { actions.onSelectObdAdapter(null) },
+                        device = device,
+                        selected = !selectedAddress.isNullOrBlank() &&
+                            selectedAddress.equals(device.id, ignoreCase = true),
+                        onClick = { actions.onSelectObdAdapter(device) },
                     )
-                    if (state.obdDevices.isEmpty()) {
-                        WeftText(
-                            if (state.obdScanning) {
-                                "가까운 ELM327 어댑터를 찾는 중입니다"
-                            } else {
-                                "검색된 기기가 없습니다. 어댑터를 차에 꽂고 검색하세요."
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = theme.spacing.sm),
-                            role = WeftTextRole.Caption,
-                            color = colors.onSurfaceVariant,
-                        )
-                    } else {
-                        state.obdDevices.forEach { device ->
-                            ObdAdapterRow(
-                                device = device,
-                                selected = !selectedAddress.isNullOrBlank() &&
-                                    selectedAddress.equals(device.id, ignoreCase = true),
-                                onClick = { actions.onSelectObdAdapter(device) },
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -910,6 +1002,8 @@ internal fun SessionDetailScreen(
     actions: GrrActions,
 ) {
     val theme = LocalWeftTheme.current
+    var confirmDelete by remember { mutableStateOf(false) }
+
     WeftScaffold(
         topBar = {
             WeftTopBar(
@@ -918,7 +1012,6 @@ internal fun SessionDetailScreen(
                     WeftButton(
                         text = "← 목록",
                         onClick = actions.onCloseSession,
-                        modifier = Modifier.size(width = 76.dp, height = 32.dp),
                         variant = WeftButtonVariant.Text,
                     )
                 },
@@ -951,7 +1044,7 @@ internal fun SessionDetailScreen(
             }
             item(key = "session-route") {
                 WeftSurface(
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1.4f),
                     color = theme.colors.surfaceVariant,
                     shape = theme.shapes.large,
                 ) {
@@ -971,14 +1064,37 @@ internal fun SessionDetailScreen(
                     )
                     WeftButton(
                         text = "삭제",
-                        onClick = { actions.onDeleteSession(summary.id) },
-                        modifier = Modifier.width(110.dp),
+                        onClick = { confirmDelete = true },
                         variant = WeftButtonVariant.Secondary,
                     )
                 }
             }
         }
     }
+
+    WeftDialog(
+        visible = confirmDelete,
+        onDismissRequest = { confirmDelete = false },
+        title = "기록을 삭제할까요?",
+        text = "삭제한 기록은 복구할 수 없습니다.",
+        dismissButton = {
+            WeftButton(
+                text = "취소",
+                onClick = { confirmDelete = false },
+                variant = WeftButtonVariant.Text,
+            )
+        },
+        confirmButton = {
+            WeftButton(
+                text = "삭제",
+                onClick = {
+                    confirmDelete = false
+                    actions.onDeleteSession(summary.id)
+                },
+                variant = WeftButtonVariant.Secondary,
+            )
+        },
+    )
 }
 
 @Composable
@@ -1384,7 +1500,7 @@ private fun SessionDetailScreenLoadingPreview() {
 private fun DeviceStatusBadgePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 DeviceStatusBadge(CarLinkStatus.CONNECTED, PREVIEW_CAR_NAME)
             }
         }
@@ -1396,7 +1512,7 @@ private fun DeviceStatusBadgePreview() {
 private fun RecordingCardPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 RecordingCard(
                     state = previewControllerState(
                         recorder = previewRecording(),
@@ -1415,7 +1531,7 @@ private fun RecordingCardPreview() {
 private fun PulsingDotPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PulsingDot()
                     Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
@@ -1435,7 +1551,7 @@ private fun PulsingDotPreview() {
 private fun GpsBadgePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 GpsState.entries.forEach { state ->
                     GpsBadge(state)
                     Spacer(Modifier.height(LocalWeftTheme.current.spacing.xs))
@@ -1450,7 +1566,7 @@ private fun GpsBadgePreview() {
 private fun MetricPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 Row {
                     Metric("시간", "18:42")
                     Spacer(Modifier.width(LocalWeftTheme.current.spacing.xl))
@@ -1468,7 +1584,7 @@ private fun MetricPreview() {
 private fun PrimaryButtonPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 PrimaryButton(isRecording = false, onStart = {}, onStop = {})
                 Spacer(Modifier.height(LocalWeftTheme.current.spacing.md))
                 PrimaryButton(isRecording = true, onStart = {}, onStop = {})
@@ -1483,7 +1599,7 @@ private fun HomeBottomBarPreview() {
     WeftApp(previewWeft) {
         Column {
             WeftSurface(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp)) {
+                Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                     WeftText(
                         "목록이 이 위로 스크롤되고, 시작/정지 버튼은 하단에 고정됩니다",
                         role = WeftTextRole.Caption,
@@ -1503,26 +1619,27 @@ private fun HomeBottomBarPreview() {
 private fun SettingsCardPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 SettingsCard(state = previewControllerState(), actions = previewActions)
             }
         }
     }
 }
 
-@Preview(name = "차량 블루투스 기기 · 선택됨/목록 펼침", showBackground = true, widthDp = 372)
+@Preview(name = "차량 블루투스 기기 · 선택됨", showBackground = true, widthDp = 372)
 @Composable
 private fun CarBluetoothSectionSelectedPreview() {
     val car = previewBondedBluetoothDevices().first()
     WeftApp(previewWeft) {
+        val theme = LocalWeftTheme.current
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(theme.spacing.lg)) {
                 WeftSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = LocalWeftTheme.current.colors.surfaceVariant,
-                    shape = LocalWeftTheme.current.shapes.large,
+                    color = theme.colors.surfaceVariant,
+                    shape = theme.shapes.large,
                 ) {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
                         CarBluetoothSection(
                             state = previewControllerState(
                                 settings = RecorderSettings(
@@ -1530,8 +1647,7 @@ private fun CarBluetoothSectionSelectedPreview() {
                                     selectedCarBluetoothName = car.name,
                                 ),
                             ),
-                            actions = previewActions,
-                            initiallyExpanded = true,
+                            onOpenPicker = {},
                         )
                     }
                 }
@@ -1540,50 +1656,50 @@ private fun CarBluetoothSectionSelectedPreview() {
     }
 }
 
-@Preview(name = "차량 블루투스 기기 · 권한 필요", showBackground = true, widthDp = 372)
+@Preview(name = "차량 블루투스 시트 · 선택됨", showBackground = true, widthDp = 412, heightDp = 520)
 @Composable
-private fun CarBluetoothSectionPermissionPreview() {
+private fun CarBluetoothPickerSheetSelectedPreview() {
+    val car = previewBondedBluetoothDevices().first()
     WeftApp(previewWeft) {
-        WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                WeftSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = LocalWeftTheme.current.colors.surfaceVariant,
-                    shape = LocalWeftTheme.current.shapes.large,
-                ) {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                        CarBluetoothSection(
-                            state = previewControllerState(carBluetoothPermissionGranted = false),
-                            actions = previewActions,
-                            initiallyExpanded = true,
-                        )
-                    }
-                }
-            }
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            CarBluetoothPickerSheetContent(
+                state = previewControllerState(
+                    settings = RecorderSettings(
+                        selectedCarBluetoothAddress = car.address,
+                        selectedCarBluetoothName = car.name,
+                    ),
+                ),
+                actions = previewActions,
+                onDismiss = {},
+            )
         }
     }
 }
 
-@Preview(name = "차량 블루투스 기기 · 페어링 기기 없음", showBackground = true, widthDp = 372)
+@Preview(name = "차량 블루투스 시트 · 권한 필요", showBackground = true, widthDp = 412, heightDp = 360)
 @Composable
-private fun CarBluetoothSectionEmptyPreview() {
+private fun CarBluetoothPickerSheetPermissionPreview() {
     WeftApp(previewWeft) {
-        WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                WeftSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = LocalWeftTheme.current.colors.surfaceVariant,
-                    shape = LocalWeftTheme.current.shapes.large,
-                ) {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                        CarBluetoothSection(
-                            state = previewControllerState(carBluetoothDevices = emptyList()),
-                            actions = previewActions,
-                            initiallyExpanded = true,
-                        )
-                    }
-                }
-            }
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            CarBluetoothPickerSheetContent(
+                state = previewControllerState(carBluetoothPermissionGranted = false),
+                actions = previewActions,
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 시트 · 페어링 기기 없음", showBackground = true, widthDp = 412, heightDp = 360)
+@Composable
+private fun CarBluetoothPickerSheetEmptyPreview() {
+    WeftApp(previewWeft) {
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            CarBluetoothPickerSheetContent(
+                state = previewControllerState(carBluetoothDevices = emptyList()),
+                actions = previewActions,
+                onDismiss = {},
+            )
         }
     }
 }
@@ -1593,7 +1709,7 @@ private fun CarBluetoothSectionEmptyPreview() {
 private fun CarBluetoothDeviceRowPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 CarBluetoothDeviceRow(
                     device = previewBondedBluetoothDevices().first(),
                     selected = true,
@@ -1604,12 +1720,12 @@ private fun CarBluetoothDeviceRowPreview() {
     }
 }
 
-@Preview(name = "ELM327 어댑터 · 연결됨/목록 펼침", showBackground = true, widthDp = 372, heightDp = 520)
+@Preview(name = "ELM327 어댑터 · 연결됨", showBackground = true, widthDp = 372)
 @Composable
 private fun ObdAdapterSectionConnectedPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 ObdAdapterSection(
                     state = previewControllerState(
                         settings = RecorderSettings(
@@ -1618,8 +1734,7 @@ private fun ObdAdapterSectionConnectedPreview() {
                         ),
                         obd = previewObdConnected(),
                     ),
-                    actions = previewActions,
-                    initiallyExpanded = true,
+                    onOpenPicker = {},
                 )
             }
         }
@@ -1631,9 +1746,57 @@ private fun ObdAdapterSectionConnectedPreview() {
 private fun ObdAdapterSectionIdlePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                ObdAdapterSection(state = previewControllerState(), actions = previewActions)
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                ObdAdapterSection(state = previewControllerState(), onOpenPicker = {})
             }
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 시트 · 연결됨", showBackground = true, widthDp = 412, heightDp = 520)
+@Composable
+private fun ObdAdapterPickerSheetConnectedPreview() {
+    WeftApp(previewWeft) {
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            ObdAdapterPickerSheetContent(
+                state = previewControllerState(
+                    settings = RecorderSettings(
+                        selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                        selectedObdAdapterName = "ELM327 BLE",
+                    ),
+                    obd = previewObdConnected(),
+                ),
+                actions = previewActions,
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 시트 · 권한 필요", showBackground = true, widthDp = 412, heightDp = 360)
+@Composable
+private fun ObdAdapterPickerSheetPermissionPreview() {
+    WeftApp(previewWeft) {
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            ObdAdapterPickerSheetContent(
+                state = previewControllerState(obdPermissionGranted = false),
+                actions = previewActions,
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "ELM327 어댑터 시트 · 검색 결과 없음", showBackground = true, widthDp = 412, heightDp = 400)
+@Composable
+private fun ObdAdapterPickerSheetEmptyPreview() {
+    WeftApp(previewWeft) {
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            ObdAdapterPickerSheetContent(
+                state = previewControllerState(obdDevices = emptyList()),
+                actions = previewActions,
+                onDismiss = {},
+            )
         }
     }
 }
@@ -1643,7 +1806,7 @@ private fun ObdAdapterSectionIdlePreview() {
 private fun ObdAdapterRowPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 ObdAdapterRow(device = previewObdAdapters().first(), selected = true, onClick = {})
                 ObdAdapterRow(device = previewObdAdapters().last(), selected = false, onClick = {})
             }
@@ -1656,7 +1819,7 @@ private fun ObdAdapterRowPreview() {
 private fun ObdTelemetryRowPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 ObdTelemetryRow(previewObdTelemetry())
             }
         }
@@ -1668,7 +1831,7 @@ private fun ObdTelemetryRowPreview() {
 private fun ToggleRowPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 ToggleRow(
                     title = "차량 블루투스 연결 시 자동 기록",
                     subtitle = "그랜저에 시동이 걸려 블루투스가 붙으면 바로 시작합니다",
@@ -1692,7 +1855,7 @@ private fun ToggleRowPreview() {
 private fun EmptySessionsPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 EmptySessions()
             }
         }
@@ -1704,7 +1867,7 @@ private fun EmptySessionsPreview() {
 private fun SessionRowPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 previewSessions().forEach { summary ->
                     SessionRow(summary = summary, offsetMillis = PREVIEW_UTC_OFFSET_MILLIS, onClick = {})
                     Spacer(Modifier.height(LocalWeftTheme.current.spacing.sm))
@@ -1719,7 +1882,7 @@ private fun SessionRowPreview() {
 private fun TriggerBadgePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TriggerBadge(TriggerKind.CAR_BLUETOOTH)
                     Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
@@ -1736,7 +1899,7 @@ private fun StatsGridPreview() {
     val log = previewRouteLog()
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 StatsGrid(log = log, summary = log.summary())
             }
         }
@@ -1748,7 +1911,7 @@ private fun StatsGridPreview() {
 private fun StatCellPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 Row {
                     StatCell("주행 시간", "18:42", Modifier.weight(1f))
                     StatCell("이동 거리", "9.8 km", Modifier.weight(1f))
@@ -1764,9 +1927,9 @@ private fun StatCellPreview() {
 private fun RouteCanvasPreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 WeftSurface(
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1.4f),
                     color = LocalWeftTheme.current.colors.surfaceVariant,
                     shape = LocalWeftTheme.current.shapes.large,
                 ) {
