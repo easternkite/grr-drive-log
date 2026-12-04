@@ -168,6 +168,13 @@ private fun grrActions(
     onToggleSaveStationary = { enabled ->
         scope.launch { controller.updateSettings { it.copy(saveStationarySessions = enabled) } }
     },
+    onToggleExhaustSound = { enabled ->
+        scope.launch { controller.setExhaustSoundEnabled(enabled) }
+    },
+    onSelectExhaustPreset = { preset ->
+        scope.launch { controller.selectExhaustPreset(preset) }
+    },
+    onPlayExhaustTest = { controller.playExhaustTestSweep() },
     onDeleteSession = { id ->
         scope.launch {
             controller.deleteSession(id)

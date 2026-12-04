@@ -49,6 +49,17 @@ suppressions) and `verifyWeftDependencies` passed for all four modules.
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
 own button pairings and 1 token-summary info.
 
+### Real-time virtual exhaust / ASD (v0.2.11)
+
+While an ELM327 OBD-II adapter is connected (or when the user taps `테스트 사운드` for a 4 s
+`1,500 → 5,500` RPM demo sweep), the settings card's `가상 배기음 (ASD)` switch plays a continuous
+RPM-synced exhaust note through the phone's media audio route. `AndroidExhaustSynth` streams
+22.05 kHz mono float audio from pre-rendered, cycle-aligned loop bands under
+`androidApp/src/main/assets/exhaust/`, crossfading adjacent bands and pitch-shifting them with
+`ExhaustBandMixer` and throttle loudness from `ExhaustGain`. Four engine presets are bundled and
+selectable in the `엔진 선택` bottom sheet (`BMW M52B28 직렬 6기통`, `6.2L 머슬 V8`, `혼다 B18C5 VTEC`,
+`스바루 EJ25 박서`).
+
 ### In-car diagnostic scan (v0.2.10)
 
 The settings card carries two OBD actions next to the read-only probe:
@@ -129,6 +140,11 @@ background, foreground and monochrome layers as well as the legacy square and ro
 - **Sessions** — the home screen shows a live recording card (speed, elapsed time, distance, fix
   count), the session list with distance and top speed, and a detail screen with a north-up route
   preview, statistics, JSON export through the share sheet, and delete.
+- **Real-time virtual exhaust (ASD)** — optional `가상 배기음 (ASD)` toggle in the settings card
+  synthesizes a continuous engine note synced to live OBD-II RPM and throttle across four bundled
+  presets (`BMW M52B28 직렬 6기통`, `6.2L 머슬 V8`, `혼다 B18C5 VTEC`, `스바루 EJ25 박서`), plus a
+  4 s `1,500 → 5,500` RPM `테스트 사운드` sweep that runs without an adapter. Audio failures degrade
+  gracefully and never interrupt a recording.
 - **Read-only UDS probe** — while an ELM327 adapter is connected, the settings card offers `UDS
   프로브`. It turns CAN headers on (`ATH1`), clears the receive filter (`ATCRA`), walks the 35
   read-only queries of `UdsProbePlan` — standard OBD (`0100`, `0120`, `0140`, `0111`, `0149`, `014A` on

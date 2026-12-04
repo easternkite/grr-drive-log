@@ -12,6 +12,8 @@ import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeReport
 import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
 import com.easternkite.grrdrivelog.core.UdsProbeResult
+import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
+import com.easternkite.grrdrivelog.recording.exhaust.ExhaustSynth
 import run.thespot.weft.live.LiveActivityPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,8 +43,20 @@ public data class ControllerState(
     public val obdPermissionGranted: Boolean = true,
     public val udsProbe: UdsProbeState = UdsProbeState(),
     public val udsDiff: UdsDiffState = UdsDiffState(),
+    /** Virtual exhaust (ASD) playback state for the home screen. */
+    public val exhaust: ExhaustSoundState = ExhaustSoundState(),
     /** The session the last [DriveSessionController.stopRecording] ended, for the end notification. */
     public val lastFinished: FinishedSession? = null,
+)
+
+/** What the home screen shows about the virtual exhaust. */
+public data class ExhaustSoundState(
+    public val enabled: Boolean = false,
+    public val preset: ExhaustPreset = ExhaustPreset.DEFAULT,
+    public val playing: Boolean = false,
+    public val testing: Boolean = false,
+    /** RPM the synth is currently following, for the caption under the row. */
+    public val rpm: Double? = null,
 )
 
 /** Progress and the last shareable diagnostic report. */
@@ -110,6 +124,7 @@ public class DriveSessionController(
     private val carBluetooth: CarBluetoothDeviceCatalog? = null,
     private val liveActivity: LiveActivityPlugin? = null,
     private val obd: ObdTelemetrySource? = null,
+    private val exhaustSynth: ExhaustSynth? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -124,6 +139,8 @@ public class DriveSessionController(
     private var obdPollJob: Job? = null
     private var udsProbeJob: Job? = null
     private var udsDiffJob: Job? = null
+    private var exhaustStartJob: Job? = null
+    private var exhaustStarted = false
     /** Resting answers of the diff scan, kept in memory between the two taps. */
     private var udsDiffBaseline: List<UdsProbeResult>? = null
     private var udsDiffBaselineAtMillis: Long? = null
@@ -136,7 +153,17 @@ public class DriveSessionController(
         started = true
         scope.launch {
             val loaded = settingsStore.load()
-            mutableState.update { it.copy(settings = loaded, sessions = store.list(), initialized = true) }
+            mutableState.update {
+                it.copy(
+                    settings = loaded,
+                    sessions = store.list(),
+                    initialized = true,
+                    exhaust = it.exhaust.copy(
+                        enabled = loaded.exhaustSoundEnabled,
+                        preset = loaded.exhaustPreset,
+                    ),
+                )
+            }
             launch {
                 recorder.snapshot.collect { snapshot ->
                     mutableState.update { it.copy(recorder = snapshot) }
@@ -145,8 +172,29 @@ public class DriveSessionController(
             }
             launch { carLink.events.collect { event -> onCarLink(event) } }
             obd?.let { source ->
-                launch { source.status.collect { status -> mutableState.update { it.copy(obd = status) } } }
+                launch {
+                    source.status.collect { status ->
+                        mutableState.update { it.copy(obd = status) }
+                        applyExhaustSound()
+                    }
+                }
             }
+            exhaustSynth?.let { synth ->
+                launch {
+                    synth.playing.collect { isPlaying ->
+                        if (!isPlaying) exhaustStarted = false
+                        mutableState.update { current ->
+                            current.copy(
+                                exhaust = current.exhaust.copy(
+                                    playing = isPlaying,
+                                    testing = if (isPlaying) current.exhaust.testing else false,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            applyExhaustSound()
             refreshCarBluetoothDevices()
             refreshObdPermission()
         }
@@ -171,6 +219,7 @@ public class DriveSessionController(
         if (finished != null) livePresenter.onFinished(finished)
         // Disconnecting hands the adapter back to other diagnostic apps on the phone.
         obd?.let { source -> runCatching { source.disconnect() } }
+        applyExhaustSound()
         refreshSessions()
         if (finished != null) {
             mutableState.update {
@@ -191,7 +240,68 @@ public class DriveSessionController(
     public suspend fun updateSettings(transform: (RecorderSettings) -> RecorderSettings) {
         val updated = transform(mutableState.value.settings)
         settingsStore.save(updated)
-        mutableState.update { it.copy(settings = updated) }
+        mutableState.update { current ->
+            current.copy(
+                settings = updated,
+                exhaust = current.exhaust.copy(
+                    enabled = updated.exhaustSoundEnabled,
+                    preset = updated.exhaustPreset,
+                ),
+            )
+        }
+        applyExhaustSound()
+    }
+
+    /** Enables or disables the real-time virtual exhaust synthesizer. */
+    public suspend fun setExhaustSoundEnabled(enabled: Boolean) {
+        updateSettings { it.copy(exhaustSoundEnabled = enabled) }
+    }
+
+    /** Persists the chosen engine preset and restarts playback on it if currently running. */
+    public suspend fun selectExhaustPreset(preset: ExhaustPreset) {
+        val synth = exhaustSynth
+        val wasPlaying = synth?.playing?.value == true
+        val wasTesting = mutableState.value.exhaust.testing
+        updateSettings { it.copy(exhaustPreset = preset) }
+        if (synth != null && wasPlaying) {
+            exhaustStartJob?.cancel()
+            exhaustStartJob = null
+            if (wasTesting) {
+                mutableState.update { current ->
+                    current.copy(exhaust = current.exhaust.copy(testing = false))
+                }
+            }
+            val volume = mutableState.value.settings.exhaustVolume
+            val restarted = runCatching {
+                synth.stop()
+                synth.start(preset, volume)
+            }.isSuccess
+            exhaustStarted = restarted && synth.playing.value
+            mutableState.update { current ->
+                current.copy(exhaust = current.exhaust.copy(playing = synth.playing.value))
+            }
+        }
+    }
+
+    /** Plays the short demo RPM sweep on the currently selected engine preset. */
+    public fun playExhaustTestSweep() {
+        val synth = exhaustSynth ?: return
+        val settings = mutableState.value.settings
+        mutableState.update { current ->
+            current.copy(exhaust = current.exhaust.copy(testing = true))
+        }
+        val result = runCatching {
+            synth.playTestSweep(settings.exhaustPreset, settings.exhaustVolume)
+        }
+        if (result.isFailure) {
+            mutableState.update { current ->
+                current.copy(exhaust = current.exhaust.copy(testing = false, playing = synth.playing.value))
+            }
+        } else {
+            mutableState.update { current ->
+                current.copy(exhaust = current.exhaust.copy(playing = synth.playing.value))
+            }
+        }
     }
 
     /** Refreshes the paired-device picker state when a catalog is available. */
@@ -307,12 +417,14 @@ public class DriveSessionController(
                     },
                 )
             }
+            applyExhaustSound()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             mutableState.update {
                 it.copy(obd = source.status.value, message = "OBD-II 어댑터에 연결하지 못했습니다")
             }
+            applyExhaustSound()
         }
     }
 
@@ -323,6 +435,7 @@ public class DriveSessionController(
         val source = obd ?: return
         runCatching { source.disconnect() }
         mutableState.update { it.copy(obd = source.status.value) }
+        applyExhaustSound()
     }
 
     /** Turns telemetry on or off; turning it off also releases the adapter. */
@@ -601,6 +714,7 @@ public class DriveSessionController(
                 if (!source.status.value.isConnected) source.connect(address)
                 while (recorder.isRecording) {
                     source.poll()
+                    applyExhaustSound()
                     delay(settings.obdPollIntervalMillis.coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS))
                 }
             } catch (error: CancellationException) {
@@ -609,6 +723,7 @@ public class DriveSessionController(
                 mutableState.update {
                     it.copy(obd = source.status.value, message = "OBD-II 데이터 수신이 중단됐습니다 · 주행 기록은 계속됩니다")
                 }
+                applyExhaustSound()
             }
         }
     }
@@ -639,12 +754,89 @@ public class DriveSessionController(
         mutableState.update { it.copy(pendingStopAtMillis = null) }
     }
 
+    /**
+     * Synchronizes [exhaustSynth] playback and target RPM/throttle with the current settings and
+     * OBD-II link state. Synth failures are swallowed so audio never interrupts a recording.
+     */
+    private fun applyExhaustSound() {
+        val settings = mutableState.value.settings
+        val status = obd?.status?.value
+        val fresh = status != null &&
+            status.telemetry != null &&
+            time.nowMillis() - status.readingAtMillis <= EXHAUST_READING_MAX_AGE_MILLIS
+        val active = settings.exhaustSoundEnabled && (fresh || status?.isConnected == true)
+        val synth = exhaustSynth
+
+        if (!active) {
+            // Keep an in-progress test sweep alive while the feature remains enabled.
+            if (settings.exhaustSoundEnabled && mutableState.value.exhaust.testing && synth?.playing?.value == true) {
+                return
+            }
+            exhaustStartJob?.cancel()
+            exhaustStartJob = null
+            exhaustStarted = false
+            synth?.let { runCatching { it.stop() } }
+            mutableState.update { current ->
+                current.copy(
+                    exhaust = current.exhaust.copy(
+                        playing = false,
+                        testing = false,
+                        rpm = null,
+                    ),
+                )
+            }
+            return
+        }
+
+        if (synth == null) {
+            mutableState.update { current ->
+                current.copy(
+                    exhaust = current.exhaust.copy(
+                        playing = false,
+                        rpm = if (fresh) status.telemetry.rpm else null,
+                    ),
+                )
+            }
+            return
+        }
+
+        if (!exhaustStarted && exhaustStartJob?.isActive != true) {
+            exhaustStarted = true
+            exhaustStartJob = scope.launch {
+                val startedOk = runCatching {
+                    synth.start(settings.exhaustPreset, settings.exhaustVolume)
+                }.isSuccess
+                if (!startedOk) {
+                    exhaustStarted = false
+                }
+                mutableState.update { current ->
+                    current.copy(exhaust = current.exhaust.copy(playing = synth.playing.value))
+                }
+            }
+        }
+
+        val rpm = if (fresh) status.telemetry.rpm else null
+        val throttle = if (fresh) status.telemetry.throttlePct else null
+        runCatching { synth.updateTarget(rpm, throttle) }
+        mutableState.update { current ->
+            current.copy(
+                exhaust = current.exhaust.copy(
+                    playing = synth.playing.value,
+                    rpm = rpm,
+                ),
+            )
+        }
+    }
+
     private companion object {
         /** How long the adapter picker listens before it stops the scan by itself. */
         const val OBD_SCAN_DURATION_MILLIS: Long = 12_000L
 
         /** A faster round than this would starve the adapter, which needs time between commands. */
         const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 300L
+
+        /** Readings older than this are treated as stale so the exhaust falls back to idle. */
+        const val EXHAUST_READING_MAX_AGE_MILLIS: Long = 5_000L
 
         /** Adapters that advertise the vendor service first, then the strongest signal. */
         val OBD_ADAPTER_ORDER: Comparator<ObdAdapterDevice> =

@@ -1,0 +1,99 @@
+{
+  "preset": "bmw-m52b28",
+  "label": "BMW M52B28 직렬 6기통",
+  "sampleRate": 22050,
+  "bits": 16,
+  "channels": 1,
+  "bands": [
+    {
+      "file": "band_00.pcm",
+      "rpm": 1599.0,
+      "frames": 6646,
+      "cycles": 24,
+      "gain": 0.6546,
+      "peak": 0.3585,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_01.pcm",
+      "rpm": 2151.4,
+      "frames": 6377,
+      "cycles": 32,
+      "gain": 0.6424,
+      "peak": 0.4093,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_02.pcm",
+      "rpm": 2703.8,
+      "frames": 6710,
+      "cycles": 41,
+      "gain": 0.6566,
+      "peak": 0.3952,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_03.pcm",
+      "rpm": 3256.2,
+      "frames": 6508,
+      "cycles": 49,
+      "gain": 0.5552,
+      "peak": 0.2829,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_04.pcm",
+      "rpm": 3808.6,
+      "frames": 6486,
+      "cycles": 57,
+      "gain": 0.5441,
+      "peak": 0.2612,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_05.pcm",
+      "rpm": 4360.9,
+      "frames": 6562,
+      "cycles": 65,
+      "gain": 0.7779,
+      "peak": 0.4263,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_06.pcm",
+      "rpm": 4913.3,
+      "frames": 6546,
+      "cycles": 74,
+      "gain": 0.591,
+      "peak": 0.2815,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_07.pcm",
+      "rpm": 5465.7,
+      "frames": 6605,
+      "cycles": 82,
+      "gain": 0.6284,
+      "peak": 0.2713,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_08.pcm",
+      "rpm": 6018.1,
+      "frames": 6578,
+      "cycles": 90,
+      "gain": 0.6661,
+      "peak": 0.2971,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_09.pcm",
+      "rpm": 6570.5,
+      "frames": 6561,
+      "cycles": 99,
+      "gain": 0.7411,
+      "peak": 0.3435,
+      "rmsDbfs": -16.0
+    }
+  ]
+}

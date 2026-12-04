@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.android
 
+import com.easternkite.grrdrivelog.android.exhaust.AndroidExhaustSynth
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
@@ -151,6 +152,12 @@ public class GrrAppModule(private val application: GrrApplication) {
     )
 
     @Single
+    public fun exhaustSynth(
+        app: GrrApplication,
+        scope: CoroutineScope,
+    ): AndroidExhaustSynth = AndroidExhaustSynth(app, scope)
+
+    @Single
     public fun driveSessionController(
         recorder: DriveRecorder,
         carLink: AndroidCarLinkSource,
@@ -160,6 +167,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         time: TimeSource,
         liveActivity: LiveActivityPlugin,
         obd: AndroidElm327TelemetrySource,
+        exhaustSynth: AndroidExhaustSynth,
     ): DriveSessionController = DriveSessionController(
         recorder = recorder,
         carLink = carLink,
@@ -170,5 +178,6 @@ public class GrrAppModule(private val application: GrrApplication) {
         carBluetooth = carLink,
         liveActivity = liveActivity,
         obd = obd,
+        exhaustSynth = exhaustSynth,
     )
 }

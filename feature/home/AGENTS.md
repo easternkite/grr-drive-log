@@ -4,8 +4,8 @@
 
 This module owns the whole user interface and its Navigation 3 destinations: the home screen (status
 top bar, live recording card with the live OBD-II readout, start/stop bar pinned in the scaffold's
-bottom bar, snackbar host for the controller's one-line message, settings card with the car-Bluetooth
-and ELM327 adapter pickers, recent session list), the session detail screen (route canvas, statistics
+bottom bar, snackbar host for the controller's one-line message, settings card with the car-Bluetooth,
+ELM327 adapter, and virtual-exhaust (ASD) engine pickers, recent session list), the session detail screen (route canvas, statistics
 grid, export/delete actions), and the small formatting helpers the screens share. It is a Compose
 Multiplatform module written against
 `:weft-core`, not against a UI library: every screen is a `WeftScaffold` frame, every text, button,
@@ -33,14 +33,18 @@ which keeps every screen renderable in a preview.
   destinations without adding Android types to this module.
 - `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth, the
   ELM327 OBD-II adapter (toggle, scan, select, connect, disconnect, run the read-only UDS probe,
-  share its report, capture the resting and operated passes of the comparison scan), the
+  share its report, capture the resting and operated passes of the comparison scan), the virtual
+  exhaust ASD controls (`onToggleExhaustSound`, `onSelectExhaustPreset`, `onPlayExhaustTest`), the
   `이동 없어도 저장` toggle, navigation, sharing, deletion, refresh and message dismissal.
 - `ObdAdapterSection` / `ObdAdapterRow` render the adapter picker from `ControllerState.obd` and
   `obdDevices`; `UdsProbeRow` sits under the adapter status while the adapter is connected or a probe
   report exists, and `UdsDiffRow` follows it with `기준(정지) 찍기` / `조작(핸들·페달) 찍기` /
   `비교 결과 공유`; `UdsProbeRow` offers `UDS 프로브` / `프로브 중…` and `프로브 결과 공유`; `ObdTelemetryRow` shows
-  RPM, throttle and coolant on the recording card. Android-only starts, permission requests and both
-  share paths (session JSON and probe report) are delegated through `GrrHostActions`.
+  RPM, throttle and coolant on the recording card. `ExhaustSection` renders under the `가상 배기음 (ASD)`
+  toggle when enabled with status caption, `엔진 선택` (opening `ExhaustPresetSheetContent` /
+  `ExhaustPresetRow` in a sibling `WeftBottomSheet`), and `테스트 사운드` / `재생 중…`. Android-only
+  starts, permission requests and both share paths (session JSON and probe report) are delegated
+  through `GrrHostActions`.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,
   settings (including the selected car Bluetooth device), paired device list and its permission flag,
   stored sessions, pending stop time and the one-line message.
@@ -100,12 +104,14 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
   entries with `koin.getAll<WeftNavEntry>()`; keep Navigation 3 registration in `grrEntry`, do not
   add Compose Navigation, Voyager, Decompose or a custom back stack, and retain Weft's default
   `WeftNavTransitions`.
-- The settings card is the only place that changes recording preferences; keep the car Bluetooth and
-  ELM327 adapter pickers there and keep the "no permission", "no paired device" and "no adapter
-  found" states explained to the user. Adapter labels say `ELM327` / `OBD-II`; a brand name must not
-  appear in the UI. `UdsProbeRow` stays inside the settings card (no new container level), offers the
-  probe only while the adapter is connected and the share action only while a report is held, and
-  says `읽기 전용` about what the probe does.
+- The settings card is the only place that changes recording preferences; keep the car Bluetooth,
+  ELM327 adapter, and virtual exhaust (ASD) controls there and keep the "no permission", "no paired
+  device" and "no adapter found" states explained to the user. Adapter labels say `ELM327` /
+  `OBD-II`; a brand name must not appear in the UI. `UdsProbeRow` and `ExhaustSection` stay inside
+  the settings card (no new container level), `ExhaustPresetSheetContent` sits as a sibling
+  `WeftBottomSheet` in `HomeScreen`'s root `Box`, and `UdsProbeRow` offers the probe only while the
+  adapter is connected and the share action only while a report is held, saying `읽기 전용` about
+  what the probe does.
 - User-visible strings are Korean; comments, KDoc and preview names' descriptive part follow the
   existing mixed style.
 
@@ -116,6 +122,7 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 ./gradlew :feature:home:compileAndroidMain
 ```
 
-`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 63 and 36 after the UDS probe row and `InlineTextAction` —
-and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
-so layout regressions (clipped lists, vertical text, inset overlap) are caught before a phone install.
+`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 74 and 43 after the virtual exhaust
+section, preset sheet, and previews — and a missing preview fails the build. On the Mac mini,
+`prevue` renders the previews to PNG so layout regressions (clipped lists, vertical text, inset
+overlap) are caught before a phone install.

@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.recording
 
 import android.content.Context
+import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
 
 /** Persists [RecorderSettings] in the app's private SharedPreferences. */
 public class SharedPreferencesSettingsStore(
@@ -57,6 +58,9 @@ public class SharedPreferencesSettingsStore(
             ),
             obdTelemetryEnabled = prefs.getBoolean("obdTelemetryEnabled", defaults.obdTelemetryEnabled),
             obdPollIntervalMillis = prefs.getLong("obdPollIntervalMillis", defaults.obdPollIntervalMillis),
+            exhaustSoundEnabled = prefs.getBoolean("exhaustSoundEnabled", defaults.exhaustSoundEnabled),
+            exhaustPreset = ExhaustPreset.fromId(prefs.getString("exhaustPreset", defaults.exhaustPreset.id)),
+            exhaustVolume = prefs.getFloat("exhaustVolume", defaults.exhaustVolume),
         )
     }
 
@@ -86,6 +90,9 @@ public class SharedPreferencesSettingsStore(
             .putString("selectedObdAdapterName", settings.selectedObdAdapterName)
             .putBoolean("obdTelemetryEnabled", settings.obdTelemetryEnabled)
             .putLong("obdPollIntervalMillis", settings.obdPollIntervalMillis)
+            .putBoolean("exhaustSoundEnabled", settings.exhaustSoundEnabled)
+            .putString("exhaustPreset", settings.exhaustPreset.id)
+            .putFloat("exhaustVolume", settings.exhaustVolume)
             .apply()
     }
 }

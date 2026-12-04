@@ -7,8 +7,9 @@ This module turns "the phone got into the car" into a stored drive. It owns the 
 the pure start/stop rules (`CarTriggerPolicy`), the orchestration point the UI observes
 (`DriveSessionController` and `ControllerState`), the user's recording preferences
 (`RecorderSettings` with `SharedPreferencesSettingsStore`), the Android car-link detector
-(`AndroidCarLinkSource`), and the OBD-II telemetry source (`ObdTelemetrySource` with the Android
-`AndroidElm327TelemetrySource`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
+(`AndroidCarLinkSource`), the OBD-II telemetry source (`ObdTelemetrySource` with the Android
+`AndroidElm327TelemetrySource`), and the platform-neutral virtual exhaust (ASD) contract and mixer
+(`ExhaustPreset`, `ExhaustBandMixer`, `ExhaustGain`, `ExhaustSynth`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
 Weft's `weft-live` capability. The automatic behaviour is the point of the app, so the decision logic
 stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Android plumbing lives in
 `androidMain`.
@@ -49,6 +50,15 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   pass with `UdsDiff.compare`, and publish `ControllerState.udsDiff` (`UdsDiffPhase`, `changedBytes`,
   `changedEntries`, `compared`, `reportJson`, `reportFileName`). A failed probe keeps the previous report and never
   stops, cancels or discards the recording.
+- Virtual exhaust (ASD): package `com.easternkite.grrdrivelog.recording.exhaust` defines
+  `ExhaustPreset` (4 engine presets + `fromId`), `ExhaustBand` / `ExhaustBandMix` /
+  `ExhaustBandMixer` (adjacent-band selection, crossfade weight and clamped pitch ratios),
+  `ExhaustGain` (throttle-to-loudness mapping) and the platform contract `ExhaustSynth`.
+  `RecorderSettings` persists `exhaustSoundEnabled`, `exhaustPreset` and `exhaustVolume` through
+  `SharedPreferencesSettingsStore`. `DriveSessionController` accepts an optional `ExhaustSynth`,
+  exposes `ControllerState.exhaust: ExhaustSoundState`, `setExhaustSoundEnabled(enabled)`,
+  `selectExhaustPreset(preset)` and `playExhaustTestSweep()`, starts/stops playback as OBD-II
+  connection and fresh readings (≤ 5 s) arrive, and collects `ExhaustSynth.playing`.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.
@@ -94,6 +104,11 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   always finishes its restore walk (`ATSH 7DF`, `ATCRA`, `ATAR`, `ATH0`) so the next poll round sees
   header-free answers again. `probe()` holds the operation mutex for the whole walk and must not be
   called while polling is running.
+- Virtual exhaust synthesis is optional decoration like telemetry: `DriveSessionController` wraps
+  every `ExhaustSynth` call in `runCatching` so a missing asset or audio error never interrupts
+  recording, and a `null` synth is always safe for host tests. Only OBD-II readings younger than
+  5 s drive the target RPM/throttle; `ExhaustBandMixer` stays pure Kotlin with pitch ratios clamped
+  to `[0.55f, 1.55f]`.
 - Keep the module's declared dependencies inside the Weft allowlist; a new library needs a harness
   decision, not a local exception.
 
@@ -105,7 +120,8 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 ```
 
 The host tests cover the trigger branches, the grace-period timer, discard rules, the controller's
-settings/selection flow with fakes, the OBD-II selection/scan/poll flow, the sample stamping, and the
+settings/selection flow with fakes, the OBD-II selection/scan/poll flow, the sample stamping, the
 probe run (polling paused and resumed, report stored, missing selection, failed run keeping the
-previous report and the active session). A behaviour change in the car-link source itself needs a phone
+previous report and the active session), and the virtual exhaust mixer math plus controller
+playback/preset/test-sweep wiring. A behaviour change in the car-link source itself needs a phone
 test: pair two headsets, select one, and confirm only that one starts and stops a session.

@@ -1,0 +1,99 @@
+{
+  "preset": "v8-muscle-620",
+  "label": "6.2L 머슬 V8",
+  "sampleRate": 22050,
+  "bits": 16,
+  "channels": 1,
+  "bands": [
+    {
+      "file": "band_00.pcm",
+      "rpm": 941.6,
+      "frames": 6662,
+      "cycles": 19,
+      "gain": 0.7545,
+      "peak": 0.4221,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_01.pcm",
+      "rpm": 1572.3,
+      "frames": 6542,
+      "cycles": 31,
+      "gain": 0.4942,
+      "peak": 0.3412,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_02.pcm",
+      "rpm": 2203.1,
+      "frames": 6608,
+      "cycles": 44,
+      "gain": 0.5005,
+      "peak": 0.3185,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_03.pcm",
+      "rpm": 2833.8,
+      "frames": 6535,
+      "cycles": 57,
+      "gain": 0.5656,
+      "peak": 0.379,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_04.pcm",
+      "rpm": 3464.5,
+      "frames": 6562,
+      "cycles": 69,
+      "gain": 0.5911,
+      "peak": 0.3993,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_05.pcm",
+      "rpm": 4095.3,
+      "frames": 6599,
+      "cycles": 82,
+      "gain": 0.6219,
+      "peak": 0.3784,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_06.pcm",
+      "rpm": 4726.0,
+      "frames": 6534,
+      "cycles": 95,
+      "gain": 0.5382,
+      "peak": 0.3568,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_07.pcm",
+      "rpm": 5356.7,
+      "frames": 6578,
+      "cycles": 107,
+      "gain": 0.6158,
+      "peak": 0.362,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_08.pcm",
+      "rpm": 5987.5,
+      "frames": 6600,
+      "cycles": 120,
+      "gain": 0.6624,
+      "peak": 0.4431,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_09.pcm",
+      "rpm": 6618.2,
+      "frames": 6564,
+      "cycles": 132,
+      "gain": 0.5851,
+      "peak": 0.3429,
+      "rmsDbfs": -16.0
+    }
+  ]
+}

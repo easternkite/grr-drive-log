@@ -1,0 +1,99 @@
+{
+  "preset": "honda-b18c5",
+  "label": "혼다 B18C5 VTEC",
+  "sampleRate": 22050,
+  "bits": 16,
+  "channels": 1,
+  "bands": [
+    {
+      "file": "band_00.pcm",
+      "rpm": 5076.7,
+      "frames": 6621,
+      "cycles": 51,
+      "gain": 0.5975,
+      "peak": 0.2496,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_01.pcm",
+      "rpm": 5413.0,
+      "frames": 6574,
+      "cycles": 54,
+      "gain": 0.6475,
+      "peak": 0.2664,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_02.pcm",
+      "rpm": 5749.2,
+      "frames": 6529,
+      "cycles": 57,
+      "gain": 0.6435,
+      "peak": 0.2694,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_03.pcm",
+      "rpm": 6085.5,
+      "frames": 6607,
+      "cycles": 61,
+      "gain": 0.7421,
+      "peak": 0.323,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_04.pcm",
+      "rpm": 6421.7,
+      "frames": 6569,
+      "cycles": 64,
+      "gain": 0.7273,
+      "peak": 0.2852,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_05.pcm",
+      "rpm": 6758.0,
+      "frames": 6631,
+      "cycles": 68,
+      "gain": 0.7366,
+      "peak": 0.3133,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_06.pcm",
+      "rpm": 7094.2,
+      "frames": 6595,
+      "cycles": 71,
+      "gain": 0.7073,
+      "peak": 0.3012,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_07.pcm",
+      "rpm": 7430.5,
+      "frames": 6562,
+      "cycles": 74,
+      "gain": 0.6347,
+      "peak": 0.2701,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_08.pcm",
+      "rpm": 7766.7,
+      "frames": 6617,
+      "cycles": 78,
+      "gain": 0.6876,
+      "peak": 0.3044,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_09.pcm",
+      "rpm": 8103.0,
+      "frames": 6585,
+      "cycles": 81,
+      "gain": 0.6166,
+      "peak": 0.2744,
+      "rmsDbfs": -16.0
+    }
+  ]
+}

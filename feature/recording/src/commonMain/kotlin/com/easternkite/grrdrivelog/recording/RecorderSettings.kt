@@ -1,5 +1,7 @@
 package com.easternkite.grrdrivelog.recording
 
+import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
+
 /** User-facing recording preferences. Persisted by the app; read by the trigger policy on every event. */
 public data class RecorderSettings(
     /** Start a session when the phone links to the car's Bluetooth. */
@@ -49,6 +51,12 @@ public data class RecorderSettings(
     public val obdTelemetryEnabled: Boolean = true,
     /** Delay between two OBD-II polling rounds; the adapter needs time between commands. */
     public val obdPollIntervalMillis: Long = 700L,
+    /** Play a virtual exhaust note that follows the live OBD-II RPM. */
+    public val exhaustSoundEnabled: Boolean = false,
+    /** Engine the virtual exhaust imitates. */
+    public val exhaustPreset: ExhaustPreset = ExhaustPreset.DEFAULT,
+    /** Playback volume of the virtual exhaust, 0..1. */
+    public val exhaustVolume: Float = 0.75f,
 ) {
     /** True when [deviceAddress]/[deviceName] is the car the user picked. No selection means no car. */
     public fun matchesCarBluetoothDevice(deviceAddress: String?, deviceName: String?): Boolean {

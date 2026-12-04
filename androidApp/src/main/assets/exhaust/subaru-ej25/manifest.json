@@ -1,0 +1,99 @@
+{
+  "preset": "subaru-ej25",
+  "label": "스바루 EJ25 박서",
+  "sampleRate": 22050,
+  "bits": 16,
+  "channels": 1,
+  "bands": [
+    {
+      "file": "band_00.pcm",
+      "rpm": 1545.3,
+      "frames": 6407,
+      "cycles": 15,
+      "gain": 0.6058,
+      "peak": 0.3787,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_01.pcm",
+      "rpm": 1814.9,
+      "frames": 6548,
+      "cycles": 18,
+      "gain": 0.5849,
+      "peak": 0.3553,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_02.pcm",
+      "rpm": 2084.4,
+      "frames": 6652,
+      "cycles": 21,
+      "gain": 0.5759,
+      "peak": 0.3304,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_03.pcm",
+      "rpm": 2353.9,
+      "frames": 6730,
+      "cycles": 24,
+      "gain": 0.6083,
+      "peak": 0.3388,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_04.pcm",
+      "rpm": 2623.4,
+      "frames": 6436,
+      "cycles": 26,
+      "gain": 0.6231,
+      "peak": 0.3637,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_05.pcm",
+      "rpm": 2893.0,
+      "frames": 6594,
+      "cycles": 29,
+      "gain": 0.6865,
+      "peak": 0.4376,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_06.pcm",
+      "rpm": 3162.5,
+      "frames": 6676,
+      "cycles": 32,
+      "gain": 0.6824,
+      "peak": 0.4366,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_07.pcm",
+      "rpm": 3432.0,
+      "frames": 6534,
+      "cycles": 34,
+      "gain": 0.545,
+      "peak": 0.3038,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_08.pcm",
+      "rpm": 3701.6,
+      "frames": 6593,
+      "cycles": 37,
+      "gain": 0.4963,
+      "peak": 0.2729,
+      "rmsDbfs": -16.0
+    },
+    {
+      "file": "band_09.pcm",
+      "rpm": 3971.1,
+      "frames": 6646,
+      "cycles": 40,
+      "gain": 0.4953,
+      "peak": 0.2656,
+      "rmsDbfs": -16.0
+    }
+  ]
+}

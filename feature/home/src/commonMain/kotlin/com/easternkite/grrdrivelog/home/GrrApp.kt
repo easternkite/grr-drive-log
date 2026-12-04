@@ -65,6 +65,7 @@ import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
+import com.easternkite.grrdrivelog.recording.ExhaustSoundState
 import com.easternkite.grrdrivelog.recording.GpsState
 import com.easternkite.grrdrivelog.recording.ObdAdapterDevice
 import com.easternkite.grrdrivelog.recording.ObdConnectionState
@@ -74,6 +75,7 @@ import com.easternkite.grrdrivelog.recording.RecorderSnapshot
 import com.easternkite.grrdrivelog.recording.UdsDiffPhase
 import com.easternkite.grrdrivelog.recording.UdsDiffState
 import com.easternkite.grrdrivelog.recording.UdsProbeState
+import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftApp
 import run.thespot.weft.core.designsystem.LocalWeftTheme
@@ -117,6 +119,9 @@ public data class GrrActions(
     public val onCaptureUdsDiffAction: () -> Unit = {},
     public val onShareUdsDiff: () -> Unit = {},
     public val onToggleSaveStationary: (Boolean) -> Unit = {},
+    public val onToggleExhaustSound: (Boolean) -> Unit = {},
+    public val onSelectExhaustPreset: (ExhaustPreset) -> Unit = {},
+    public val onPlayExhaustTest: () -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -131,6 +136,7 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
     val snackbar = rememberWeftSnackbarState()
     var carBluetoothSheetOpen by remember { mutableStateOf(false) }
     var obdAdapterSheetOpen by remember { mutableStateOf(false) }
+    var exhaustSheetOpen by remember { mutableStateOf(false) }
     // The pinned bar reports its measured height. The installed design system lays the scaffold's
     // snackbar host on the bottom edge of the frame, over a bottom bar, so a message is lifted by
     // exactly that height to sit above the start/stop button instead of covering it. Measuring keeps
@@ -202,6 +208,7 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
                         actions = actions,
                         onOpenCarBluetoothPicker = { carBluetoothSheetOpen = true },
                         onOpenObdAdapterPicker = { obdAdapterSheetOpen = true },
+                        onOpenExhaustPicker = { exhaustSheetOpen = true },
                     )
                 }
                 item(key = "sessions-header") {
@@ -247,6 +254,17 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
                 state = state,
                 actions = actions,
                 onDismiss = { obdAdapterSheetOpen = false },
+            )
+        }
+
+        WeftBottomSheet(
+            visible = exhaustSheetOpen,
+            onDismissRequest = { exhaustSheetOpen = false },
+        ) {
+            ExhaustPresetSheetContent(
+                state = state,
+                actions = actions,
+                onDismiss = { exhaustSheetOpen = false },
             )
         }
     }
@@ -489,6 +507,7 @@ private fun SettingsCard(
     actions: GrrActions,
     onOpenCarBluetoothPicker: () -> Unit = {},
     onOpenObdAdapterPicker: () -> Unit = {},
+    onOpenExhaustPicker: () -> Unit = {},
 ) {
     val theme = LocalWeftTheme.current
     WeftSurface(
@@ -504,6 +523,20 @@ private fun SettingsCard(
                 actions = actions,
                 onOpenPicker = onOpenObdAdapterPicker,
             )
+            WeftDivider()
+            ToggleRow(
+                title = "가상 배기음 (ASD)",
+                subtitle = "OBD-II RPM에 맞춰 엔진 배기음을 스피커로 재생합니다",
+                checked = state.exhaust.enabled,
+                onCheckedChange = actions.onToggleExhaustSound,
+            )
+            if (state.exhaust.enabled) {
+                ExhaustSection(
+                    exhaust = state.exhaust,
+                    onOpenPicker = onOpenExhaustPicker,
+                    onPlayTest = actions.onPlayExhaustTest,
+                )
+            }
             WeftDivider()
             ToggleRow(
                 title = "OBD-II 주행 데이터 기록",
@@ -1064,6 +1097,135 @@ private fun ObdTelemetryRow(telemetry: ObdTelemetry) {
 }
 
 @Composable
+private fun ExhaustSection(
+    exhaust: ExhaustSoundState,
+    onOpenPicker: () -> Unit,
+    onPlayTest: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val caption = if (exhaust.playing) {
+        buildString {
+            append("재생 중 · ")
+            append(exhaust.preset.label)
+            exhaust.rpm?.let { rpm ->
+                append(" · ")
+                append(rpm.roundToInt())
+                append(" RPM")
+            }
+        }
+    } else {
+        "어댑터를 연결하면 재생됩니다"
+    }
+
+    Column(Modifier.fillMaxWidth().padding(bottom = theme.spacing.sm)) {
+        WeftText(
+            caption,
+            role = WeftTextRole.Caption,
+            color = theme.colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(theme.spacing.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            InlineTextAction(
+                label = "엔진 선택",
+                onClick = onOpenPicker,
+            )
+            Spacer(Modifier.width(theme.spacing.sm))
+            InlineTextAction(
+                label = if (exhaust.testing) "재생 중…" else "테스트 사운드",
+                enabled = !exhaust.testing,
+                onClick = onPlayTest,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExhaustPresetSheetContent(
+    state: ControllerState,
+    actions: GrrActions,
+    onDismiss: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeftText(
+            "엔진 선택",
+            modifier = Modifier.weight(1f),
+            role = WeftTextRole.Title,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(theme.spacing.sm))
+        InlineTextAction(
+            label = "닫기",
+            onClick = onDismiss,
+        )
+    }
+    Spacer(Modifier.height(theme.spacing.md))
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = theme.spacing.xxl * 8),
+    ) {
+        items(items = ExhaustPreset.entries, key = { it.id }) { preset ->
+            ExhaustPresetRow(
+                preset = preset,
+                selected = state.exhaust.preset == preset,
+                onClick = {
+                    actions.onSelectExhaustPreset(preset)
+                    onDismiss()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExhaustPresetRow(
+    preset: ExhaustPreset,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = theme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            WeftText(
+                preset.label,
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(
+                "실시간 RPM 연동 · 22 kHz 루프",
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Spacer(Modifier.width(theme.spacing.sm))
+            WeftText("선택됨", role = WeftTextRole.Label, color = colors.primary, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun ToggleRow(
     title: String,
     subtitle: String,
@@ -1514,6 +1676,7 @@ private fun previewControllerState(
     obdScanning: Boolean = false,
     obdPermissionGranted: Boolean = true,
     udsProbe: UdsProbeState = UdsProbeState(),
+    exhaust: ExhaustSoundState = ExhaustSoundState(),
 ): ControllerState = ControllerState(
     recorder = recorder,
     carLink = carLink,
@@ -1529,6 +1692,7 @@ private fun previewControllerState(
     obdScanning = obdScanning,
     obdPermissionGranted = obdPermissionGranted,
     udsProbe = udsProbe,
+    exhaust = exhaust,
 )
 
 /**
@@ -1818,6 +1982,98 @@ private fun SettingsCardPreview() {
         WeftSurface(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
                 SettingsCard(state = previewControllerState(), actions = previewActions)
+            }
+        }
+    }
+}
+
+@Preview(name = "SettingsCard · 가상 배기음 재생 중", showBackground = true, widthDp = 372)
+@Composable
+private fun SettingsCardExhaustPlayingPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                SettingsCard(
+                    state = previewControllerState(
+                        exhaust = ExhaustSoundState(
+                            enabled = true,
+                            preset = ExhaustPreset.BMW_M52B28,
+                            playing = true,
+                            rpm = 2450.0,
+                        ),
+                    ),
+                    actions = previewActions,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "가상 배기음 · 대기", showBackground = true, widthDp = 372)
+@Composable
+private fun ExhaustSectionIdlePreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                ExhaustSection(
+                    exhaust = ExhaustSoundState(enabled = true),
+                    onOpenPicker = {},
+                    onPlayTest = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "가상 배기음 · 재생 중", showBackground = true, widthDp = 372)
+@Composable
+private fun ExhaustSectionPlayingPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                ExhaustSection(
+                    exhaust = ExhaustSoundState(
+                        enabled = true,
+                        preset = ExhaustPreset.V8_MUSCLE_620,
+                        playing = true,
+                        testing = true,
+                        rpm = 3120.0,
+                    ),
+                    onOpenPicker = {},
+                    onPlayTest = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "엔진 선택 시트", showBackground = true, widthDp = 412, heightDp = 440)
+@Composable
+private fun ExhaustPresetSheetPreview() {
+    WeftApp(previewWeft) {
+        WeftBottomSheet(visible = true, onDismissRequest = {}) {
+            ExhaustPresetSheetContent(
+                state = previewControllerState(
+                    exhaust = ExhaustSoundState(
+                        enabled = true,
+                        preset = ExhaustPreset.BMW_M52B28,
+                    ),
+                ),
+                actions = previewActions,
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "엔진 프리셋 행 · 선택됨", showBackground = true, widthDp = 372)
+@Composable
+private fun ExhaustPresetRowPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                ExhaustPresetRow(preset = ExhaustPreset.BMW_M52B28, selected = true, onClick = {})
+                ExhaustPresetRow(preset = ExhaustPreset.HONDA_B18C5, selected = false, onClick = {})
             }
         }
     }

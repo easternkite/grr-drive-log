@@ -22,8 +22,9 @@ about drive logic.
   all four definitions. `RecorderSettingsHolder` synchronously seeds the selected
   car before a cold Bluetooth broadcast can arrive, even when no screen exists.
 - `GrrAppModule` also publishes the process's `AndroidElm327TelemetrySource` (the BLE OBD-II reader
-  from `:feature:recording`) and hands it to both the recorder (as the sample provider) and the
-  controller (as the polling and picker source).
+  from `:feature:recording`) and `AndroidExhaustSynth` (the real-time `AudioTrack` virtual exhaust
+  engine backed by `ExhaustAssetBank` reading `assets/exhaust/<presetId>/`), handing the OBD source
+  to both the recorder and controller and the exhaust synth to the controller.
 - `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
   `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
   `GrrHostActions` for permission requests, foreground-service starts and JSON sharing (drive log and
@@ -90,7 +91,7 @@ Run from the repository root:
 ```
 
 `check` also runs `verifyWeftAgents`, so this module cannot merge without the landmark you are
-reading. `verifyWeftPlugins` scans 7 files, reports the one design-system install and no wiring
+reading. `verifyWeftPlugins` scans 10 files, reports the one design-system install and no wiring
 findings. A manual smoke test needs a phone with Bluetooth and location permission: pair a car head
 unit, select it in the settings card, confirm the content clears the status bar and gesture bar, confirm
 the notification service starts on connection, and confirm the session is written when the link drops.
