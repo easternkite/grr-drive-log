@@ -17,6 +17,19 @@ export class DriveLogError extends Error {
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 
+const MIN_STEERING_DEG = -720;
+const MAX_STEERING_DEG = 720;
+const MAX_PERCENT = 100;
+
+function requireTelemetry(index, name, value, minimum, maximum) {
+  if (!isFiniteNumber(value) || value < minimum || value > maximum) {
+    throw new DriveLogError(
+      'INVALID_TELEMETRY',
+      `sample ${index} has ${name} ${value} outside ${minimum}..${maximum}`,
+    );
+  }
+}
+
 /**
  * Validates a decoded log and returns it unchanged.
  * @param {unknown} data
@@ -73,6 +86,15 @@ export function validateDriveLog(data) {
     }
     if (sample.brg != null && (!isFiniteNumber(sample.brg) || sample.brg < 0 || sample.brg >= 360)) {
       throw new DriveLogError('INVALID_BEARING', `sample ${index} has bearing ${sample.brg}`);
+    }
+    if (sample.str != null) {
+      requireTelemetry(index, 'steering', sample.str, MIN_STEERING_DEG, MAX_STEERING_DEG);
+    }
+    if (sample.brk != null) {
+      requireTelemetry(index, 'brake', sample.brk, 0, MAX_PERCENT);
+    }
+    if (sample.apd != null) {
+      requireTelemetry(index, 'accel pedal', sample.apd, 0, MAX_PERCENT);
     }
   });
 

@@ -327,6 +327,88 @@ Screens are composed exclusively from `:weft-core` primitives: `WeftScaffold`, `
 
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with no errors and three `contrast-ratio` findings, all on Montage's own pairings rather than app overrides: `button-primary` `#FFFFFF` on `#3385FF` at 3.54:1, `button-secondary` `#FFFFFF` on `#1A75FF` at 4.17:1, and `button-text` `#3385FF` on `#212225` at 4.50:1. The app does not restyle them; closing any of them needs a leaf or design-system change, so they are recorded here rather than fixed in screen code. The same ownership applies to `control-disabled`, whose `on-disabled` label is `#989BA2` at 16% — the dimmest pairing in the app — and to the 12% `primary` tint that marks an active `RecordingCard`, which is a fill-only treatment that carries no text.
 
+## Overlay HUD (video compositing)
+
+`:feature:overlay` draws the telemetry HUD that is burned over dashcam footage: one transparent
+Compose frame per time sample, rendered headless on the PC at 60 fps and streamed into `ffmpeg`, plus
+the same composables inside the app. It is a second *surface* for the same tokens, not a second design
+system.
+
+### Why the HUD carries its own token contract
+
+`run.thespot.weft:weft-core` and the Montage leaf publish no JVM Desktop target, so a Desktop source
+set cannot read `LocalWeftTheme`. The module therefore declares `OverlayHudTheme` — colours,
+typography, spacing and shapes with exactly the shape of the `WeftTheme` contract — and reads it
+through `LocalOverlayHudTheme`:
+
+- `OverlayHudDefaults.theme` is the video palette: a translucent cockpit over footage, tabular
+  monospace digits, sized for a 1080p frame. The renderer and every preview use it.
+- `androidMain` exposes `OverlayHudTheme.fromWeft(LocalWeftTheme.current)`, which projects the
+  installed design system's roles onto the same contract, so an in-app HUD inherits Montage's
+  palette, family, spacing grid and shapes instead of the video palette.
+
+Every literal colour, `Dp` and `sp` in the module lives in `OverlayHudTheme.kt`; a component file
+reads only tokens, exactly as the screens do.
+
+### Palette
+
+| Token | Value | `DESIGN.md` role | Job in the HUD |
+| --- | --- | --- | --- |
+| `surface` | `#A60B0C0E` | `surface-variant` at 65% | card fill behind each gauge, translucent over video |
+| `surfaceStroke` | `#1AFFFFFF` | `outline` | 1 dp card edge |
+| `text` | `#F4F5F7` | `on-surface` | speed and numeric readouts |
+| `textDim` | `#9EF4F5F7` | `on-surface-variant` | captions, units, tick marks |
+| `accent` | `#38BDF8` | `primary` | tachometer sweep, travelled route, current-position dot |
+| `acceleratorLow` | `#38BDF8` | `primary` | accelerator bar gradient, bottom |
+| `acceleratorHigh` | `#22C55E` | `success` | accelerator bar gradient, top; route start dot |
+| `brake` | `#EF4444` | `error` | brake bar, tachometer redline zone |
+| `routeDim` | `#42F4F5F7` | `on-surface-variant` at 26% | untravelled route |
+| `grid` | `#14FFFFFF` | `outline` | mini-map reference grid |
+| `tube` | `#24FFFFFF` | `outline` | arc track, wheel rim, pedal-bar tracks |
+
+The instrument cyan, green and red exist only on this video surface. They are the launcher icon's
+instrument family (`#38BDF8`) and the pedal semantics the frame needs, and the screens never paint
+them: app screens keep the Montage roles in the table above. Typography is monospace on video because
+no Pretendard travels with a headless render, and every numeric role sets `fontFeatureSettings =
+"tnum"` so a ticking digit never shifts the frame.
+
+### Components
+
+- **`RpmSpeedArcGauge`** — a 270° tachometer starting at 135°: a `tube` track, the
+  `redlineRpm..maxRpm` band in `brake` underneath, one `textDim` tick per 1,000 rpm, and the live
+  `accent` sweep on top. The centre holds the zero-padded speed in `Display`-scale tabular figures
+  with `km/h` below it, and the bottom line reads `RPM`. A missing speed draws `---`; a missing rpm
+  leaves the sweep empty.
+- **`PedalBarsGauge`** — two vertical rounded bars on `tube` tracks: the accelerator fills with a
+  vertical `accent`→`success` gradient, the brake with solid `error`. Percentages sit above the bars
+  in tabular figures, `ACC` and `BRK` below in `caption`. When the UDS accelerator pedal is absent
+  the bar falls back to the throttle plate reading, and shows `–` when both are absent.
+- **`SteeringWheelGauge`** — a vector wheel (rim, hub, three spokes) that rotates by the steering
+  angle, clamped to ±540°, with a fixed 12 o'clock index outside the rotating rim and an `accent`
+  marker on it. The degree readout (`+124°`) sits under the wheel with `STEER` beneath it. A missing
+  angle rests the wheel at 0° in track colours.
+- **`MiniRouteMap`** — a `surface` card with a `surfaceStroke` edge and a faint `grid`: the whole
+  route in `routeDim`, the travelled part in `accent` with a translucent halo, a `success` start dot
+  and the current-position dot (accent halo, `text` core) at the travelled end. Route points are
+  fitted into the card by `normalizeRoute`, which keeps the shape (longitude scaled by
+  `cos(meanLatitude)`) and north up.
+- **`DriveHudOverlay`** — composes all four on a transparent root. `Corner` puts the speed cluster
+  bottom-left, the pedals and wheel beside it and the map bottom-right, with a `GRR DRIVE LOG`
+  wordmark and elapsed time top-left; `BottomStrip` lays brand, arc, pedals, wheel and map in one
+  translucent strip along the bottom edge. `showBrand = false` drops the wordmark for a tighter
+  frame.
+
+### Rendering rules
+
+- The HUD root never paints the frame; only the card fills are opaque, so the render composites over
+  footage with real alpha (`prores_ks -profile:v 4444 -pix_fmt yuva444p10le`).
+- The default frame is 1920×1080 at `Density(1f)`, so one `Dp` is one pixel and the exported HUD is
+  identical at any render size that scales the same way.
+- A frame is a pure function of its time sample: no clock, no animation, no state that survives a
+  frame, so the same session renders the same bytes twice.
+- `--preview-png` writes one frame at a chosen timestamp; it is the acceptance check for every HUD
+  change before a video is rendered.
+
 ## Do's and Don'ts
 
 - Do render every screen inside `WeftScaffold` with one root `LazyColumn` and never nest vertical scroll containers inside it.

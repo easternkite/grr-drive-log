@@ -91,7 +91,7 @@ public object DriveLogCodec {
         }
     }
 
-    /** OBD-II values come from a car bus, so an out-of-range number means a corrupted sample. */
+    /** OBD-II and UDS telemetry values come from a car bus, so an out-of-range number means a corrupted sample. */
     private fun validateTelemetry(index: Int, sample: DriveSample) {
         sample.rpm?.let { rpm ->
             requireTelemetry(index, "rpm", rpm, 0.0, MAX_RPM)
@@ -100,13 +100,22 @@ public object DriveLogCodec {
             requireTelemetry(index, "obd speed", speed, 0.0, MAX_OBD_SPEED_KPH)
         }
         sample.throttlePct?.let { throttle ->
-            requireTelemetry(index, "throttle", throttle, 0.0, 100.0)
+            requireTelemetry(index, "throttle", throttle, 0.0, MAX_PERCENT)
         }
         sample.coolantTempC?.let { coolant ->
             requireTelemetry(index, "coolant", coolant, MIN_COOLANT_C, MAX_COOLANT_C)
         }
         sample.engineLoadPct?.let { load ->
-            requireTelemetry(index, "engine load", load, 0.0, 100.0)
+            requireTelemetry(index, "engine load", load, 0.0, MAX_PERCENT)
+        }
+        sample.steeringAngleDeg?.let { steering ->
+            requireTelemetry(index, "steering", steering, MIN_STEERING_DEG, MAX_STEERING_DEG)
+        }
+        sample.brakePercent?.let { brake ->
+            requireTelemetry(index, "brake", brake, 0.0, MAX_PERCENT)
+        }
+        sample.accelPedalPercent?.let { accelPedal ->
+            requireTelemetry(index, "accel pedal", accelPedal, 0.0, MAX_PERCENT)
         }
     }
 
@@ -123,4 +132,7 @@ public object DriveLogCodec {
     private const val MAX_OBD_SPEED_KPH: Double = 500.0
     private const val MIN_COOLANT_C: Double = -40.0
     private const val MAX_COOLANT_C: Double = 250.0
+    private const val MIN_STEERING_DEG: Double = -720.0
+    private const val MAX_STEERING_DEG: Double = 720.0
+    private const val MAX_PERCENT: Double = 100.0
 }

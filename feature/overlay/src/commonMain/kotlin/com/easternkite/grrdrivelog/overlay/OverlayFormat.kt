@@ -1,0 +1,68 @@
+package com.easternkite.grrdrivelog.overlay
+
+import kotlin.math.roundToInt
+
+private const val EN_DASH: String = "\u2013"
+
+/**
+ * Formats speed in km/h as a rounded, zero-padded three-digit string (`"042"`, `"007"`, `"092"`).
+ * Negative or non-finite values clamp to `"000"`.
+ */
+public fun formatSpeedKph(speedKph: Double): String {
+    val value = if (speedKph.isFinite()) speedKph.coerceAtLeast(0.0).roundToInt() else 0
+    return value.toString().padStart(3, '0')
+}
+
+/**
+ * Formats engine speed with thousands commas (`"2,450"`, `"850"`), or an en dash (`"–"`) when
+ * [rpm] is `null` or non-finite.
+ */
+public fun formatRpm(rpm: Double?): String {
+    if (rpm == null || !rpm.isFinite()) return EN_DASH
+    val digits = rpm.coerceAtLeast(0.0).roundToInt().toString()
+    if (digits.length <= 3) return digits
+    return buildString(digits.length + (digits.length - 1) / 3) {
+        val firstGroup = digits.length % 3
+        for (i in digits.indices) {
+            if (i > 0 && (i - firstGroup) % 3 == 0) append(',')
+            append(digits[i])
+        }
+    }
+}
+
+/**
+ * Formats steering wheel angle in degrees (`"+124°"`, `"-8°"`, `"0°"`), or an en dash (`"–"`) when
+ * [degrees] is `null` or non-finite.
+ */
+public fun formatSteeringDegrees(degrees: Double?): String {
+    if (degrees == null || !degrees.isFinite()) return EN_DASH
+    val rounded = degrees.roundToInt()
+    return when {
+        rounded > 0 -> "+$rounded°"
+        rounded < 0 -> "$rounded°"
+        else -> "0°"
+    }
+}
+
+/**
+ * Formats a percentage in `0..100` as a rounded integer (`"42"`), or an en dash (`"–"`) when
+ * [value] is `null` or non-finite.
+ */
+public fun formatPercent(value: Double?): String {
+    if (value == null || !value.isFinite()) return EN_DASH
+    return value.coerceIn(0.0, 100.0).roundToInt().toString()
+}
+
+/**
+ * Formats elapsed time in milliseconds as `"mm:ss"` under one hour and `"h:mm:ss"` at or above
+ * one hour. Negative values clamp to `"00:00"`.
+ */
+public fun formatElapsed(elapsedMs: Long): String {
+    val totalSeconds = elapsedMs.coerceAtLeast(0L) / 1_000L
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    val mm = minutes.toString().padStart(2, '0')
+    val ss = seconds.toString().padStart(2, '0')
+    return if (hours > 0L) "$hours:$mm:$ss" else "$mm:$ss"
+}

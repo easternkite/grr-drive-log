@@ -50,8 +50,11 @@ public data class SessionMeta(
  * without depending on the device clock. Keys are short because a one-hour drive at 1 Hz is 3600
  * samples in a file that is shared to a PC by hand.
  *
- * The OBD-II fields are additive within schema v1: they are absent when no adapter was connected, so
- * a log recorded without one stays byte-identical, and a reader that does not know them ignores them
+ * The OBD-II fields and the three UDS-only readings — [steeringAngleDeg] (steering wheel angle in
+ * degrees clockwise), [brakePercent] (brake pedal, 0–100 %), and [accelPedalPercent] (accelerator
+ * pedal, 0–100 %) — are additive within schema v1: they are absent when no adapter was connected,
+ * and the UDS readings stay absent on a car whose adapter does not answer the UDS queries yet. A
+ * log recorded without them stays byte-identical, and a reader that does not know them ignores them
  * (`ignoreUnknownKeys`). Because appending optional keys breaks no reader, the schema version does
  * not change and logs recorded by earlier versions stay loadable.
  */
@@ -69,6 +72,9 @@ public data class DriveSample(
     @SerialName("thr") public val throttlePct: Double? = null,
     @SerialName("clt") public val coolantTempC: Double? = null,
     @SerialName("load") public val engineLoadPct: Double? = null,
+    @SerialName("str") public val steeringAngleDeg: Double? = null,
+    @SerialName("brk") public val brakePercent: Double? = null,
+    @SerialName("apd") public val accelPedalPercent: Double? = null,
 )
 
 /** A complete drive log file: the header plus the ordered location samples. */

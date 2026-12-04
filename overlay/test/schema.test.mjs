@@ -71,6 +71,29 @@ test('rejects a session that ends before it starts', () => {
   assert.throws(() => validateDriveLog(inverted), (error) => error.reason === 'INVALID_TIME_RANGE');
 });
 
+test('rejects out-of-range UDS telemetry fields', () => {
+  const badBrake = log();
+  badBrake.samples[0].brk = 120;
+  assert.throws(
+    () => validateDriveLog(badBrake),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+
+  const badAccel = log();
+  badAccel.samples[0].apd = -1;
+  assert.throws(
+    () => validateDriveLog(badAccel),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+
+  const badSteering = log();
+  badSteering.samples[0].str = 721;
+  assert.throws(
+    () => validateDriveLog(badSteering),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+});
+
 test('the committed sample log validates against the current schema', () => {
   const sample = parseDriveLog(readFileSync('samples/sample-drive.json', 'utf8'));
   assert.equal(sample.samples.length, 640);

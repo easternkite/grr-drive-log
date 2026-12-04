@@ -23,10 +23,11 @@ ios_implementation: kotlin-first (no iOS target in this iteration)
 | `:core:drivelog` | Schema v1 models, JSON codec and validation, haversine/bearing/track statistics, session ids, `DriveLogStore` contract and in-memory implementation. No Android types. |
 | `:feature:recording` | `DriveRecorder` (Weft GPS → filtered samples → checkpoints), `GpsSampleFilter` (accuracy cut, implausible-jump cut, re-anchor after relocation), `CarTriggerPolicy` (pure start/stop/discard rules filtered to the selected car), `DriveSessionController` orchestration and car-device catalog state, `DriveLiveActivityPresenter` for `weft-live`, Android `AndroidCarLinkSource` (Bluetooth classic + Weft BLE for the selected device), `FileDriveLogStore`, `SharedPreferencesSettingsStore`. |
 | `:feature:home` | Compose Multiplatform UI written against `:weft-core`: `WeftScaffold` frames with `WindowInsets.safeDrawing`, `WeftText`/`WeftButton`/`WeftSwitch`/`WeftCard`/`WeftSurface`/`WeftDivider`/`WeftTopBar`/`WeftSnackbarHost` components, `LocalWeftTheme` tokens, Koin-backed `GrrApp`, feature-owned routes and `WeftNavEntry`, recording card, a start/stop bar in the scaffold's bottom bar, settings with the car Bluetooth picker, session list, session detail with route canvas, formatting helpers. |
+| `:feature:overlay` | Reusable Android + JVM Desktop Compose HUD gauges (`RpmSpeedArcGauge`, `PedalBarsGauge`, `SteeringWheelGauge`, `MiniRouteMap`, `DriveHudOverlay`), telemetry formatters, aspect-preserving route projection, and the `OverlayHudTheme` token projection (`androidMain` bridges `LocalWeftTheme` via `OverlayHudTheme.fromWeft`). |
 | `build-logic` | Included build with `weft.kmp-library`, `weft.compose`, `weft.android-app` conventions; enables `run.thespot.weft.verify` with the dependency allowlist in every module. |
 
-Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`, and every
-module may use `run.thespot.weft:*` artifacts. The UI is written against `:weft-core` only; the one
+Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`, and
+`feature/overlay → core/drivelog`. Every module may use `run.thespot.weft:*` artifacts. The UI is written against `:weft-core` only; the one
 design-system leaf the app installs is `run.thespot.weft:weft-designsystem-montage`
 (`:weft-designsystem:montage` in the composite build), and no module declares Montage KMP or another
 UI library directly. `:feature:home` owns the routes and entries backed by `weft-navigation` and
@@ -172,6 +173,33 @@ migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03)
 - `cd overlay && npm test` → 23 tests; `node tools/render.mjs` → 60 fps VP9 `yuva420p` WebM whose
   decoded frames have alpha 0 at the corners (verified with ffmpeg + Pillow).
 
+Measured on the Mac mini (JDK 17, Android SDK 37.1, Weft main `e3a58ea`) after adding `:feature:overlay`,
+its 1080p HUD scale pass, the JVM `ImageComposeScene` → `ffmpeg` ProRes 4444 pipe renderer, and the
+`DESIGN.md` overlay section (2026-12-04):
+
+- `./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies --console=plain`
+  → BUILD SUCCESSFUL in 4m 55s (300 actionable tasks: 152 executed, 1 from cache, 147 up-to-date).
+- `verifyWeftAgents` → pass for all five modules (`:androidApp`, `:core:drivelog`, `:feature:home`,
+  `:feature:overlay`, `:feature:recording`).
+- `verifyWeftPlugins` → pass with 0 findings and no suppressions: `:androidApp` (8 files, 1 install),
+  `:core:drivelog` (9 files), `:feature:home` (7 files, `63 composable(s), 36 preview(s)`),
+  `:feature:overlay` (13 files, `12 composable(s), 6 preview(s)`), `:feature:recording` (13 files).
+- `verifyWeftDependencies` → 16 / 3 / 13 / 8 / 8 declared dependencies accepted for `:androidApp`,
+  `:core:drivelog`, `:feature:home`, `:feature:overlay`, and `:feature:recording`.
+- Tests → 247 test executions, 0 failures: `:core:drivelog` 73 (`testAndroidHostTest`) + 73
+  (`jvmTest`), `:feature:recording` 65 (`testAndroidHostTest`), `:feature:overlay` 12
+  (`testAndroidHostTest`) + 23 (`jvmTest`), and `:androidApp` 1 (`testDebugUnitTest`).
+- `:androidApp:lintDebug` → passes; 0 errors, 25 warnings.
+- `cd overlay && npm test` → 24 tests, 24 passed, 0 failed.
+- `npx --yes @google/design.md lint DESIGN.md` → exit `0` with 0 errors, 3 contrast warnings (on
+  Montage's own button pairings), and 1 token-summary info.
+- `:feature:overlay:renderOverlay` → `--verify-pixels` OK (`skia=RGBA_8888/PREMUL -> red=(255,0,0,255)
+  transparent=(0,0,0,0)`); `--preview-png` at `t=36000 ms` wrote `docs/overlay-hud-preview.png`
+  (81,668 bytes, 1920×1080 RGBA, transparent corners `(0,0,0,0)`, translucent mini-map center
+  `(11,12,14,166)`); 1 s 60 fps ProRes pipe wrote `/tmp/grr-overlay-1s.mov` (60 frames, 15,844,530
+  bytes, elapsed 7.20 s; `ffprobe`: `codec_name=prores`, `profile=4444`, `pix_fmt=yuva444p12le`,
+  `1920x1080`, `r_frame_rate=60/1`).
+
 ## Recorded deviations
 
 1. **Design system behind Weft (resolved).** The app used to import Montage KMP 0.0.12 directly and
@@ -205,6 +233,15 @@ migration, the edge-to-edge pass and the fully annotated Koin graph (2026-12-03)
 7. **Weft Bluetooth is BLE-only.** Classic car hands-free links are detected through Android
    `BluetoothProfile` broadcasts; `weft-bluetooth` supplies the BLE presence source behind the same
    `CarLinkSource` contract.
+8. **Overlay token projection and `jvm()` targets.** `run.thespot.weft:weft-core` and the Montage
+   leaf publish no JVM Desktop target, so `:core:drivelog` and `:feature:overlay` add a `jvm()`
+   target to support the upcoming Desktop video overlay renderer. `:feature:overlay` therefore reads
+   `OverlayHudTheme` / `LocalOverlayHudTheme` — a *projection* of the Weft / `DESIGN.md` semantic
+   roles rather than a second design system — with all literal colours, `Dp`, and text sizes
+   isolated in `OverlayHudTheme.kt`, an `androidMain` bridge (`OverlayHudTheme.fromWeft`) so
+   Android callers paint the identical HUD with the active `LocalWeftTheme`, and
+   `weft { requireDesignSystemForComposeUi = false }` because selecting the design-system leaf
+   remains `:androidApp`'s responsibility.
 
 ## Open decisions
 

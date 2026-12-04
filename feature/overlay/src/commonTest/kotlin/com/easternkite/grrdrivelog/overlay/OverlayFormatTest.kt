@@ -1,0 +1,71 @@
+package com.easternkite.grrdrivelog.overlay
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class OverlayFormatTest {
+    @Test
+    fun formatSpeedKphZeroPadsAndRounds() {
+        assertEquals("000", formatSpeedKph(0.0))
+        assertEquals("007", formatSpeedKph(7.0))
+        assertEquals("042", formatSpeedKph(42.0))
+        assertEquals("092", formatSpeedKph(92.4))
+        assertEquals("093", formatSpeedKph(92.6))
+        assertEquals("145", formatSpeedKph(145.2))
+    }
+
+    @Test
+    fun formatSpeedKphClampsNegativeAndNonFinite() {
+        assertEquals("000", formatSpeedKph(-12.0))
+        assertEquals("000", formatSpeedKph(Double.NaN))
+        assertEquals("000", formatSpeedKph(Double.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun formatRpmGroupsThousandsAndHandlesNull() {
+        assertEquals("–", formatRpm(null))
+        assertEquals("–", formatRpm(Double.NaN))
+        assertEquals("0", formatRpm(0.0))
+        assertEquals("0", formatRpm(-50.0))
+        assertEquals("850", formatRpm(850.0))
+        assertEquals("1,000", formatRpm(1000.0))
+        assertEquals("2,450", formatRpm(2450.0))
+        assertEquals("6,790", formatRpm(6789.6))
+        assertEquals("12,345", formatRpm(12345.0))
+    }
+
+    @Test
+    fun formatSteeringDegreesIncludesSignAndDegreeSymbol() {
+        assertEquals("–", formatSteeringDegrees(null))
+        assertEquals("–", formatSteeringDegrees(Double.NaN))
+        assertEquals("+124°", formatSteeringDegrees(124.0))
+        assertEquals("+124°", formatSteeringDegrees(124.4))
+        assertEquals("-8°", formatSteeringDegrees(-8.0))
+        assertEquals("-9°", formatSteeringDegrees(-8.6))
+        assertEquals("0°", formatSteeringDegrees(0.0))
+        assertEquals("0°", formatSteeringDegrees(-0.2))
+    }
+
+    @Test
+    fun formatPercentRoundsClampsAndHandlesNull() {
+        assertEquals("–", formatPercent(null))
+        assertEquals("–", formatPercent(Double.NaN))
+        assertEquals("0", formatPercent(0.0))
+        assertEquals("42", formatPercent(42.0))
+        assertEquals("43", formatPercent(42.6))
+        assertEquals("100", formatPercent(100.0))
+        assertEquals("0", formatPercent(-5.0))
+        assertEquals("100", formatPercent(120.0))
+    }
+
+    @Test
+    fun formatElapsedSwitchesAtOneHour() {
+        assertEquals("00:00", formatElapsed(0L))
+        assertEquals("00:00", formatElapsed(-5_000L))
+        assertEquals("00:05", formatElapsed(5_000L))
+        assertEquals("02:33", formatElapsed(153_000L))
+        assertEquals("59:59", formatElapsed(3_599_000L))
+        assertEquals("1:00:00", formatElapsed(3_600_000L))
+        assertEquals("1:02:03", formatElapsed(3_723_000L))
+    }
+}

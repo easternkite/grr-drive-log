@@ -12,6 +12,7 @@ grr-drive-log/
   core/drivelog/         Drive-log schema, JSON codec, track math, statistics, store contract
   feature/recording/     Recorder, car-link trigger policy, OBD-II source, Android Bluetooth, storage
   feature/home/          Compose HUD screens (recording card, session list, route detail)
+  feature/overlay/       Reusable Android + JVM Compose HUD gauges (arc, pedals, steering, mini map)
   build-logic/           Included build with the weft.* convention plugins
   overlay/               Browser preview and headless 60 fps renderer (node + canvas + ffmpeg)
   gradle/                Wrapper and version catalog
@@ -47,6 +48,26 @@ tests passed (60 in `:core:drivelog`, 65 in `:feature:recording`, 1 in `:android
 suppressions) and `verifyWeftDependencies` passed for all four modules.
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
 own button pairings and 1 token-summary info.
+
+## Overlay HUD (video + in-app)
+
+![Overlay HUD preview](docs/overlay-hud-preview.png)
+
+`:feature:overlay` draws the shared Compose Multiplatform telemetry HUD used both in-app (projected
+from `LocalWeftTheme`) and for headless 1080p video compositing: a 270° tachometer/speed arc
+(`RpmSpeedArcGauge`), accelerator and brake pedal bars (`PedalBarsGauge`), a rotating steering wheel
+(`SteeringWheelGauge`), a north-up mini route map (`MiniRouteMap`), and the transparent full-frame
+`DriveHudOverlay` composer.
+
+```bash
+./gradlew :feature:overlay:renderOverlay -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/hud.png --preview-time 36"
+./gradlew :feature:overlay:renderOverlay -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --out /tmp/hud.mov --start 36 --end 37"
+```
+
+The headless JVM renderer drives `ImageComposeScene` frame-by-frame and pipes raw straight-RGBA
+frames directly into `ffmpeg` (`prores_ks`, profile `4444`, `yuva444p10le`) so alpha transparency
+is preserved without writing intermediate PNGs; passing `--verify-pixels` runs a fast self-check
+confirming straight RGBA byte order and transparent alpha on the host before encoding.
 
 ## App icon
 

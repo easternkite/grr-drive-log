@@ -20,7 +20,7 @@ dependencyResolutionManagement {
 rootProject.name = "grr-drive-log"
 
 // Weft app layout: top-level core/<capability> and feature/<capability> modules.
-include(":androidApp", ":core:drivelog", ":feature:recording", ":feature:home")
+include(":androidApp", ":core:drivelog", ":feature:recording", ":feature:home", ":feature:overlay")
 
 includeBuild("build-logic") { name = "grr-build-logic" }
 

@@ -150,6 +150,81 @@ class DriveLogCodecTest {
             DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, throttlePct = 120.0)))
         }
         assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, throttle.reason)
+
+        val brake = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, brakePercent = 120.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, brake.reason)
+
+        val accelPedal = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, accelPedalPercent = -1.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, accelPedal.reason)
+
+        val steering = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, steeringAngleDeg = 721.0)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, steering.reason)
+    }
+
+    @Test
+    fun legacyV1JsonWithoutUdsFieldsDecodesWithNulls() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "session": {
+                "id": "20261202T063000-4f2a",
+                "startedAtMillis": 1796193000000,
+                "endedAtMillis": 1796193001000
+              },
+              "samples": [
+                {
+                  "t": 0,
+                  "lat": 37.5665,
+                  "lon": 126.978,
+                  "kph": 42.0,
+                  "brg": 183.5,
+                  "alt": 31.2,
+                  "acc": 4.0,
+                  "rpm": 1726.0,
+                  "okph": 41.0,
+                  "thr": 12.5,
+                  "clt": 83.0,
+                  "load": 30.0
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val decoded = DriveLogCodec.decode(legacyJson).samples.single()
+        assertEquals(1726.0, decoded.rpm)
+        assertEquals(30.0, decoded.engineLoadPct)
+        assertNull(decoded.steeringAngleDeg)
+        assertNull(decoded.brakePercent)
+        assertNull(decoded.accelPedalPercent)
+    }
+
+    @Test
+    fun udsFieldsRoundTripUnderShortKeys() {
+        val withUds = DriveSample(
+            offsetMillis = 0,
+            lat = 37.5,
+            lon = 127.0,
+            speedKph = 48.0,
+            steeringAngleDeg = -135.5,
+            brakePercent = 22.0,
+            accelPedalPercent = 41.5,
+        )
+        val text = DriveLogCodec.encode(log(withUds))
+        assertTrue(text.contains("\"str\":-135.5"))
+        assertTrue(text.contains("\"brk\":22.0"))
+        assertTrue(text.contains("\"apd\":41.5"))
+        assertEquals(withUds, DriveLogCodec.decode(text).samples.single())
+
+        assertTrue(ObdTelemetry().isEmpty)
+        assertTrue(!ObdTelemetry(steeringAngleDeg = 0.0).isEmpty)
+        assertTrue(!ObdTelemetry(brakePercent = 10.0).isEmpty)
+        assertTrue(!ObdTelemetry(accelPedalPercent = 5.0).isEmpty)
     }
 
     @Test

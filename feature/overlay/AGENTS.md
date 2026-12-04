@@ -1,0 +1,95 @@
+# :feature:overlay — reusable Compose HUD components
+
+## Role / responsibility
+
+This module owns the stateless Compose Multiplatform telemetry HUD components shared between the
+Android app and the JVM Desktop video overlay renderer: the steering wheel gauge, accelerator/brake
+pedal bars, 270° tachometer/speed arc, north-up mini route map, and full-frame `DriveHudOverlay`
+composer, along with pure-Kotlin telemetry formatters and aspect-preserving route projection.
+
+Because `run.thespot.weft:weft-core` (and the Montage design-system leaf) publishes no JVM target,
+this module exposes its own small token contract (`OverlayHudTheme` / `LocalOverlayHudTheme`) as a
+**projection** of the Weft / `DESIGN.md` semantic roles, never as a second design system. Desktop
+callers render with `OverlayHudDefaults.theme`, while Android callers project the active
+`LocalWeftTheme.current` onto the exact same contract via `OverlayHudTheme.fromWeft(...)`.
+
+The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-frame through
+`ImageComposeScene` into a single preview PNG or directly into an `ffmpeg` Apple ProRes 4444
+(`yuva444p10le`) pipe with preserved alpha and no intermediate PNG files.
+
+## Entry points and public surface
+
+- `OverlayHudTheme`, `OverlayHudColors`, `OverlayHudTypography`, `OverlayHudSpacing`,
+  `OverlayHudShapes`, `OverlayHudDefaults`, `LocalOverlayHudTheme`, and `ProvideOverlayHudTheme`
+  (`commonMain`) — token contract and single home for every literal colour, `Dp`, and text size in
+  the module.
+- `OverlayHudTheme.Companion.fromWeft(theme: WeftTheme)` (`androidMain`) — pure bridge mapping
+  `LocalWeftTheme.current` onto `OverlayHudTheme` without introducing a Compose dependency on the
+  design-system leaf.
+- `formatSpeedKph`, `formatRpm`, `formatSteeringDegrees`, `formatPercent`, `formatElapsed`
+  (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
+- `RoutePoint` and `normalizeRoute(samples, inset)` (`RouteProjection.kt`) — north-up,
+  `cos(meanLatitude)`-scaled route projection into `[0, 1] x [0, 1]`.
+- `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `MiniRouteMap`, `OverlayHudLayout`,
+  and `DriveHudOverlay` — stateless Compose Canvas / `BasicText` gauges consuming
+  `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
+- `OverlayRenderOptions`, `OVERLAY_RENDER_USAGE`, `parseOverlayRenderOptions`,
+  `OverlayRenderHelpRequestedException` (`jvmMain/.../overlay/render/OverlayRenderOptions.kt`) —
+  CLI option parser for the headless renderer.
+- `OverlayFrameRenderer` and `verifyPixelFormat()` (`jvmMain/.../overlay/render/OverlayFrameRenderer.kt`)
+  — reusable `ImageComposeScene` renderer producing straight RGBA_8888 frames and PNG previews plus
+  a headless RGBA/alpha self-check.
+- `ProResPipeEncoder` (`jvmMain/.../overlay/render/ProResPipeEncoder.kt`) — raw-RGBA pipe into
+  `ffmpeg` (`prores_ks`, profile `4444`, `yuva444p10le`).
+- `main(args)` (`jvmMain/.../overlay/render/OverlayRenderMain.kt`) — headless CLI invoked through
+  the `:feature:overlay:renderOverlay` Gradle task.
+
+## Dependencies and hierarchy
+
+This module applies `weft.kmp-library`, `weft.compose`, and `org.jetbrains.compose` and declares
+both Android and `jvm()` targets. In `commonMain`, it depends on `:core:drivelog` plus Compose
+`runtime`, `foundation`, `ui`, and `ui-tooling-preview` (compile-time only). In `androidMain`, it
+depends on `run.thespot.weft:weft-core` solely for the `WeftTheme` → `OverlayHudTheme` bridge;
+selecting and installing the design-system leaf remains `:androidApp`'s responsibility (so
+`feature/overlay/build.gradle.kts` sets `weft { requireDesignSystemForComposeUi = false }`). No module
+currently depends on `:feature:overlay` yet; both `:feature:home` / `:androidApp` (Android preview
+and live HUD) and the upcoming `jvmMain` video renderer will consume it. The parent map is
+[the repository AGENTS.md](../../AGENTS.md).
+
+## Rules
+
+- **Token projection, not a second design system:** `OverlayHudTheme` mirrors the Weft / `DESIGN.md`
+  roles for targets where `weft-core` is unavailable. Every literal colour, `Dp`, and `sp` value in
+  the module lives exclusively in `OverlayHudTheme.kt`; component files read only tokens from
+  `LocalOverlayHudTheme.current` and default constants on `OverlayHudDefaults`.
+- **No Material or design-system leaf imports:** Never depend on or import `run.thespot.montage`,
+  `androidx.compose.material*`, `org.jetbrains.compose.material*`, or MIUIX. Draw exclusively with
+  Compose `Canvas`/`DrawScope`, `foundation` layout primitives, and `BasicText`.
+- **Transparent background:** `DriveHudOverlay` must never paint a full-frame opaque background.
+  Only individual gauge cards paint translucent `surface` fills so video frames composite cleanly
+  over dashcam footage with transparent corners.
+- **Previews for every composable:** Every concrete `@Composable` carries a `@Preview @Composable`
+  wrapper at the bottom of its file with deterministic sample state and no
+  `WEFT_MISSING_COMPOSE_PREVIEW` suppression; `verifyWeftPlugins` enforces this.
+- **Cross-platform purity:** Keep `commonMain` free of Android APIs, clocks, and file I/O so both
+  Android and `jvm()` compile and host tests run cleanly on the JVM. Keep tracked content in
+  English.
+
+## Verification
+
+```bash
+./gradlew --no-daemon :feature:overlay:verifyWeftAgents \
+  :feature:overlay:verifyWeftPlugins :feature:overlay:verifyWeftDependencies \
+  :feature:overlay:compileAndroidMain :feature:overlay:compileKotlinJvm \
+  :feature:overlay:testAndroidHostTest :feature:overlay:jvmTest --console=plain
+
+./gradlew --no-daemon :feature:overlay:renderOverlay -PoverlayArgs="--verify-pixels"
+./gradlew --no-daemon :feature:overlay:renderOverlay -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-overlay-preview.png --preview-time 36"
+./gradlew --no-daemon :feature:overlay:renderOverlay -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --out /tmp/grr-overlay-1s.mov --start 36 --end 37 --fps 60"
+```
+
+`testAndroidHostTest` runs the 12 `commonTest` formatter and route-projection tests on Android and
+`jvmTest` runs all 23 JVM tests (including `OverlayFrameRendererTest` and `OverlayRenderOptionsTest`);
+`verifyWeftPlugins` verifies complete `@Preview` coverage across 13 files (`12 composable(s), 6
+preview(s)`, 0 missing, 0 suppressions), and `verifyWeftDependencies` enforces the Weft dependency
+policy (8 declared dependencies).
