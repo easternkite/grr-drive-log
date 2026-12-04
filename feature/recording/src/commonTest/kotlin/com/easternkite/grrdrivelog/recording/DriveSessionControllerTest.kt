@@ -348,8 +348,38 @@ class DriveSessionControllerTest {
     }
 
     @Test
-    fun failedProbeKeepsThePreviousReportAndRecordingActive() = runTest {
-        val obd = FakeObd()
+    fun disconnectingDuringAProbeStopsItWithoutRestartingPolling() = runTest {
+        val probeGate = CompletableDeferred<Unit>()
+        val obd = FakeObd(probeGate = probeGate)
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(selectedObdAdapterAddress = "66:1E:21:22:09:E0"),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+
+        fixture.controller.runUdsProbe()
+        runCurrent()
+        assertTrue(fixture.controller.state.value.udsProbe.running)
+
+        fixture.controller.disconnectObdAdapter()
+        runCurrent()
+
+        assertFalse(fixture.controller.state.value.udsProbe.running)
+        assertEquals(1, obd.disconnectCalls)
+        val callsAfterDisconnect = obd.pollCalls
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(callsAfterDisconnect, obd.pollCalls, "a released adapter must not be polled again")
+        fixture.clock.now += 120_000L
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun failedProbeKeepsThePreviousReportAndRecordingActive() = runTest {        val obd = FakeObd()
         val fixture = Fixture(
             backgroundScope,
             recorderSettings = settings.copy(selectedObdAdapterAddress = "66:1E:21:22:09:E0"),

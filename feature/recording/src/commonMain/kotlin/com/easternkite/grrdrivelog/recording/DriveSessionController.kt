@@ -81,6 +81,7 @@ public class DriveSessionController(
     private var obdScanJob: Job? = null
     private var obdPollJob: Job? = null
     private var udsProbeJob: Job? = null
+    private var resumePollingAfterProbe = false
     private var started = false
 
     /** Loads settings and stored sessions, then subscribes to the car link and recorder. */
@@ -117,6 +118,8 @@ public class DriveSessionController(
     /** Ends the active session now. */
     public suspend fun stopRecording(): FinishedSession? {
         cancelPendingStop()
+        // The probe owns the adapter link while it runs, and stopping releases that link.
+        cancelUdsProbe()
         stopObdPolling()
         val finished = recorder.stop()
         if (finished != null) livePresenter.onFinished(finished)
@@ -219,6 +222,7 @@ public class DriveSessionController(
 
     /** Persists the picked adapter and connects to it; clearing the pick closes the link. */
     public suspend fun selectObdAdapter(device: ObdAdapterDevice?) {
+        cancelUdsProbe()
         updateSettings { current ->
             current.copy(
                 selectedObdAdapterAddress = device?.id,
@@ -235,6 +239,7 @@ public class DriveSessionController(
     /** Opens the selected adapter, configures it, and reads one round so the user sees it works. */
     public suspend fun connectObdAdapter() {
         val source = obd ?: return
+        cancelUdsProbe()
         val address = mutableState.value.settings.selectedObdAdapterAddress?.takeIf { it.isNotBlank() }
         if (address == null) {
             mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
@@ -266,6 +271,7 @@ public class DriveSessionController(
 
     /** Closes the adapter link and stops polling, so another diagnostic app can take it. */
     public suspend fun disconnectObdAdapter() {
+        cancelUdsProbe()
         stopObdPolling()
         val source = obd ?: return
         runCatching { source.disconnect() }
@@ -287,6 +293,7 @@ public class DriveSessionController(
             val wasRecording = recorder.isRecording
             val previousProbe = mutableState.value.udsProbe
             var reportCreated = false
+            resumePollingAfterProbe = wasRecording
             stopObdPolling()
             try {
                 val address = mutableState.value.settings.selectedObdAdapterAddress
@@ -346,7 +353,8 @@ public class DriveSessionController(
                         else previousProbe.copy(running = false),
                     )
                 }
-                if (wasRecording && recorder.isRecording) startObdPolling()
+                if (resumePollingAfterProbe && recorder.isRecording) startObdPolling()
+                resumePollingAfterProbe = false
                 udsProbeJob = null
             }
         }
@@ -431,6 +439,18 @@ public class DriveSessionController(
     private fun stopObdPolling() {
         obdPollJob?.cancel()
         obdPollJob = null
+    }
+
+    /**
+     * Stops a running probe before the adapter link is opened, closed or released. The probe must not
+     * resume polling on its way out: every caller here is about to own the link itself.
+     */
+    private fun cancelUdsProbe() {
+        resumePollingAfterProbe = false
+        val job = udsProbeJob ?: return
+        udsProbeJob = null
+        job.cancel()
+        mutableState.update { it.copy(udsProbe = it.udsProbe.copy(running = false)) }
     }
 
     private fun cancelPendingStop() {

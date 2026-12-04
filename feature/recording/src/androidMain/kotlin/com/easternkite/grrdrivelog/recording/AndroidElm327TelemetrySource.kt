@@ -171,6 +171,11 @@ public class AndroidElm327TelemetrySource(
             val results = mutableListOf<UdsProbeResult>()
             var restoreWalkCompleted = false
             try {
+                // The controller cancels the poll job just before this call, and its last command can
+                // still be travelling back over BLE. Wait it out and drop it, so the first probe
+                // answer cannot be mistaken for the setup command's.
+                delay(PROBE_SETTLE_MILLIS)
+                discardPendingInput()
                 udsProbeSteps(queries).forEach { step ->
                     val query = step.query
                     if (query == null) {
@@ -199,6 +204,13 @@ public class AndroidElm327TelemetrySource(
                 }
                 restoreWalkCompleted = true
                 results
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // A dropped link used to leave the status at CONNECTED with a closed channel, so a
+                // retry skipped connect() and failed forever. Report the loss like a poll failure.
+                markLinkLost(error)
+                throw error
             } finally {
                 if (!restoreWalkCompleted) {
                     withContext(NonCancellable) {
@@ -433,6 +445,7 @@ public class AndroidElm327TelemetrySource(
         const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
         const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
         const val UDS_QUERY_TIMEOUT_MILLIS: Long = 1_200L
+        const val PROBE_SETTLE_MILLIS: Long = 400L
         const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
         const val MAX_11_BIT_CAN_ID: Long = 0x7FFL
         const val MAX_29_BIT_CAN_ID: Long = 0x1FFFFFFFL

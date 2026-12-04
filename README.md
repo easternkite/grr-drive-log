@@ -31,17 +31,17 @@ export JAVA_HOME=/workspace/.toolchains/jdk17
 export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
-./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, UDS probe, track math (57 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD, probe (64 tests)
+./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, UDS probe, track math (60 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD, probe (65 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
 `./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins
 :androidApp:verifyWeftDependencies --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0 failed
-(4m 4s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,819,904 bytes, sha256 `dd717059…2499095b`, `versionName 0.2.8`, `versionCode 10`), all 122 host
-tests passed (57 in `:core:drivelog`, 64 in `:feature:recording`, 1 in `:androidApp`),
+(4m 7s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,819,900 bytes, sha256 `3843118f…93ec5bd5`, `versionName 0.2.9`, `versionCode 11`), all 126 host
+tests passed (60 in `:core:drivelog`, 65 in `:feature:recording`, 1 in `:androidApp`),
 `:androidApp:lintDebug` reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins`
 (1 design-system install, 61 composables and 35 previews in `:feature:home`, no preview or wiring
 suppressions) and `verifyWeftDependencies` passed for all four modules.

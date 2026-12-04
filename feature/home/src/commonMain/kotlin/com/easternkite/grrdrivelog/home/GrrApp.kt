@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -201,10 +202,9 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         WeftText("최근 주행", role = WeftTextRole.Title, color = LocalWeftTheme.current.colors.onSurface)
                         Spacer(Modifier.weight(1f))
-                        WeftButton(
-                            text = "새로고침",
+                        InlineTextAction(
+                            label = "새로고침",
                             onClick = actions.onRefresh,
-                            variant = WeftButtonVariant.Text,
                         )
                     }
                 }
@@ -391,6 +391,41 @@ private fun Metric(label: String, value: String) {
     }
 }
 
+/**
+ * A compact inline text action that paints the `button-text` component of `DESIGN.md`.
+ *
+ * The Montage leaf draws `WeftButtonVariant.Text` through Montage's `WantedTouchArea`, whose inner
+ * layout measures its content with `fillMaxSize` against the container's maximum width, so inside a
+ * `Row` the button took the whole line and squeezed a `weight(1f)` sibling down to one character per
+ * line (v0.2.8). Until `run-spot/Weft` corrects the leaf, the app composes the documented component
+ * from theme tokens instead: the action wraps its label, so it keeps its intrinsic width and can sit
+ * at the end of a row.
+ */
+@Composable
+private fun InlineTextAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val theme = LocalWeftTheme.current
+    Box(
+        modifier = modifier
+            .clip(theme.shapes.small)
+            .background(theme.colors.surface)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(theme.spacing.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        WeftText(
+            label,
+            role = WeftTextRole.Label,
+            color = if (enabled) theme.colors.primary else theme.colors.onDisabled,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 private fun PrimaryButton(
     isRecording: Boolean,
@@ -514,10 +549,12 @@ private fun CarBluetoothSection(
             Spacer(Modifier.width(theme.spacing.sm))
             WeftText(
                 selectionLabel,
+                modifier = Modifier.weight(1f, fill = false),
                 role = WeftTextRole.Caption,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
             )
         }
         Spacer(Modifier.height(theme.spacing.xxs))
@@ -533,10 +570,9 @@ private fun CarBluetoothSection(
                 color = colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(theme.spacing.sm))
-            WeftButton(
-                text = "기기 선택",
+            InlineTextAction(
+                label = "기기 선택",
                 onClick = onOpenPicker,
-                variant = WeftButtonVariant.Text,
             )
         }
     }
@@ -567,10 +603,9 @@ private fun CarBluetoothPickerSheetContent(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(theme.spacing.sm))
-        WeftButton(
-            text = "닫기",
+        InlineTextAction(
+            label = "닫기",
             onClick = onDismiss,
-            variant = WeftButtonVariant.Text,
         )
     }
     Spacer(Modifier.height(theme.spacing.md))
@@ -583,10 +618,9 @@ private fun CarBluetoothPickerSheetContent(
                 color = colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(theme.spacing.sm))
-            WeftButton(
-                text = "권한 허용",
+            InlineTextAction(
+                label = "권한 허용",
                 onClick = actions.onRequestBluetoothPermission,
-                variant = WeftButtonVariant.Text,
             )
         }
     } else {
@@ -713,10 +747,12 @@ private fun ObdAdapterSection(
             Spacer(Modifier.width(theme.spacing.sm))
             WeftText(
                 selectionLabel,
+                modifier = Modifier.weight(1f, fill = false),
                 role = WeftTextRole.Caption,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
             )
         }
         Spacer(Modifier.height(theme.spacing.xxs))
@@ -730,10 +766,9 @@ private fun ObdAdapterSection(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(theme.spacing.sm))
-            WeftButton(
-                text = "어댑터 선택",
+            InlineTextAction(
+                label = "어댑터 선택",
                 onClick = onOpenPicker,
-                variant = WeftButtonVariant.Text,
             )
         }
         if (state.obd.isConnected || state.udsProbe.hasReport) {
@@ -771,20 +806,18 @@ private fun UdsProbeRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             if (connected) {
-                WeftButton(
-                    text = if (probe.running) "프로브 중…" else "UDS 프로브",
+                InlineTextAction(
+                    label = if (probe.running) "프로브 중…" else "UDS 프로브",
                     enabled = !probe.running,
                     onClick = onRun,
-                    variant = WeftButtonVariant.Text,
                 )
             }
             if (probe.hasReport) {
                 if (connected) Spacer(Modifier.width(theme.spacing.sm))
-                WeftButton(
-                    text = "프로브 결과 공유",
+                InlineTextAction(
+                    label = "프로브 결과 공유",
                     enabled = !probe.running,
                     onClick = onShare,
-                    variant = WeftButtonVariant.Text,
                 )
             }
         }
@@ -816,10 +849,9 @@ private fun ObdAdapterPickerSheetContent(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(theme.spacing.sm))
-        WeftButton(
-            text = "닫기",
+        InlineTextAction(
+            label = "닫기",
             onClick = onDismiss,
-            variant = WeftButtonVariant.Text,
         )
     }
     Spacer(Modifier.height(theme.spacing.md))
@@ -832,10 +864,9 @@ private fun ObdAdapterPickerSheetContent(
                 color = colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(theme.spacing.sm))
-            WeftButton(
-                text = "권한 허용",
+            InlineTextAction(
+                label = "권한 허용",
                 onClick = actions.onRequestBluetoothPermission,
-                variant = WeftButtonVariant.Text,
             )
         }
     } else {
@@ -843,17 +874,15 @@ private fun ObdAdapterPickerSheetContent(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WeftButton(
-                text = if (state.obdScanning) "검색 중…" else "주변 기기 검색",
+            InlineTextAction(
+                label = if (state.obdScanning) "검색 중…" else "주변 기기 검색",
                 onClick = actions.onRefreshObdAdapters,
-                variant = WeftButtonVariant.Text,
             )
             Spacer(Modifier.weight(1f))
             if (hasSelection) {
-                WeftButton(
-                    text = if (state.obd.isConnected) "연결 해제" else "연결",
+                InlineTextAction(
+                    label = if (state.obd.isConnected) "연결 해제" else "연결",
                     onClick = if (state.obd.isConnected) actions.onDisconnectObd else actions.onConnectObd,
-                    variant = WeftButtonVariant.Text,
                 )
             }
         }
@@ -1070,10 +1099,9 @@ internal fun SessionDetailScreen(
             WeftTopBar(
                 title = formatSessionDate(summary.startedAtMillis, offsetMillis),
                 navigationIcon = {
-                    WeftButton(
-                        text = "← 목록",
+                    InlineTextAction(
+                        label = "← 목록",
                         onClick = actions.onCloseSession,
-                        variant = WeftButtonVariant.Text,
                     )
                 },
                 actions = { TriggerBadge(summary.trigger) },
@@ -1139,10 +1167,9 @@ internal fun SessionDetailScreen(
         title = "기록을 삭제할까요?",
         text = "삭제한 기록은 복구할 수 없습니다.",
         dismissButton = {
-            WeftButton(
-                text = "취소",
+            InlineTextAction(
+                label = "취소",
                 onClick = { confirmDelete = false },
-                variant = WeftButtonVariant.Text,
             )
         },
         confirmButton = {
@@ -1636,6 +1663,33 @@ private fun MetricPreview() {
                     Metric("거리", "9.8 km")
                     Spacer(Modifier.width(LocalWeftTheme.current.spacing.xl))
                     Metric("지점", "1,120")
+                }
+            }
+        }
+    }
+}
+
+@Preview(name = "InlineTextAction · 텍스트 액션", showBackground = true, widthDp = 372)
+@Composable
+private fun InlineTextActionPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftText(
+                        "이 기기가 연결될 때만 자동 기록합니다",
+                        modifier = Modifier.weight(1f),
+                        role = WeftTextRole.Caption,
+                        color = LocalWeftTheme.current.colors.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
+                    InlineTextAction(label = "기기 선택", onClick = {})
+                }
+                Spacer(Modifier.height(LocalWeftTheme.current.spacing.sm))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    InlineTextAction(label = "UDS 프로브", onClick = {})
+                    Spacer(Modifier.width(LocalWeftTheme.current.spacing.sm))
+                    InlineTextAction(label = "프로브 결과 공유", onClick = {}, enabled = false)
                 }
             }
         }

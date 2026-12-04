@@ -191,7 +191,7 @@ components:
 
 # GRR Drive Log Design Spec
 
-Visual specification for `grr-drive-log` (`v0.2.8`), a Weft app on the `kmp-core-client-only` profile targeting Android in this iteration and styled exclusively through `:weft-designsystem:montage`.
+Visual specification for `grr-drive-log` (`v0.2.9`), a Weft app on the `kmp-core-client-only` profile targeting Android in this iteration and styled exclusively through `:weft-designsystem:montage`.
 
 ## Overview
 
@@ -308,7 +308,7 @@ All user-visible copy is Korean. Standard telemetry abbreviations and units (`GR
 
 ## Components
 
-Screens are composed exclusively from `:weft-core` primitives: `WeftScaffold`, `WeftTopBar`, `WeftSurface`, `WeftCard`, `WeftText`, `WeftButton` (`Primary`, `Secondary`, `Text`), `WeftSwitch`, `WeftDivider`, `WeftSnackbarHost(rememberWeftSnackbarState())`, `WeftBottomSheet`, and `WeftDialog`. In v0.2.8, `WeftBottomSheet` presents the car-Bluetooth and ELM327 adapter picker lists, and `WeftDialog` presents the blocking session-delete confirmation.
+Screens are composed exclusively from `:weft-core` primitives: `WeftScaffold`, `WeftTopBar`, `WeftSurface`, `WeftCard`, `WeftText`, `WeftButton` (`Primary`, `Secondary`, `Text`), `WeftSwitch`, `WeftDivider`, `WeftSnackbarHost(rememberWeftSnackbarState())`, `WeftBottomSheet`, and `WeftDialog`. In v0.2.9, `WeftBottomSheet` presents the car-Bluetooth and ELM327 adapter picker lists, and `WeftDialog` presents the blocking session-delete confirmation.
 
 - **Home screen (`HomeScreen`):** `WeftScaffold` with `WeftTopBar` (`GRR DRIVE LOG` title + `DeviceStatusBadge`), `HomeBottomBar` in `bottomBar`, `WeftSnackbarHost` in `snackbarHost`, and one root `LazyColumn` rendering `RecordingCard`, `SettingsCard`, the `최근 주행` header with `새로고침` text button, and `EmptySessions` or `SessionRow` cards. Handles four core states: standby, recording, auto-stop grace (`차량 연결이 끊겨 잠시 후 자동 종료합니다`), and first run without permissions (`위치 권한 필요` with empty session list).
 - **`RecordingCard`:** `WeftSurface` (`rounded.large`, `spacing.lg` padding; `surfaceVariant` in standby, `primary` at 12% alpha while recording). Displays `PulsingDot` (`error` dot) + `RECORDING` (`primary`) or `STANDBY` (`onSurfaceVariant`), `GpsBadge`, live speed in `WeftTextRole.Display` (`onSurface` when recording, `onDisabled` in standby) beside `km/h` (`Caption`), three `Metric` blocks (`시간`, `거리`, `지점` — `Caption` in `onSurfaceVariant` over `Title` in `onSurface`), an optional `WeftDivider` + `ObdTelemetryRow` (`RPM`, `스로틀`, `냉각수`), and conditional `Caption` status lines (auto-stop grace in `primary`, non-live GPS message and discard reason in `onSurfaceVariant`).

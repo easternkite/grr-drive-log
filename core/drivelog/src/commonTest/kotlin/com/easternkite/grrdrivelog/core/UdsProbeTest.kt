@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -35,28 +36,40 @@ class UdsProbeTest {
         val steps = udsProbeSteps()
         val commands = steps.map(UdsProbeStep::command)
 
-        assertEquals("ATH1", commands.first())
-        assertEquals("ATSH 7DF", commands[1])
-        assertEquals("ATCRA", commands[2])
+        assertEquals(listOf("ATH1", "ATS1", "ATSH 7DF", "ATAR"), commands.take(4))
         assertEquals(UdsProbePlan.queries, steps.mapNotNull(UdsProbeStep::query))
         UdsProbePlan.searchedHeaders.drop(1).forEach { header ->
             val firstQueryIndex = steps.indexOfFirst { it.query?.header == header }
             val switchIndex = commands.indexOf("ATSH $header")
             assertTrue(switchIndex in 0 until firstQueryIndex)
-            assertEquals("ATCRA", commands[switchIndex + 1])
+            val responder = assertNotNull(UdsProbeProtocol.responderHeader(header))
+            assertEquals("ATCRA $responder", commands[switchIndex + 1])
         }
         assertEquals(
-            listOf("ATSH 7DF", "ATCRA", "ATAR", "ATH0"),
-            commands.takeLast(4),
+            listOf("ATSH 7DF", "ATCRA", "ATAR", "ATH0", "ATS0"),
+            commands.takeLast(5),
         )
         // One pinned header at the start of the walk and the restoration at the end.
         assertEquals(2, commands.count { it == "ATSH 7DF" })
-        val expectedStepCount = 3 + UdsProbePlan.queries.size +
+        val expectedStepCount = 4 + UdsProbePlan.queries.size +
             (UdsProbePlan.searchedHeaders.size - 1) * 2 + UdsProbeProtocol.restoreCommands.size
         assertEquals(expectedStepCount, steps.size)
         assertTrue(steps.all { step ->
             (step.query == null) == step.command.startsWith("AT")
         })
+    }
+
+    @Test
+    fun receiveFiltersFollowTheResponderOfEachPhysicalHeader() {
+        assertEquals("7CE", UdsProbeProtocol.responderHeader("7C6"))
+        assertEquals("7D9", UdsProbeProtocol.responderHeader("7D1"))
+        assertEquals("7D8", UdsProbeProtocol.responderHeader("7D0"))
+        assertEquals("7BB", UdsProbeProtocol.responderHeader("7B3"))
+        assertEquals("7B8", UdsProbeProtocol.responderHeader("7B0"))
+        assertEquals("7E8", UdsProbeProtocol.responderHeader("7E0"))
+        assertNull(UdsProbeProtocol.responderHeader("7DF"))
+        assertNull(UdsProbeProtocol.responderHeader("7C"))
+        assertEquals("ATCRA 7E8", UdsProbeProtocol.receiveFilterCommand("7E8"))
     }
 
     @Test
@@ -108,6 +121,27 @@ class UdsProbeTest {
 
         assertTrue(answer.isPositive)
         assertNull(answer.respondentHeader)
+    }
+
+    @Test
+    fun parsesASpacelessAnswerFromTheNormalPollingFormat() {
+        // `ATS0`, which normal polling leaves set, prints the header and every byte without spaces.
+        val answer = UdsProbeProtocol.answer("7E8064100BE3EB813", "0100")
+
+        assertTrue(answer.isPositive)
+        assertEquals("7E8", answer.respondentHeader)
+        val negative = UdsProbeProtocol.answer("7CE037F2231", "22F400")
+        assertFalse(negative.isPositive)
+        assertEquals("7CE", negative.respondentHeader)
+        assertEquals(0x31, negative.negativeResponseCode)
+    }
+
+    @Test
+    fun ignoresFlowControlFrames() {
+        val answer = UdsProbeProtocol.answer("7E8 30 00 00", "22F40C")
+
+        assertFalse(answer.isPositive)
+        assertNull(answer.negativeResponseCode)
     }
 
     @Test

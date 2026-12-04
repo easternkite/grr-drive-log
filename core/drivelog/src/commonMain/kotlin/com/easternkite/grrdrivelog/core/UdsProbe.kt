@@ -74,7 +74,19 @@ public object UdsProbeProtocol {
     /** Restores header-free answers expected by normal polling. */
     public const val HEADERS_OFF_COMMAND: String = "ATH0"
 
-    /** Clears the receive-address filter so answers from any ECU address are visible. */
+    /**
+     * Turns spaces between answer bytes back on. Normal polling runs `ATS0`, and a spaceless answer
+     * has no token boundary between the CAN header and the ISO-TP bytes.
+     */
+    public const val SPACES_ON_COMMAND: String = "ATS1"
+
+    /** Spaces-off state `Elm327Protocol.initCommands` leaves the adapter in. */
+    public const val SPACES_OFF_COMMAND: String = "ATS0"
+
+    /**
+     * Clears the receive-address filter. The argument-less form restores the adapter's default
+     * range (`7E8`-`7EF` with header `7DF`), which is what normal polling needs.
+     */
     public const val CLEAR_RECEIVE_FILTER_COMMAND: String = "ATCRA"
 
     /** Returns receive-address matching to automatic mode. */
@@ -86,12 +98,32 @@ public object UdsProbeProtocol {
     /** Builds the ELM327 command that selects a CAN transmit header. */
     public fun headerSwitchCommand(header: String): String = "ATSH $header"
 
-    /** Commands that restore the header and receive-filter state used by the standard poller. */
+    /**
+     * Builds the ELM327 command that listens only to [responder] while [header] is transmitted.
+     *
+     * A physical request to `7C6` is answered from `7CE`, and `ATCRA` filters in the adapter, so a
+     * wrong or default filter would drop the answer before the app ever sees it.
+     */
+    public fun receiveFilterCommand(responder: String): String = "$CLEAR_RECEIVE_FILTER_COMMAND $responder"
+
+    /**
+     * Response address of a physical 11-bit request header (ISO 15765-4: request + 8), or `null`
+     * when [header] is the functional broadcast header or not a three-digit CAN id.
+     */
+    public fun responderHeader(header: String): String? {
+        if (header == UdsProbePlan.STANDARD_HEADER) return null
+        if (header.length != 3 || header.any { !it.isHexDigit() }) return null
+        val id = header.toIntOrNull(16) ?: return null
+        return (id + 8).toString(16).uppercase().padStart(3, '0')
+    }
+
+    /** Commands that restore the header, filter and formatting used by the standard poller. */
     public val restoreCommands: List<String> = listOf(
         headerSwitchCommand(RESTORE_HEADER),
         CLEAR_RECEIVE_FILTER_COMMAND,
         AUTO_RECEIVE_ADDRESS_COMMAND,
         HEADERS_OFF_COMMAND,
+        SPACES_OFF_COMMAND,
     )
 
     /** Returns the positive response service for a supported request mode, or `null`. */
@@ -136,13 +168,28 @@ public object UdsProbeProtocol {
     }
 
     private fun parseLine(line: String): ParsedLine? {
-        val tokens = line.trim().split(WHITESPACE).filter(String::isNotEmpty)
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val tokens = trimmed.split(WHITESPACE).filter(String::isNotEmpty)
         if (tokens.isEmpty()) return null
-        val hasHeader = tokens.size > 1 && tokens.first().let { token ->
-            token.length in HEADER_LENGTHS && token.all { it.isHexDigit() }
+
+        // `ATS0` (the state normal polling leaves behind) prints a spaceless line such as
+        // `7E8064100BE3EB813`. Split the three-digit CAN header off before decoding the bytes.
+        val compact = tokens.singleOrNull()
+        val header: String?
+        val payloadTokens: List<String>
+        if (compact != null && compact.length > HEADER_LENGTHS.min() && compact.length % 2 == 1 &&
+            compact.take(COMPACT_HEADER_LENGTH).all { it.isHexDigit() }
+        ) {
+            header = compact.take(COMPACT_HEADER_LENGTH).uppercase()
+            payloadTokens = listOf(compact.drop(COMPACT_HEADER_LENGTH))
+        } else {
+            val hasHeader = tokens.size > 1 && tokens.first().let { token ->
+                token.length in HEADER_LENGTHS && token.all { it.isHexDigit() }
+            }
+            header = if (hasHeader) tokens.first().uppercase() else null
+            payloadTokens = if (hasHeader) tokens.drop(1) else tokens
         }
-        val header = if (hasHeader) tokens.first().uppercase() else null
-        val payloadTokens = if (hasHeader) tokens.drop(1) else tokens
         val bytes = payloadTokens.mapNotNull(::parseHexBytes).flatten()
         if (bytes.isEmpty()) return null
 
@@ -151,8 +198,8 @@ public object UdsProbeProtocol {
         val serviceIndex = when (pciType) {
             0 -> 1
             1 -> 2
-            2 -> return null
-            3 -> 1
+            // Consecutive and flow-control frames carry no service byte of their own.
+            2, 3 -> return null
             else -> 0
         }
         val service = bytes.getOrNull(serviceIndex) ?: return null
@@ -186,6 +233,7 @@ public object UdsProbeProtocol {
 
     private val WHITESPACE: Regex = Regex("\\s+")
     private val HEADER_LENGTHS: Set<Int> = setOf(3, 8)
+    private const val COMPACT_HEADER_LENGTH: Int = 3
     private const val NEGATIVE_RESPONSE_SERVICE: Int = 0x7F
 }
 
@@ -268,15 +316,26 @@ public data class UdsProbeStep(
 /** Expands a plan into the exact command order the adapter sees. */
 public fun udsProbeSteps(queries: List<UdsProbeQuery> = UdsProbePlan.queries): List<UdsProbeStep> = buildList {
     add(UdsProbeStep(UdsProbeProtocol.HEADERS_ON_COMMAND))
+    // Spaced answers are what the parser reads and what a three-digit header needs.
+    add(UdsProbeStep(UdsProbeProtocol.SPACES_ON_COMMAND))
     // Pin the transmit header before the first query so the walk does not depend on what the adapter
     // was left with; the same command also restores it at the end.
     add(UdsProbeStep(UdsProbeProtocol.headerSwitchCommand(UdsProbePlan.STANDARD_HEADER)))
-    add(UdsProbeStep(UdsProbeProtocol.CLEAR_RECEIVE_FILTER_COMMAND))
+    // Functional `7DF` requests are answered from `7E8` and up, which auto addressing covers.
+    add(UdsProbeStep(UdsProbeProtocol.AUTO_RECEIVE_ADDRESS_COMMAND))
     var previousHeader = UdsProbePlan.STANDARD_HEADER
     queries.forEach { query ->
         if (query.header != previousHeader) {
             add(UdsProbeStep(UdsProbeProtocol.headerSwitchCommand(query.header)))
-            add(UdsProbeStep(UdsProbeProtocol.CLEAR_RECEIVE_FILTER_COMMAND))
+            // A physical request is answered from request + 8; the adapter's default filter would
+            // drop that frame before the app could see it.
+            add(
+                UdsProbeStep(
+                    UdsProbeProtocol.responderHeader(query.header)
+                        ?.let(UdsProbeProtocol::receiveFilterCommand)
+                        ?: UdsProbeProtocol.AUTO_RECEIVE_ADDRESS_COMMAND,
+                ),
+            )
             previousHeader = query.header
         }
         add(UdsProbeStep(query.command, query))
