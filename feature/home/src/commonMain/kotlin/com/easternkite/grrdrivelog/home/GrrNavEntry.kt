@@ -17,8 +17,11 @@ public class GrrNavEntry(
     private val store: DriveLogStore,
     private val navigator: WeftNavController,
 ) : WeftNavEntry {
-    override val routes: List<WeftNavRoute<out NavKey>> =
-        listOf(weftNavRoute<HomeRoute>(), weftNavRoute<SessionDetailRoute>())
+    override val routes: List<WeftNavRoute<out NavKey>> = listOf(
+        weftNavRoute<HomeRoute>(),
+        weftNavRoute<SessionDetailRoute>(),
+        weftNavRoute<TelemetrySimulatorRoute>(),
+    )
 
     override fun install(scope: EntryProviderScope<NavKey>): Unit {
         scope.grrEntry(controller = controller, store = store, navigator = navigator)

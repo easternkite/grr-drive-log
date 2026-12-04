@@ -66,9 +66,10 @@ public class OverlayTimelineSampler(
      * Returns the interpolated car state at [tMs].
      *
      * Out-of-range timestamps are clamped into `[startMs, endMs]` so scrubbing past either edge
-     * holds the boundary sample rather than throwing. Spans wider than [holdGapMillis] hold the
-     * earlier sample with `speedKph = 0.0` and `held = true` so the marker does not slide across a
-     * tunnel or GPS outage.
+     * holds the boundary sample rather than throwing. Speed prefers ECU [DriveSample.obdSpeedKph]
+     * over GPS [DriveSample.speedKph]. Spans wider than [holdGapMillis] hold the earlier sample
+     * with `held = true` and `speedKph = current.obdSpeedKph ?: 0.0` so the marker does not slide
+     * across a tunnel or GPS outage while keeping live ECU speed when available.
      */
     public fun sampleAt(tMs: Long): InterpolatedTelemetryFrame {
         if (isEmpty) return ZERO_FRAME
@@ -80,16 +81,16 @@ public class OverlayTimelineSampler(
         val next = slice.getOrNull(index + 1)
 
         if (next == null || clamped < current.offsetMillis) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = current.speedKph ?: 0.0, held = false)
+            return heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
         }
 
         val span = next.offsetMillis - current.offsetMillis
         if (span <= 0L) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = current.speedKph ?: 0.0, held = false)
+            return heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
         }
 
         if (span > holdGapMillis) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = 0.0, held = true)
+            return heldFrame(clamped, elapsed, index, current, speedKph = current.obdSpeedKph ?: 0.0, held = true)
         }
 
         val ratio = ((clamped - current.offsetMillis).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
@@ -99,7 +100,7 @@ public class OverlayTimelineSampler(
             elapsedMs = elapsed,
             lat = lerp(current.lat, next.lat, ratio),
             lon = lerpLongitude(current.lon, next.lon, ratio),
-            speedKph = lerpNullable(current.speedKph, next.speedKph, ratio) ?: 0.0,
+            speedKph = lerpNullable(current.effectiveSpeedKphOrNull(), next.effectiveSpeedKphOrNull(), ratio) ?: 0.0,
             headingDegrees = lerpNullableAngle(bearings[index], bearings[index + 1], ratio),
             rpm = lerpNullable(current.rpm, next.rpm, ratio),
             throttlePercent = lerpNullable(current.throttlePct, next.throttlePct, ratio),
@@ -224,6 +225,10 @@ public class OverlayTimelineSampler(
         }
     }
 }
+
+private fun DriveSample.effectiveSpeedKphOrNull(): Double? = obdSpeedKph ?: speedKph
+
+private fun DriveSample.effectiveSpeedKph(): Double = effectiveSpeedKphOrNull() ?: 0.0
 
 private fun lerp(a: Double, b: Double, ratio: Double): Double = a + (b - a) * ratio
 

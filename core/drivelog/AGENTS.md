@@ -30,18 +30,25 @@ contract between the app and the overlay rather than an internal detail of the U
   `?`, `7F` negative responses) and decodes the standard PIDs; `Elm327ResponseFramer` buffers the
   chunks a BLE notification delivers. Both are pure Kotlin so the framing rules are host-tested;
   the Bluetooth transport lives in `:feature:recording`'s `androidMain`.
-- `UdsProbePlan` is the fixed read-only query walk (41 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
-  `7B3`, `7B0`, `7E0`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
+- `UdsProbePlan` is the fixed read-only query walk (46 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
+  `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then
   `ATSH 7DF`/`ATCRA`/`ATAR`/`ATH0`). `UdsProbeProtocol.answer(...)` reads a headered answer
   (ISO-TP PCI byte, positive service, `7F` negative code, respondent header) without decoding ECU
-  payloads, and `UdsProbeReportCodec` encodes the shareable `uds-probe-YYYYMMDDTHHMMSS.json` payload.
-- `UdsDiffProbePlan` is the short two-pass walk (11 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`)
+  payloads, `UdsProbeProtocol.payloadBytes(...)` extracts framing-agnostic positive payload bytes for
+  both `ATH0`/`ATS0` live polling and `ATH1`/`ATS1` probe answers, and `UdsProbeReportCodec` encodes
+  the shareable `uds-probe-YYYYMMDDTHHMMSS.json` payload.
+- `HyundaiUdsTelemetry` decodes the verified Grandeur IG live UDS and pedal responses (`7D4`/`7DC`
+  `220101` steering angle, `7A0`/`7A8` `22B008` brake switch bit `0x10`, `7E0`/`7E8` `014A`
+  accelerator pedal raw/normalized %) on top of `UdsProbeProtocol.payloadBytes(...)`.
+- `UdsDiffProbePlan` is the short two-pass walk (16 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`, `7E1`)
   that the in-car comparison scan runs twice; `UdsProbeProtocol.positiveResponsePayload(...)` reads
   one answer's value bytes (identifier bytes included, consecutive ISO-TP frames joined) and
   `UdsDiff.compare(...)` aligns two passes by `(header, command)` into `UdsDiffEntry`/`UdsByteChange`.
   `UdsDiffReport`/`UdsDiffReportCodec` carry both raw passes plus the changes as
   `uds-diff-YYYYMMDDTHHMMSS.json`.
+- `OverlayTimelineSampler` interpolates 1 Hz logs into smooth overlay frames, preferring ECU
+  `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames.
 
 ## Dependencies and hierarchy
 

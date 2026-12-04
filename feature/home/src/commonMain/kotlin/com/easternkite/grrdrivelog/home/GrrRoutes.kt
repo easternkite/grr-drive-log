@@ -10,3 +10,7 @@ public data object HomeRoute : NavKey
 /** Route for a stored session detail screen. */
 @Serializable
 public data class SessionDetailRoute(public val sessionId: String) : NavKey
+
+/** Route for the HUD overlay and virtual exhaust simulator screen. */
+@Serializable
+public data object TelemetrySimulatorRoute : NavKey

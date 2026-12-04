@@ -69,10 +69,15 @@ public object UdsProbePlan {
         UdsProbeQuery("7E0", "22F40C", "engine identifier F40C"),
         UdsProbeQuery("7E0", "22F40D", "engine identifier F40D"),
         UdsProbeQuery("7E0", "22F449", "engine identifier F449"),
+        UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
+        UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
+        UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
+        UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
+        UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )
 
     /** Headers the plan searches, in the order it searches them. */
-    public val searchedHeaders: List<String> = listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0")
+    public val searchedHeaders: List<String> = listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0", "7E1")
 }
 
 /**
@@ -98,10 +103,15 @@ public object UdsDiffProbePlan {
         UdsProbeQuery("7D4", "22F010", "EPS identifier F010"),
         UdsProbeQuery("7A0", "22B008", "MDPS identifier B008"),
         UdsProbeQuery("730", "22F010", "transmission identifier F010"),
+        UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
+        UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
+        UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
+        UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
+        UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )
 
     /** Headers the scan searches, in the order it searches them. */
-    public val searchedHeaders: List<String> = listOf("7DF", "7D1", "7D4", "7A0", "730")
+    public val searchedHeaders: List<String> = listOf("7DF", "7D1", "7D4", "7A0", "730", "7E1")
 
     /**
      * Answer budget for one query of the scan. A controller on a live bus answers in tens of
@@ -250,6 +260,116 @@ public object UdsProbeProtocol {
         if (assembled.firstOrNull() != expectedService) return null
         if (assembled.drop(1).take(expectedData.size) != expectedData) return null
         return assembled.drop(1)
+    }
+
+    /**
+     * Data bytes of the first positive answer to [command], when the adapter's header and
+     * ISO-TP formatting are unknown. Works for ATH0/ATS0 polling and ATH1/ATS1 probe framing.
+     */
+    public fun payloadBytes(rawResponse: String, command: String): List<Int>? {
+        val expectedService = expectedPositiveService(command) ?: return null
+        val requestBytes = parseHexBytes(command) ?: return null
+        val expectedPrefix = listOf(expectedService) + requestBytes.drop(1)
+
+        val assembled = ArrayList<Int>()
+        var mode = PayloadFrameMode.NONE
+        var activeHeader: String? = null
+
+        for (line in Elm327Protocol.payloadLines(rawResponse, command)) {
+            val indexedBytes = parseElmIndexedLine(line)
+            if (indexedBytes != null) {
+                if (mode == PayloadFrameMode.NONE) {
+                    if (indexedBytes.startsWithBytes(expectedPrefix)) {
+                        assembled += indexedBytes
+                        mode = PayloadFrameMode.ELM_INDEXED
+                    }
+                } else if (mode == PayloadFrameMode.ELM_INDEXED) {
+                    assembled += indexedBytes
+                }
+                continue
+            }
+
+            val frame = parseStrictFrame(line) ?: continue
+            val bytes = frame.bytes
+            if (mode == PayloadFrameMode.NONE) {
+                val pciType = bytes[0] ushr 4
+                when {
+                    // Headerless / PCI-free response (`ATH0` single frame or pre-assembled line).
+                    bytes.startsWithBytes(expectedPrefix) -> {
+                        assembled += bytes
+                        mode = PayloadFrameMode.SINGLE
+                        break
+                    }
+                    // ISO-TP first frame: 2-byte PCI (`1x yy`) before the positive service byte.
+                    pciType == 1 && bytes.drop(2).startsWithBytes(expectedPrefix) -> {
+                        assembled += bytes.drop(2)
+                        mode = PayloadFrameMode.ISO_TP_MULTI
+                        activeHeader = frame.header
+                    }
+                    // ISO-TP single frame (`0x`) or generic 1-byte PCI prefix before the service.
+                    bytes.drop(1).startsWithBytes(expectedPrefix) -> {
+                        assembled += bytes.drop(1)
+                        mode = PayloadFrameMode.SINGLE
+                        break
+                    }
+                }
+            } else if (mode == PayloadFrameMode.ISO_TP_MULTI) {
+                val pciType = bytes[0] ushr 4
+                val headerMatches = activeHeader == null || frame.header == null || frame.header == activeHeader
+                if (pciType == 2 && headerMatches) {
+                    assembled += bytes.drop(1)
+                }
+            }
+        }
+
+        if (mode == PayloadFrameMode.NONE) return null
+        return assembled.drop(1)
+    }
+
+    private enum class PayloadFrameMode { NONE, SINGLE, ISO_TP_MULTI, ELM_INDEXED }
+
+    private fun List<Int>.startsWithBytes(prefix: List<Int>): Boolean =
+        size >= prefix.size && prefix.indices.all { index -> this[index] == prefix[index] }
+
+    /** Parses an ELM327 `ATH0` multi-frame line such as `0:620101...` or `1: 19 00 00...`. */
+    private fun parseElmIndexedLine(line: String): List<Int>? {
+        val colonIndex = line.indexOf(':')
+        if (colonIndex !in 1..2) return null
+        val prefix = line.substring(0, colonIndex)
+        if (prefix.any { !it.isHexDigit() }) return null
+        val compact = line.substring(colonIndex + 1).replace(WHITESPACE, "")
+        return parseHexBytes(compact)
+    }
+
+    /** Like [parseFrame], but rejects lines containing any non-hex payload token. */
+    private fun parseStrictFrame(line: String): Frame? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val tokens = trimmed.split(WHITESPACE).filter(String::isNotEmpty)
+        if (tokens.isEmpty()) return null
+
+        val compact = tokens.singleOrNull()
+        val header: String?
+        val payloadTokens: List<String>
+        if (compact != null && compact.length > HEADER_LENGTHS.min() && compact.length % 2 == 1 &&
+            compact.take(COMPACT_HEADER_LENGTH).all { it.isHexDigit() }
+        ) {
+            header = compact.take(COMPACT_HEADER_LENGTH).uppercase()
+            payloadTokens = listOf(compact.drop(COMPACT_HEADER_LENGTH))
+        } else {
+            val hasHeader = tokens.size > 1 && tokens.first().let { token ->
+                token.length in HEADER_LENGTHS && token.all { it.isHexDigit() }
+            }
+            header = if (hasHeader) tokens.first().uppercase() else null
+            payloadTokens = if (hasHeader) tokens.drop(1) else tokens
+        }
+        val bytes = ArrayList<Int>()
+        for (token in payloadTokens) {
+            val parsed = parseHexBytes(token) ?: return null
+            bytes += parsed
+        }
+        if (bytes.isEmpty()) return null
+        return Frame(header, bytes)
     }
 
     private fun parseLine(line: String): ParsedLine? {

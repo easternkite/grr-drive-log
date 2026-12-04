@@ -224,6 +224,7 @@ class DriveLogCodecTest {
         assertTrue(ObdTelemetry().isEmpty)
         assertTrue(!ObdTelemetry(steeringAngleDeg = 0.0).isEmpty)
         assertTrue(!ObdTelemetry(brakePercent = 10.0).isEmpty)
+        assertTrue(!ObdTelemetry(brakePressed = true).isEmpty)
         assertTrue(!ObdTelemetry(accelPedalPercent = 5.0).isEmpty)
     }
 

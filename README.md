@@ -64,9 +64,9 @@ selectable in the `엔진 선택` bottom sheet (`BMW M52B28 직렬 6기통`, `6.
 
 The settings card carries two OBD actions next to the read-only probe:
 
-- `UDS 프로브` — the full plan, 41 read-only queries over `7DF`/`7C6`/`7D1`/`7D4`/`7D0`/`7B3`/`7B0`/`7E0`.
-- `기준(정지) 찍기` → `조작(핸들·페달) 찍기` — the short `UdsDiffProbePlan` (11 queries over
-  `7DF`/`7D1`/`7D4`/`7A0`/`730`) run twice, once parked and once with the wheel, brake and accelerator
+- `UDS 프로브` — the full plan, 46 read-only queries over `7DF`/`7C6`/`7D1`/`7D4`/`7D0`/`7B3`/`7B0`/`7E0`/`7E1`.
+- `기준(정지) 찍기` → `조작(핸들·페달) 찍기` — the short `UdsDiffProbePlan` (16 queries over
+  `7DF`/`7D1`/`7D4`/`7A0`/`730`/`7E1`) run twice, once parked and once with the wheel, brake and accelerator
   held; `UdsDiff.compare` reports every payload byte that moved and `비교 결과 공유` hands over
   `uds-diff-YYYYMMDDTHHMMSS.json` with the byte changes plus both raw passes.
 
@@ -119,9 +119,11 @@ background, foreground and monochrome layers as well as the legacy square and ro
   moving but adds no point and no distance, so a parked hour is a straight line, not a zigzag. A fix
   that implies a jump faster than 300 km/h from the last kept one is still treated as a spike, and gaps
   longer than 30 s (a tunnel) are kept without a spike check.
-- **Automatic trigger** — a car Bluetooth link starts a session; a disconnect schedules a stop after a
-  45 s grace period, and reconnecting inside that window cancels it. Sessions shorter than 90 s or
-  500 m are discarded as false triggers (manual sessions are always kept).
+- **Automatic trigger & ignition-off stop** — a car Bluetooth link starts a session; a disconnect
+  schedules a stop after a 45 s grace period, and reconnecting inside that window cancels it. When
+  the engine that was running goes quiet (zero or absent OBD-II RPM for 45 s) while the head-unit
+  Bluetooth stays awake in ACC standby, `IgnitionStopPolicy` ends the session automatically. Sessions
+  shorter than 90 s or 500 m are discarded as false triggers (manual sessions are always kept).
 - **Car link detection** — classic `HEADSET`/`A2DP` profile broadcasts plus a profile-proxy query for
   the case where the app opens already connected, with `weft-bluetooth` as a second source: a BLE
   sighting of a device whose name starts with `GRANDEUR` marks the car present, and 45 s without a
@@ -129,14 +131,19 @@ background, foreground and monochrome layers as well as the legacy square and ro
 - **Background recording** — `DriveSessionService` holds the `location` foreground-service type and an
   ongoing notification with a stop action. `CarLinkReceiver` is manifest-declared so a Bluetooth
   broadcast can start the session with no screen open.
-- **OBD-II telemetry** — an ELM327-style BLE adapter (vendor service `0xFFF0`, notify `0xFFF1`,
-  write `0xFFF2`) is reset and configured on connect (`ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`,
-  `ATSP6`, with `ATSP0` as the fallback), then polled for `010C` RPM, `010D` speed, `0111` throttle,
-  `0105` coolant and `0104` engine load. The settings card scans for nearby BLE peripherals — every
-  device is listed and the ones advertising the `0xFFF0` service are marked `OBD` — and the picked
-  adapter is persisted by address. Polling runs only while a session records and stops when the
-  session ends, which hands the adapter back to other diagnostic apps. A slow, absent or failing
-  adapter never ends a recording; its reading is simply left out of the sample.
+- **OBD-II & live UDS telemetry** — an ELM327-style BLE adapter (vendor service `0xFFF0`, notify
+  `0xFFF1`, write `0xFFF2`) is reset and configured on connect (`ATZ`, `ATE0`, `ATL0`, `ATS0`,
+  `ATH0`, `ATSP6`, with `ATSP0` as the fallback), then polled for standard PIDs (`010C` RPM, `010D`
+  speed, `0111` throttle, `0104` engine load every round; `0105` coolant every 10 rounds) followed by
+  verified Grandeur IG live UDS chassis queries (`7E0` `014A` accelerator pedal, `7D4` `220101`
+  steering angle, `7A0` `22B008` brake switch). The settings card scans for nearby BLE peripherals —
+  every device is listed and the ones advertising the `0xFFF0` service are marked `OBD` — and the
+  picked adapter is persisted by address and reconnected automatically (with 5 s / 10 s / 15 s
+  backoff) whenever the app is foregrounded, the car is linked, or a session records, unless the user
+  explicitly disconnected it. Stopping a session disconnects the adapter so another diagnostic app
+  can take it. A slow, absent or failing adapter never ends a recording; its reading is simply left
+  out of the sample. The overlay timeline sampler prefers ECU `obdSpeedKph` over GPS `speedKph`
+  across interpolation and tunnel hold frames.
 - **Sessions** — the home screen shows a live recording card (speed, elapsed time, distance, fix
   count), the session list with distance and top speed, and a detail screen with a north-up route
   preview, statistics, JSON export through the share sheet, and delete.
@@ -145,6 +152,10 @@ background, foreground and monochrome layers as well as the legacy square and ro
   presets (`BMW M52B28 직렬 6기통`, `6.2L 머슬 V8`, `혼다 B18C5 VTEC`, `스바루 EJ25 박서`), plus a
   4 s `1,500 → 5,500` RPM `테스트 사운드` sweep that runs without an adapter. Audio failures degrade
   gracefully and never interrupt a recording.
+- **HUD simulator** — accessible from `HUD 시뮬레이터` in the settings card, renders the full-scale
+  `:feature:overlay` `DriveHudOverlay` scaled to screen width and auditions all four virtual exhaust
+  presets against either a looping Seoul riverside mock drive (`Mock 주행 재생`) or five manual
+  sliders (`엔진 RPM`, `속도`, `엑셀`, `브레이크`, `핸들 조향각`) without connecting to a car.
 - **Read-only UDS probe** — while an ELM327 adapter is connected, the settings card offers `UDS
   프로브`. It turns CAN headers on (`ATH1`), clears the receive filter (`ATCRA`), walks the 35
   read-only queries of `UdsProbePlan` — standard OBD (`0100`, `0120`, `0140`, `0111`, `0149`, `014A` on

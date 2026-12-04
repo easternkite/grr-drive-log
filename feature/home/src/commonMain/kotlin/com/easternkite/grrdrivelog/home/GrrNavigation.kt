@@ -28,7 +28,7 @@ import run.thespot.weft.navigation.WeftNavHost
 import run.thespot.weft.navigation.WeftNavRoute
 import run.thespot.weft.navigation.weftNavRoute
 
-/** Registers the home and session-detail destinations owned by this feature. */
+/** Registers the home, session-detail and HUD simulator destinations owned by this feature. */
 public fun EntryProviderScope<NavKey>.grrEntry(
     controller: DriveSessionController,
     store: DriveLogStore,
@@ -76,6 +76,19 @@ public fun EntryProviderScope<NavKey>.grrEntry(
                 actions = actions,
             )
         }
+    }
+    addEntryProvider(clazz = TelemetrySimulatorRoute::class, metadata = emptyMap()) { _: TelemetrySimulatorRoute ->
+        val state by controller.state.collectAsState()
+        val scope = rememberCoroutineScope()
+        val host = LocalGrrHostActions.current
+        val actions = remember(controller, navigator, host, scope) {
+            grrActions(controller, navigator, host, scope)
+        }
+
+        TelemetrySimulatorScreen(
+            state = state,
+            actions = actions,
+        )
     }
 }
 
@@ -175,6 +188,22 @@ private fun grrActions(
         scope.launch { controller.selectExhaustPreset(preset) }
     },
     onPlayExhaustTest = { controller.playExhaustTestSweep() },
+    onOpenSimulator = { navigator.push(TelemetrySimulatorRoute) },
+    onCloseSimulator = { navigator.pop() },
+    onSimulatorExhaustToggle = { enabled ->
+        if (enabled) {
+            controller.startSimulatorExhaust(controller.state.value.exhaust.preset)
+        } else {
+            controller.stopSimulatorExhaust()
+        }
+    },
+    onSimulatorPresetSelected = { preset ->
+        scope.launch { controller.selectSimulatorPreset(preset) }
+    },
+    onSimulatorTelemetry = { rpm, throttle ->
+        controller.updateSimulatorTelemetry(rpm, throttle)
+    },
+    onSimulatorStop = { controller.stopSimulatorExhaust() },
     onDeleteSession = { id ->
         scope.launch {
             controller.deleteSession(id)

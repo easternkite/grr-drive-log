@@ -53,8 +53,9 @@ public enum class ObdPid(
  * Every field is optional because an adapter or a car may answer only some of the queries. The
  * recorder copies whatever is present into the sample and leaves the rest absent, so a log written
  * without an adapter stays byte-identical to the previous schema. [steeringAngleDeg],
- * [brakePercent], and [accelPedalPercent] are filled from the read-only UDS probe path rather than
- * from a mode `01` PID, so [with] keeps only the five standard [ObdPid] mappings.
+ * [brakePercent], [brakePressed], and [accelPedalPercent] are filled from the live UDS telemetry
+ * path rather than from a standard mode `01` PID, so [with] keeps only the five standard [ObdPid]
+ * mappings.
  */
 public data class ObdTelemetry(
     public val rpm: Double? = null,
@@ -65,12 +66,14 @@ public data class ObdTelemetry(
     public val steeringAngleDeg: Double? = null,
     public val brakePercent: Double? = null,
     public val accelPedalPercent: Double? = null,
+    public val brakePressed: Boolean? = null,
 ) {
     /** True when the adapter answered none of the polled PIDs or UDS readings. */
     public val isEmpty: Boolean
         get() = rpm == null && speedKph == null && throttlePct == null &&
             coolantTempC == null && engineLoadPct == null &&
-            steeringAngleDeg == null && brakePercent == null && accelPedalPercent == null
+            steeringAngleDeg == null && brakePercent == null &&
+            accelPedalPercent == null && brakePressed == null
 
     /** Returns this reading with [value] stored for [pid], leaving the other parameters as they are. */
     public fun with(pid: ObdPid, value: Double): ObdTelemetry = when (pid) {

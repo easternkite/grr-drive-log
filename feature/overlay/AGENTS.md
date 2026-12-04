@@ -51,9 +51,10 @@ both Android and `jvm()` targets. In `commonMain`, it depends on `:core:drivelog
 `runtime`, `foundation`, `ui`, and `ui-tooling-preview` (compile-time only). In `androidMain`, it
 depends on `run.thespot.weft:weft-core` solely for the `WeftTheme` → `OverlayHudTheme` bridge;
 selecting and installing the design-system leaf remains `:androidApp`'s responsibility (so
-`feature/overlay/build.gradle.kts` sets `weft { requireDesignSystemForComposeUi = false }`). No module
-currently depends on `:feature:overlay` yet; both `:feature:home` / `:androidApp` (Android preview
-and live HUD) and the upcoming `jvmMain` video renderer will consume it. The parent map is
+`feature/overlay/build.gradle.kts` sets `weft { requireDesignSystemForComposeUi = false }`).
+`:feature:home` consumes `:feature:overlay` (`DriveHudOverlay`, `ProvideOverlayHudTheme`, and
+`OverlayHudDefaults.SimulatorFrameWidth`/`SimulatorFrameHeight`) for `TelemetrySimulatorScreen`,
+and the `jvmMain` video renderer consumes it for headless ProRes export. The parent map is
 [the repository AGENTS.md](../../AGENTS.md).
 
 ## Rules

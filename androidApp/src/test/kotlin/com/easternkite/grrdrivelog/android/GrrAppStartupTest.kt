@@ -3,6 +3,7 @@ package com.easternkite.grrdrivelog.android
 import androidx.navigation3.runtime.NavKey
 import com.easternkite.grrdrivelog.home.HomeRoute
 import com.easternkite.grrdrivelog.home.SessionDetailRoute
+import com.easternkite.grrdrivelog.home.TelemetrySimulatorRoute
 import kotlinx.serialization.ExperimentalSerializationApi
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,10 +57,10 @@ class GrrAppStartupTest {
 
         assertEquals("Exactly one feature navigation entry should be registered", 1, app.navEntries.size)
         val routes = app.navEntries.single().routes
-        assertEquals("The feature entry should register exactly two routes", 2, routes.size)
+        assertEquals("The feature entry should register exactly three routes", 3, routes.size)
         assertEquals(
-            "The feature entry should register both home and session-detail routes",
-            setOf(HomeRoute::class, SessionDetailRoute::class),
+            "The feature entry should register home, session-detail and simulator routes",
+            setOf(HomeRoute::class, SessionDetailRoute::class, TelemetrySimulatorRoute::class),
             routes.map { it.keyClass }.toSet(),
         )
 
@@ -71,6 +72,10 @@ class GrrAppStartupTest {
         assertNotNull(
             "The session-detail route serializer should be registered for saved state",
             serializers.getPolymorphic(NavKey::class, SessionDetailRoute("startup-test")),
+        )
+        assertNotNull(
+            "The simulator route serializer should be registered for saved state",
+            serializers.getPolymorphic(NavKey::class, TelemetrySimulatorRoute),
         )
     }
 }

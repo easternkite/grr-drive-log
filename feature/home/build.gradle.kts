@@ -10,6 +10,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":core:drivelog"))
             api(project(":feature:recording"))
+            api(project(":feature:overlay"))
             api(libs.weft.core)
             // This feature owns its serializable routes and Navigation 3 entries.
             api(libs.weft.navigation)

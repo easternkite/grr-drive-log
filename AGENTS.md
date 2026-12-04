@@ -21,7 +21,7 @@ dependencies, rules and verification commands.
 | `:core:drivelog` | [core/drivelog/AGENTS.md](core/drivelog/AGENTS.md) | Schema v1 models, JSON codec, ELM327/OBD-II protocol, track math, store contract. No Android, no Compose. |
 | `build-logic` | [build-logic/AGENTS.md](build-logic/AGENTS.md) | Included build with the `weft.*` convention plugins and the dependency allowlist. |
 
-Dependency direction: `androidApp → feature/home → feature/recording → core/drivelog`, and `feature/overlay → core/drivelog`.
+Dependency direction: `androidApp → feature/home → {feature/recording, feature/overlay} → core/drivelog`.
 
 ## Build and test
 

@@ -25,7 +25,9 @@ about drive logic.
   from `:feature:recording`) and `AndroidExhaustSynth` (the real-time `AudioTrack` virtual exhaust
   engine backed by `ExhaustAssetBank` reading `assets/exhaust/<presetId>/`), handing the OBD source
   to both the recorder and controller and the exhaust synth to the controller.
-- `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
+- `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, forwards `onStart()` /
+  `onStop()` visibility to `DriveSessionController.setAppInForeground(...)` so the saved OBD-II
+  adapter reconnects automatically while the app is open, hosts
   `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
   `GrrHostActions` for permission requests, foreground-service starts and JSON sharing (drive log and
   UDS probe report). Navigation owns session selection; the Activity requests runtime permissions

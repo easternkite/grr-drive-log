@@ -151,6 +151,41 @@ class DriveRecorderTest {
     }
 
     @Test
+    fun stampsLiveUdsSteeringBrakeAndPedalReadingsIntoTheSample() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val reading = ObdTelemetry(
+            steeringAngleDeg = -53.5,
+            brakePressed = true,
+            accelPedalPercent = 18.5,
+        )
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(discardShorterThanMillis = 90_000L, discardShorterThanMeters = 500.0),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.CAR_BLUETOOTH, "GRANDEUR", "AA:BB"))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        // UDS-only telemetry still counts as OBD telemetry for the parked-session save rule.
+        clock.now += 6_000
+        val finished = assertNotNull(recorder.stop())
+        assertTrue(finished.saved)
+
+        val sample = assertNotNull(store.read("session-1")).samples.single()
+        assertEquals(-53.5, sample.steeringAngleDeg)
+        assertEquals(100.0, sample.brakePercent)
+        assertEquals(18.5, sample.accelPedalPercent)
+    }
+
+    @Test
     fun dropsAStaleObdReading() = runTest {
         val gps = FakeGps()
         val store = InMemoryDriveLogStore()

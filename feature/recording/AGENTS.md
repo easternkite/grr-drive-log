@@ -4,7 +4,7 @@
 
 This module turns "the phone got into the car" into a stored drive. It owns the recorder
 (`DriveRecorder`: Weft GPS updates → validated samples → periodic checkpoints → a saved `DriveLog`),
-the pure start/stop rules (`CarTriggerPolicy`), the orchestration point the UI observes
+the pure start/stop rules (`CarTriggerPolicy` and `IgnitionStopPolicy`), the orchestration point the UI observes
 (`DriveSessionController` and `ControllerState`), the user's recording preferences
 (`RecorderSettings` with `SharedPreferencesSettingsStore`), the Android car-link detector
 (`AndroidCarLinkSource`), the OBD-II telemetry source (`ObdTelemetrySource` with the Android
@@ -21,8 +21,12 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   and exposes `state: StateFlow<ControllerState>` to `:feature:home`.
 - `DriveLiveActivityPresenter` starts, throttles updates to, and ends a platform-neutral live activity;
   it accepts an optional `LiveActivityPlugin` so recorder tests and non-Android callers can omit it.
-- `startManual()`, `stopRecording()`, `updateSettings { }`, `refreshSessions()`,
-  `deleteSession(id)`, `exportJson(id)`, `clearMessage()` are the actions the shell calls.
+- `startManual()`, `stopRecording()`, `setAppInForeground(foreground)`, `updateSettings { }`,
+  `refreshSessions()`, `deleteSession(id)`, `exportJson(id)`, `clearMessage()` are the actions the
+  shell calls.
+- `IgnitionStopPolicy` is the pure Kotlin engine-off stop rule: once RPM has exceeded 200 RPM in a
+  session, 45 s of zero or absent RPM emits `IgnitionStopDecision.STOP` so the controller ends the
+  drive even if the head-unit Bluetooth link stays up in ACC standby.
 - Car Bluetooth selection: `ControllerState.carBluetoothDevices` / `carBluetoothPermissionGranted`,
   `refreshCarBluetoothDevices()`, `selectCarBluetoothDevice(device)` and the
   `CarBluetoothDeviceCatalog` interface (`bondedDevices()`, `canReadBondedDevices()`,
@@ -37,10 +41,14 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
 - OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `probe()`,
   `disconnect()`), `ObdStatus`, `ObdAdapterDevice`, `TimedObdTelemetry` and `UdsProbeState` are the
   platform-neutral contract; `AndroidElm327TelemetrySource` implements them over `weft-bluetooth`
-  against `Elm327Gatt` (`0xFFF0` service, `0xFFF1` notify, `0xFFF2` write). The controller owns
-  scanning, the persisted selection (`selectedObdAdapterAddress` / `selectedObdAdapterName`), connect,
-  the polling loop and `runUdsProbe()`, and the recorder copies the newest reading into each sample
-  through its `obdTelemetry` provider.
+  against `Elm327Gatt` (`0xFFF0` service, `0xFFF1` notify, `0xFFF2` write), polling standard PIDs
+  (`010C`/`010D`/`0111`/`0104` every round, `0105` every 10 rounds) and live Hyundai UDS queries
+  (`7E0` `014A`, `7D4` `220101`, `7A0` `22B008`) with tracked transmit-header switching. The
+  controller owns scanning, the persisted selection (`selectedObdAdapterAddress` /
+  `selectedObdAdapterName`), a single link-maintenance reconnect loop (5 s / 10 s / 15 s backoff
+  while recording, foregrounded, or linked to the car, suppressed on explicit disconnect), and
+  `runUdsProbe()`, and the recorder copies the newest reading (including steering, brake and pedal)
+  into each sample through its `obdTelemetry` provider.
 - The UDS probe is read-only and separate from recording: `runUdsProbe()` pauses the poll job, connects
   the selected adapter when needed, runs `probe()` under the source's operation mutex (so no poll
   command can slip between probe commands), stores the encoded report in
@@ -57,8 +65,11 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   `RecorderSettings` persists `exhaustSoundEnabled`, `exhaustPreset` and `exhaustVolume` through
   `SharedPreferencesSettingsStore`. `DriveSessionController` accepts an optional `ExhaustSynth`,
   exposes `ControllerState.exhaust: ExhaustSoundState`, `setExhaustSoundEnabled(enabled)`,
-  `selectExhaustPreset(preset)` and `playExhaustTestSweep()`, starts/stops playback as OBD-II
-  connection and fresh readings (≤ 5 s) arrive, and collects `ExhaustSynth.playing`.
+  `selectExhaustPreset(preset)`, `playExhaustTestSweep()`, and simulator exhaust ownership methods
+  (`startSimulatorExhaust`, `updateSimulatorTelemetry`, `selectSimulatorPreset`,
+  `stopSimulatorExhaust`), starts/stops playback as OBD-II
+  connection and fresh readings (≤ 5 s) arrive (guarded while `simulatorActive` is true), and
+  collects `ExhaustSynth.playing`.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.

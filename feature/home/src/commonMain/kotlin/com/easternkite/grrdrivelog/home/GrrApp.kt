@@ -122,6 +122,12 @@ public data class GrrActions(
     public val onToggleExhaustSound: (Boolean) -> Unit = {},
     public val onSelectExhaustPreset: (ExhaustPreset) -> Unit = {},
     public val onPlayExhaustTest: () -> Unit = {},
+    public val onOpenSimulator: () -> Unit = {},
+    public val onCloseSimulator: () -> Unit = {},
+    public val onSimulatorExhaustToggle: (Boolean) -> Unit = {},
+    public val onSimulatorPresetSelected: (ExhaustPreset) -> Unit = {},
+    public val onSimulatorTelemetry: (rpm: Double?, throttlePercent: Double?) -> Unit = { _, _ -> },
+    public val onSimulatorStop: () -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -426,7 +432,7 @@ private fun Metric(label: String, value: String) {
  * at the end of a row.
  */
 @Composable
-private fun InlineTextAction(
+internal fun InlineTextAction(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -537,6 +543,8 @@ private fun SettingsCard(
                     onPlayTest = actions.onPlayExhaustTest,
                 )
             }
+            WeftDivider()
+            SimulatorEntryRow(onOpen = actions.onOpenSimulator)
             WeftDivider()
             ToggleRow(
                 title = "OBD-II 주행 데이터 기록",
@@ -1087,12 +1095,28 @@ private fun ObdAdapterRow(
 @Composable
 private fun ObdTelemetryRow(telemetry: ObdTelemetry) {
     val theme = LocalWeftTheme.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Metric("RPM", telemetry.rpm?.let { "${it.roundToInt()}" } ?: "-")
-        Spacer(Modifier.width(theme.spacing.xl))
-        Metric("스로틀", telemetry.throttlePct?.let { "${it.roundToInt()} %" } ?: "-")
-        Spacer(Modifier.width(theme.spacing.xl))
-        Metric("냉각수", telemetry.coolantTempC?.let { "${it.roundToInt()} °C" } ?: "-")
+    val liveChassisItems = buildList {
+        telemetry.steeringAngleDeg?.let { add("조향" to "${it.roundToInt()}°") }
+        telemetry.brakePressed?.let { pressed -> add("브레이크" to if (pressed) "밟음" else "뗌") }
+        telemetry.accelPedalPercent?.let { add("엑셀" to "${it.roundToInt()} %") }
+    }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Metric("RPM", telemetry.rpm?.let { "${it.roundToInt()}" } ?: "-")
+            Spacer(Modifier.width(theme.spacing.xl))
+            Metric("스로틀", telemetry.throttlePct?.let { "${it.roundToInt()} %" } ?: "-")
+            Spacer(Modifier.width(theme.spacing.xl))
+            Metric("냉각수", telemetry.coolantTempC?.let { "${it.roundToInt()} °C" } ?: "-")
+        }
+        if (liveChassisItems.isNotEmpty()) {
+            Spacer(Modifier.height(theme.spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                liveChassisItems.forEachIndexed { index, (label, value) ->
+                    if (index > 0) Spacer(Modifier.width(theme.spacing.xl))
+                    Metric(label, value)
+                }
+            }
+        }
     }
 }
 
@@ -1187,7 +1211,35 @@ private fun ExhaustPresetSheetContent(
 }
 
 @Composable
-private fun ExhaustPresetRow(
+private fun SimulatorEntryRow(onOpen: () -> Unit) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(vertical = theme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            WeftText("HUD 시뮬레이터", role = WeftTextRole.Label, color = colors.onSurface)
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(
+                "오버레이와 배기음을 차 없이 조정합니다",
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(theme.spacing.sm))
+        InlineTextAction(
+            label = "열기",
+            onClick = onOpen,
+        )
+    }
+}
+
+@Composable
+internal fun ExhaustPresetRow(
     preset: ExhaustPreset,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1226,7 +1278,7 @@ private fun ExhaustPresetRow(
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -1631,6 +1683,9 @@ private fun previewObdTelemetry(): ObdTelemetry = ObdTelemetry(
     throttlePct = 12.5,
     coolantTempC = 83.0,
     engineLoadPct = 30.2,
+    steeringAngleDeg = -18.0,
+    brakePressed = false,
+    accelPedalPercent = 24.0,
 )
 
 private fun previewObdConnected(): ObdStatus = ObdStatus(
@@ -2483,6 +2538,21 @@ private fun RouteCanvasPreview() {
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Preview(name = "SimulatorEntryRow · HUD 시뮬레이터 진입", showBackground = true, widthDp = 372)
+@Composable
+private fun SimulatorEntryRowPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(
+            modifier = Modifier.fillMaxWidth(),
+            color = LocalWeftTheme.current.colors.surfaceVariant,
+        ) {
+            Column(Modifier.padding(horizontal = LocalWeftTheme.current.spacing.lg)) {
+                SimulatorEntryRow(onOpen = {})
             }
         }
     }

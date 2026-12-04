@@ -61,8 +61,11 @@ class DriveSessionControllerTest {
     private class FakeObd(
         var permissionGranted: Boolean = true,
         var failure: Exception? = null,
+        var pollFailure: Exception? = null,
         var probeFailure: Exception? = null,
         var probeGate: CompletableDeferred<Unit>? = null,
+        var polledRpm: Double? = 1726.0,
+        var clock: Clock? = null,
         var devices: List<ObdAdapterDevice> = listOf(
             ObdAdapterDevice(id = "0C:8B:FD:71:24:31", name = "OBDII", rssi = -81),
             ObdAdapterDevice(id = "66:1E:21:22:09:E0", name = "ELM327 BLE", rssi = -55, advertisesElm327Service = true),
@@ -110,9 +113,22 @@ class DriveSessionControllerTest {
 
         override suspend fun poll(): ObdTelemetry? {
             pollCalls += 1
-            val reading = ObdTelemetry(rpm = 1726.0, coolantTempC = 83.0)
-            mutableStatus.value = mutableStatus.value.copy(telemetry = reading, readingAtMillis = 1_796_193_000_000L)
+            pollFailure?.let { throw it }
+            val rpm = polledRpm
+            val reading = rpm?.let { ObdTelemetry(rpm = it, coolantTempC = 83.0) }
+            val readingAt = if (reading != null) (clock?.now ?: 1_796_193_000_000L) else 0L
+            mutableStatus.value = mutableStatus.value.copy(telemetry = reading, readingAtMillis = readingAt)
             return reading
+        }
+
+        fun dropLinkWithError() {
+            connectedId = null
+            mutableStatus.value = ObdStatus(
+                connection = ObdConnectionState.ERROR,
+                telemetry = null,
+                message = "OBD-II 어댑터에 연결하지 못했습니다",
+                readingAtMillis = 0L,
+            )
         }
 
         override suspend fun probe(
@@ -584,5 +600,191 @@ class DriveSessionControllerTest {
         assertTrue(fixture.controller.deleteSession("session-1"))
         assertEquals(0, fixture.controller.state.value.sessions.size)
         assertNull(fixture.controller.exportJson("session-1"))
+    }
+
+    @Test
+    fun reconnectsAutomaticallyAfterLinkErrorDuringRecording() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 300L,
+            ),
+            obd = obd,
+        )
+        obd.clock = fixture.clock
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startManual()
+        runCurrent()
+        assertEquals(1, obd.connectCalls)
+        assertTrue(fixture.controller.state.value.obd.isConnected)
+
+        obd.dropLinkWithError()
+        runCurrent()
+        assertFalse(fixture.controller.state.value.obd.isConnected)
+
+        // Backoff is 5 s; must not reconnect immediately at 2 s.
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertEquals(1, obd.connectCalls)
+
+        // After the 5 s backoff elapses (plus one 300 ms poll sleep), it reconnects automatically.
+        advanceTimeBy(3_500L)
+        runCurrent()
+        assertEquals(2, obd.connectCalls)
+        assertTrue(fixture.controller.state.value.obd.isConnected)
+
+        fixture.clock.now += 120_000L
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun manualDisconnectSuppressesAutomaticReconnect() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 300L,
+            ),
+            obd = obd,
+        )
+        obd.clock = fixture.clock
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.setAppInForeground(true)
+        runCurrent()
+        assertEquals(1, obd.connectCalls)
+
+        fixture.controller.disconnectObdAdapter()
+        runCurrent()
+        assertFalse(fixture.controller.state.value.obd.isConnected)
+
+        advanceTimeBy(20_000L)
+        runCurrent()
+        assertEquals(1, obd.connectCalls, "manual disconnect must keep auto-reconnect suppressed")
+    }
+
+    @Test
+    fun foregroundAppConnectsToSavedObdAdapterEvenWhenIdle() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        assertEquals(0, obd.connectCalls)
+
+        fixture.controller.setAppInForeground(true)
+        runCurrent()
+
+        assertEquals(1, obd.connectCalls)
+        assertEquals("66:1E:21:22:09:E0", obd.connectedId)
+        assertTrue(fixture.controller.state.value.obd.isConnected)
+        assertNull(fixture.controller.state.value.recorder.session)
+    }
+
+    @Test
+    fun ignitionOffStopsRecordingAfterQuietWindowWhileCarBluetoothStaysConnected() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 1_000L,
+            ),
+            obd = obd,
+        )
+        obd.clock = fixture.clock
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        // Engine runs above threshold, arming the ignition-off policy.
+        obd.polledRpm = 1_500.0
+        fixture.clock.now += 1_000L
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        // Engine switches off (RPM = 0) while head-unit Bluetooth remains connected.
+        // First quiet poll starts the 45 s timer.
+        obd.polledRpm = 0.0
+        fixture.clock.now += 1_000L
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        repeat(44) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+        assertNotNull(fixture.controller.state.value.recorder.session, "must wait the full 45 s")
+
+        // Reaching 45 s after the first quiet reading stops the session automatically.
+        fixture.clock.now += 1_000L
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        assertNull(fixture.controller.state.value.recorder.session)
+        assertEquals("시동이 꺼진 것으로 보여 기록을 종료했습니다", fixture.controller.state.value.message)
+    }
+
+    @Test
+    fun engineRestartCancelsPendingIgnitionOffStop() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 1_000L,
+            ),
+            obd = obd,
+        )
+        obd.clock = fixture.clock
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startManual()
+        runCurrent()
+        obd.polledRpm = 1_200.0
+        fixture.clock.now += 1_000L
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        // Engine goes quiet for 30 s, then restarts before the 45 s window completes.
+        obd.polledRpm = 0.0
+        repeat(30) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        obd.polledRpm = 820.0
+        repeat(20) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+        assertNotNull(fixture.controller.state.value.recorder.session, "restarted engine must keep recording")
+
+        fixture.controller.stopRecording()
     }
 }

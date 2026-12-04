@@ -299,4 +299,96 @@ class DriveSessionControllerExhaustTest {
         assertFalse(fixture.controller.state.value.exhaust.enabled)
         assertFalse(fixture.controller.state.value.exhaust.playing)
     }
+
+    @Test
+    fun simulatorStartPlaysAndForwardsTelemetryTargets() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val synth = fixture.synth!!
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startSimulatorExhaust(ExhaustPreset.V8_MUSCLE_620)
+        runCurrent()
+
+        assertTrue(fixture.controller.state.value.exhaust.simulatorActive)
+        assertTrue(fixture.controller.state.value.exhaust.playing)
+        assertEquals(ExhaustPreset.V8_MUSCLE_620, fixture.controller.state.value.exhaust.preset)
+        assertEquals(1, synth.startCalls.size)
+        assertEquals(ExhaustPreset.V8_MUSCLE_620, synth.startCalls.single().preset)
+
+        fixture.controller.updateSimulatorTelemetry(rpm = 2_000.0, throttlePercent = 40.0)
+        runCurrent()
+
+        assertEquals(2_000.0, synth.targetCalls.last().rpm)
+        assertEquals(40.0, synth.targetCalls.last().throttlePct)
+        assertEquals(2_000.0, fixture.controller.state.value.exhaust.rpm)
+    }
+
+    @Test
+    fun simulatorStopEndsPlaybackAndRestoresObdState() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val synth = fixture.synth!!
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startSimulatorExhaust(ExhaustPreset.HONDA_B18C5)
+        runCurrent()
+        assertTrue(fixture.controller.state.value.exhaust.playing)
+        val stopsBefore = synth.stopCalls
+
+        fixture.controller.stopSimulatorExhaust()
+        runCurrent()
+
+        assertFalse(fixture.controller.state.value.exhaust.simulatorActive)
+        assertFalse(fixture.controller.state.value.exhaust.playing)
+        assertNull(fixture.controller.state.value.exhaust.rpm)
+        assertEquals(ExhaustPreset.DEFAULT, fixture.controller.state.value.exhaust.preset)
+        assertTrue(synth.stopCalls > stopsBefore)
+    }
+
+    @Test
+    fun obdStatusChangesDoNotStopActiveSimulatorPlayback() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val synth = fixture.synth!!
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startSimulatorExhaust(ExhaustPreset.SUBARU_EJ25)
+        fixture.controller.updateSimulatorTelemetry(rpm = 3_200.0, throttlePercent = 65.0)
+        runCurrent()
+        val stopsBefore = synth.stopCalls
+
+        fixture.obd.emitConnectedReading(rpm = 900.0, throttlePct = 10.0)
+        runCurrent()
+        fixture.obd.emitStatus(ObdStatus(connection = ObdConnectionState.DISCONNECTED))
+        runCurrent()
+        fixture.obd.emitStatus(ObdStatus(connection = ObdConnectionState.ERROR, message = "dropped"))
+        runCurrent()
+
+        assertTrue(fixture.controller.state.value.exhaust.simulatorActive)
+        assertTrue(fixture.controller.state.value.exhaust.playing)
+        assertEquals(stopsBefore, synth.stopCalls)
+        assertEquals(3_200.0, fixture.controller.state.value.exhaust.rpm)
+    }
+
+    @Test
+    fun simulatorPresetSwitchRestartsActiveSynthOnNewPreset() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val synth = fixture.synth!!
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.startSimulatorExhaust(ExhaustPreset.BMW_M52B28)
+        runCurrent()
+        val stopsBefore = synth.stopCalls
+
+        fixture.controller.selectSimulatorPreset(ExhaustPreset.V8_MUSCLE_620)
+        runCurrent()
+
+        assertEquals(ExhaustPreset.V8_MUSCLE_620, fixture.controller.state.value.exhaust.preset)
+        assertEquals(stopsBefore + 1, synth.stopCalls)
+        assertEquals(ExhaustPreset.V8_MUSCLE_620, synth.startCalls.last().preset)
+        assertTrue(fixture.controller.state.value.exhaust.simulatorActive)
+        assertTrue(fixture.controller.state.value.exhaust.playing)
+    }
 }

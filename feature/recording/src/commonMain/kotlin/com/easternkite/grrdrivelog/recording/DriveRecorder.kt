@@ -155,7 +155,9 @@ public class DriveRecorder(
         // The notification and the discard rule both need a trace of the adapter, not just GPS.
         val hasObdTelemetry = samples.any { sample ->
             sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
-                sample.coolantTempC != null || sample.engineLoadPct != null
+                sample.coolantTempC != null || sample.engineLoadPct != null ||
+                sample.steeringAngleDeg != null || sample.brakePercent != null ||
+                sample.accelPedalPercent != null
         }
         val reason = CarTriggerPolicy(settings).discardReason(trigger, stats, hasObdTelemetry)
         val keep = reason == null
@@ -206,6 +208,10 @@ public class DriveRecorder(
                     throttlePct = reading?.throttlePct,
                     coolantTempC = reading?.coolantTempC,
                     engineLoadPct = reading?.engineLoadPct,
+                    steeringAngleDeg = reading?.steeringAngleDeg,
+                    brakePercent = reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 }
+                        ?: reading?.brakePercent,
+                    accelPedalPercent = reading?.accelPedalPercent,
                 )
                 val filter = gpsSampleFilter ?: return@collect
                 when (filter.decide(sample, last)) {

@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the home screen renders. */
 public data class ControllerState(
@@ -57,6 +59,8 @@ public data class ExhaustSoundState(
     public val testing: Boolean = false,
     /** RPM the synth is currently following, for the caption under the row. */
     public val rpm: Double? = null,
+    /** True while the HUD simulator owns virtual exhaust playback. */
+    public val simulatorActive: Boolean = false,
 )
 
 /** Progress and the last shareable diagnostic report. */
@@ -134,17 +138,23 @@ public class DriveSessionController(
         vehicleName = { mutableState.value.settings.vehicleName },
     )
 
+    private val ignitionPolicy: IgnitionStopPolicy = IgnitionStopPolicy()
+    private val obdConnectMutex: Mutex = Mutex()
+
     private var stopJob: Job? = null
+    private var ignitionTickerJob: Job? = null
     private var obdScanJob: Job? = null
-    private var obdPollJob: Job? = null
+    private var obdLinkJob: Job? = null
     private var udsProbeJob: Job? = null
     private var udsDiffJob: Job? = null
     private var exhaustStartJob: Job? = null
     private var exhaustStarted = false
+    private var obdLinkSuppressed = false
+    private var obdFailureNoticeShown = false
+    private var appInForeground = false
     /** Resting answers of the diff scan, kept in memory between the two taps. */
     private var udsDiffBaseline: List<UdsProbeResult>? = null
     private var udsDiffBaselineAtMillis: Long? = null
-    private var resumePollingAfterProbe = false
     private var started = false
 
     /** Loads settings and stored sessions, then subscribes to the car link and recorder. */
@@ -176,6 +186,10 @@ public class DriveSessionController(
                     source.status.collect { status ->
                         mutableState.update { it.copy(obd = status) }
                         applyExhaustSound()
+                        checkIgnitionStop()
+                        if (status.connection == ObdConnectionState.ERROR && obdLinkJob?.isActive != true) {
+                            ensureObdLink(initialDelayMillis = OBD_RECONNECT_BACKOFF_MILLIS.first())
+                        }
                     }
                 }
             }
@@ -197,6 +211,20 @@ public class DriveSessionController(
             applyExhaustSound()
             refreshCarBluetoothDevices()
             refreshObdPermission()
+            ensureObdLink()
+        }
+    }
+
+    /**
+     * Tracks whether the app UI is visible so the saved OBD-II adapter can be connected and kept
+     * alive without requiring the user to pick it again on every launch.
+     */
+    public fun setAppInForeground(foreground: Boolean) {
+        appInForeground = foreground
+        if (foreground) {
+            ensureObdLink()
+        } else if (!isObdLinkWanted()) {
+            stopObdLink()
         }
     }
 
@@ -205,16 +233,24 @@ public class DriveSessionController(
         if (recorder.isRecording) return false
         cancelPendingStop()
         val started = recorder.start(TriggerInfo(TriggerKind.MANUAL))
-        if (started) startObdPolling()
+        if (started) {
+            ignitionPolicy.reset()
+            startIgnitionMonitor()
+            restartObdLinkForRecording()
+        }
         return started
     }
 
     /** Ends the active session now. */
-    public suspend fun stopRecording(): FinishedSession? {
+    public suspend fun stopRecording(): FinishedSession? = stopRecordingInternal(overrideMessage = null)
+
+    private suspend fun stopRecordingInternal(overrideMessage: String?): FinishedSession? {
         cancelPendingStop()
+        stopIgnitionMonitor()
+        ignitionPolicy.reset()
         // The probe owns the adapter link while it runs, and stopping releases that link.
         cancelUdsProbe()
-        stopObdPolling()
+        stopObdLink()
         val finished = recorder.stop()
         if (finished != null) livePresenter.onFinished(finished)
         // Disconnecting hands the adapter back to other diagnostic apps on the phone.
@@ -225,7 +261,7 @@ public class DriveSessionController(
             mutableState.update {
                 it.copy(
                     lastFinished = finished,
-                    message = when {
+                    message = overrideMessage ?: when {
                         finished.saved -> "주행 로그를 저장했습니다 · ${finished.stats.sampleCount}개 지점"
                         finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
                         finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동 거리가 짧아 저장하지 않았습니다"
@@ -250,6 +286,7 @@ public class DriveSessionController(
             )
         }
         applyExhaustSound()
+        ensureObdLink()
     }
 
     /** Enables or disables the real-time virtual exhaust synthesizer. */
@@ -302,6 +339,102 @@ public class DriveSessionController(
                 current.copy(exhaust = current.exhaust.copy(playing = synth.playing.value))
             }
         }
+    }
+
+    /** Starts simulator-owned virtual exhaust playback on [preset], independent of OBD-II status. */
+    public fun startSimulatorExhaust(preset: ExhaustPreset) {
+        exhaustStartJob?.cancel()
+        exhaustStartJob = null
+        val synth = exhaustSynth
+        val volume = mutableState.value.settings.exhaustVolume
+        mutableState.update { current ->
+            current.copy(
+                exhaust = current.exhaust.copy(
+                    simulatorActive = true,
+                    preset = preset,
+                    testing = false,
+                ),
+            )
+        }
+        if (synth == null) return
+        exhaustStartJob = scope.launch {
+            val startedOk = runCatching {
+                synth.start(preset, volume)
+            }.isSuccess
+            if (!mutableState.value.exhaust.simulatorActive) {
+                if (startedOk) runCatching { synth.stop() }
+                return@launch
+            }
+            exhaustStarted = startedOk && synth.playing.value
+            mutableState.update { current ->
+                current.copy(
+                    exhaust = current.exhaust.copy(
+                        playing = synth.playing.value,
+                        preset = preset,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Forwards simulator RPM and throttle targets to the synth while simulator playback is active. */
+    public fun updateSimulatorTelemetry(rpm: Double?, throttlePercent: Double?) {
+        if (!mutableState.value.exhaust.simulatorActive) return
+        exhaustSynth?.let { synth ->
+            runCatching { synth.updateTarget(rpm, throttlePercent) }
+        }
+        mutableState.update { current ->
+            current.copy(exhaust = current.exhaust.copy(rpm = rpm))
+        }
+    }
+
+    /** Switches the simulator's engine preset and restarts playback immediately when active. */
+    public suspend fun selectSimulatorPreset(preset: ExhaustPreset) {
+        mutableState.update { current ->
+            current.copy(exhaust = current.exhaust.copy(preset = preset))
+        }
+        val synth = exhaustSynth ?: return
+        if (!mutableState.value.exhaust.simulatorActive) return
+        exhaustStartJob?.cancel()
+        exhaustStartJob = null
+        val volume = mutableState.value.settings.exhaustVolume
+        val restarted = runCatching {
+            synth.stop()
+            synth.start(preset, volume)
+        }.isSuccess
+        if (!mutableState.value.exhaust.simulatorActive) {
+            if (restarted) runCatching { synth.stop() }
+            return
+        }
+        exhaustStarted = restarted && synth.playing.value
+        mutableState.update { current ->
+            current.copy(
+                exhaust = current.exhaust.copy(
+                    playing = synth.playing.value,
+                    preset = preset,
+                ),
+            )
+        }
+    }
+
+    /** Releases simulator ownership of virtual exhaust playback and restores OBD-driven ASD state. */
+    public fun stopSimulatorExhaust() {
+        if (!mutableState.value.exhaust.simulatorActive) return
+        exhaustStartJob?.cancel()
+        exhaustStartJob = null
+        exhaustStarted = false
+        mutableState.update { current ->
+            current.copy(
+                exhaust = current.exhaust.copy(
+                    simulatorActive = false,
+                    preset = current.settings.exhaustPreset,
+                    playing = false,
+                    rpm = null,
+                ),
+            )
+        }
+        exhaustSynth?.let { synth -> runCatching { synth.stop() } }
+        applyExhaustSound()
     }
 
     /** Refreshes the paired-device picker state when a catalog is available. */
@@ -390,7 +523,13 @@ public class DriveSessionController(
         obdScanJob?.cancel()
         obdScanJob = null
         mutableState.update { it.copy(obdDevices = emptyList(), obdScanning = false) }
-        if (device == null) disconnectObdAdapter() else connectObdAdapter()
+        if (device == null) {
+            obdLinkSuppressed = true
+            disconnectObdAdapter()
+        } else {
+            obdLinkSuppressed = false
+            connectObdAdapter()
+        }
     }
 
     /** Opens the selected adapter, configures it, and reads one round so the user sees it works. */
@@ -402,9 +541,13 @@ public class DriveSessionController(
             mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
             return
         }
-        stopObdPolling()
+        obdLinkSuppressed = false
+        obdFailureNoticeShown = false
+        stopObdLink()
         try {
-            source.connect(address)
+            obdConnectMutex.withLock {
+                source.connect(address)
+            }
             val reading = source.poll()
             val identity = source.status.value.adapterIdentity?.takeIf { it.isNotBlank() } ?: "ELM327"
             mutableState.update {
@@ -418,6 +561,7 @@ public class DriveSessionController(
                 )
             }
             applyExhaustSound()
+            ensureObdLink()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -425,13 +569,15 @@ public class DriveSessionController(
                 it.copy(obd = source.status.value, message = "OBD-II 어댑터에 연결하지 못했습니다")
             }
             applyExhaustSound()
+            ensureObdLink()
         }
     }
 
     /** Closes the adapter link and stops polling, so another diagnostic app can take it. */
     public suspend fun disconnectObdAdapter() {
+        obdLinkSuppressed = true
         cancelUdsProbe()
-        stopObdPolling()
+        stopObdLink()
         val source = obd ?: return
         runCatching { source.disconnect() }
         mutableState.update { it.copy(obd = source.status.value) }
@@ -441,7 +587,13 @@ public class DriveSessionController(
     /** Turns telemetry on or off; turning it off also releases the adapter. */
     public suspend fun setObdTelemetryEnabled(enabled: Boolean) {
         updateSettings { it.copy(obdTelemetryEnabled = enabled) }
-        if (!enabled) disconnectObdAdapter()
+        if (!enabled) {
+            obdLinkSuppressed = true
+            disconnectObdAdapter()
+        } else {
+            obdLinkSuppressed = false
+            ensureObdLink()
+        }
     }
 
     /** Runs a read-only ECU probe without changing the active recording. */
@@ -450,11 +602,10 @@ public class DriveSessionController(
         if (mutableState.value.udsProbe.running || udsProbeJob?.isActive == true) return
         udsProbeJob = scope.launch {
             if (mutableState.value.udsProbe.running) return@launch
-            val wasRecording = recorder.isRecording
             val previousProbe = mutableState.value.udsProbe
             var reportCreated = false
-            resumePollingAfterProbe = wasRecording
-            stopObdPolling()
+            var cancelled = false
+            stopObdLink()
             try {
                 val address = mutableState.value.settings.selectedObdAdapterAddress
                     ?.takeIf(String::isNotBlank)
@@ -462,7 +613,9 @@ public class DriveSessionController(
                     mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
                     return@launch
                 }
-                if (!source.status.value.isConnected) source.connect(address)
+                obdConnectMutex.withLock {
+                    if (!source.status.value.isConnected) source.connect(address)
+                }
 
                 mutableState.update {
                     it.copy(
@@ -501,6 +654,7 @@ public class DriveSessionController(
                 }
                 reportCreated = true
             } catch (error: CancellationException) {
+                cancelled = true
                 throw error
             } catch (_: Exception) {
                 mutableState.update {
@@ -513,9 +667,8 @@ public class DriveSessionController(
                         else previousProbe.copy(running = false),
                     )
                 }
-                if (resumePollingAfterProbe && recorder.isRecording) startObdPolling()
-                resumePollingAfterProbe = false
                 udsProbeJob = null
+                if (!cancelled) ensureObdLink()
             }
         }
     }
@@ -545,10 +698,9 @@ public class DriveSessionController(
             return
         }
         udsDiffJob = scope.launch {
-            val wasRecording = recorder.isRecording
             val previous = mutableState.value.udsDiff
-            resumePollingAfterProbe = wasRecording
-            stopObdPolling()
+            var cancelled = false
+            stopObdLink()
             try {
                 val address = mutableState.value.settings.selectedObdAdapterAddress
                     ?.takeIf(String::isNotBlank)
@@ -556,7 +708,9 @@ public class DriveSessionController(
                     mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
                     return@launch
                 }
-                if (!source.status.value.isConnected) source.connect(address)
+                obdConnectMutex.withLock {
+                    if (!source.status.value.isConnected) source.connect(address)
+                }
 
                 val total = UdsDiffProbePlan.queries.size
                 mutableState.update {
@@ -633,6 +787,7 @@ public class DriveSessionController(
                     }
                 }
             } catch (error: CancellationException) {
+                cancelled = true
                 throw error
             } catch (_: Exception) {
                 mutableState.update {
@@ -643,9 +798,8 @@ public class DriveSessionController(
                 }
             } finally {
                 mutableState.update { current -> current.copy(udsDiff = current.udsDiff.copy(running = false)) }
-                if (resumePollingAfterProbe && recorder.isRecording) startObdPolling()
-                resumePollingAfterProbe = false
                 udsDiffJob = null
+                if (!cancelled) ensureObdLink()
             }
         }
     }
@@ -673,7 +827,9 @@ public class DriveSessionController(
             .onCarLink(event, recorder.isRecording, time.nowMillis())) {
             is TriggerDecision.StartSession -> {
                 if (recorder.start(TriggerInfo(decision.trigger, decision.deviceName, decision.deviceAddress))) {
-                    startObdPolling()
+                    ignitionPolicy.reset()
+                    startIgnitionMonitor()
+                    restartObdLinkForRecording()
                     mutableState.update { it.copy(message = "차량 블루투스 연결로 기록을 시작했습니다") }
                 }
             }
@@ -697,40 +853,173 @@ public class DriveSessionController(
 
             TriggerDecision.None -> Unit
         }
+        ensureObdLink()
+    }
+
+    private fun isObdLinkWanted(): Boolean {
+        if (obd == null) return false
+        val state = mutableState.value
+        val address = state.settings.selectedObdAdapterAddress?.takeIf(String::isNotBlank) ?: return false
+        return state.settings.obdTelemetryEnabled &&
+            !obdLinkSuppressed &&
+            (recorder.isRecording || appInForeground || state.carLink.status == CarLinkStatus.CONNECTED)
     }
 
     /**
-     * Connects the selected adapter if needed and polls it for as long as the session runs. A failure
-     * only ends polling: the drive keeps recording, because telemetry is a bonus on top of the track.
+     * Starts or re-evaluates the single OBD-II link-maintenance loop. While wanted, the loop keeps
+     * the saved adapter connected (with 5 s / 10 s / 15 s backoff on drops) and polls during active
+     * recordings. Failures never interrupt recording.
      */
-    private fun startObdPolling() {
+    private fun ensureObdLink(initialDelayMillis: Long = 0L) {
+        if (!isObdLinkWanted()) {
+            stopObdLink()
+            return
+        }
+        if (obdLinkJob?.isActive == true) return
+        obdLinkJob = scope.launch {
+            runObdLinkLoop(initialDelayMillis)
+        }
+    }
+
+    private fun restartObdLinkForRecording() {
+        if (obdLinkJob?.isActive == true && obd?.status?.value?.isConnected == true) {
+            stopObdLink()
+        }
+        ensureObdLink()
+    }
+
+    private fun stopObdLink() {
+        obdLinkJob?.cancel()
+        obdLinkJob = null
+    }
+
+    private suspend fun runObdLinkLoop(initialDelayMillis: Long) {
         val source = obd ?: return
-        val settings = mutableState.value.settings
-        if (!settings.obdTelemetryEnabled) return
-        val address = settings.selectedObdAdapterAddress?.takeIf { it.isNotBlank() } ?: return
-        obdPollJob?.cancel()
-        obdPollJob = scope.launch {
-            try {
-                if (!source.status.value.isConnected) source.connect(address)
-                while (recorder.isRecording) {
+        var attempt = 0
+        var wasConnected = source.status.value.isConnected
+        if (initialDelayMillis > 0L) {
+            delay(initialDelayMillis)
+        }
+        while (isObdLinkWanted()) {
+            if (mutableState.value.udsProbe.running || mutableState.value.udsDiff.running) {
+                delay(PROBE_WAIT_MILLIS)
+                continue
+            }
+            val address = mutableState.value.settings.selectedObdAdapterAddress
+                ?.takeIf(String::isNotBlank) ?: break
+            if (!source.status.value.isConnected) {
+                if (wasConnected) {
+                    wasConnected = false
+                    attempt = 1
+                    delay(reconnectBackoffMillis(attempt))
+                    continue
+                }
+                try {
+                    obdConnectMutex.withLock {
+                        if (!source.status.value.isConnected && isObdLinkWanted()) {
+                            source.connect(address)
+                        }
+                    }
+                    wasConnected = source.status.value.isConnected
+                    attempt = 0
+                    obdFailureNoticeShown = false
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    wasConnected = false
+                    attempt += 1
+                    if (recorder.isRecording && !obdFailureNoticeShown) {
+                        obdFailureNoticeShown = true
+                        mutableState.update {
+                            it.copy(
+                                obd = source.status.value,
+                                message = "OBD-II 데이터 수신이 중단됐습니다 · 주행 기록은 계속됩니다",
+                            )
+                        }
+                    }
+                    applyExhaustSound()
+                    delay(reconnectBackoffMillis(attempt))
+                    continue
+                }
+            }
+            wasConnected = source.status.value.isConnected
+            if (recorder.isRecording && wasConnected) {
+                try {
                     source.poll()
                     applyExhaustSound()
-                    delay(settings.obdPollIntervalMillis.coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS))
+                    checkIgnitionStop()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    wasConnected = false
+                    attempt += 1
+                    if (!obdFailureNoticeShown) {
+                        obdFailureNoticeShown = true
+                        mutableState.update {
+                            it.copy(
+                                obd = source.status.value,
+                                message = "OBD-II 데이터 수신이 중단됐습니다 · 주행 기록은 계속됩니다",
+                            )
+                        }
+                    }
+                    applyExhaustSound()
+                    delay(reconnectBackoffMillis(attempt))
+                    continue
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                mutableState.update {
-                    it.copy(obd = source.status.value, message = "OBD-II 데이터 수신이 중단됐습니다 · 주행 기록은 계속됩니다")
+                if (!source.status.value.isConnected) {
+                    wasConnected = false
+                    attempt = 1
+                    delay(reconnectBackoffMillis(attempt))
+                    continue
                 }
-                applyExhaustSound()
+            }
+            val interval = if (recorder.isRecording) {
+                mutableState.value.settings.obdPollIntervalMillis
+                    .coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS)
+            } else {
+                IDLE_LINK_MAINTAIN_MILLIS
+            }
+            delay(interval)
+        }
+        obdLinkJob = null
+    }
+
+    private fun reconnectBackoffMillis(attempt: Int): Long {
+        val index = (attempt - 1).coerceIn(0, OBD_RECONNECT_BACKOFF_MILLIS.lastIndex)
+        return OBD_RECONNECT_BACKOFF_MILLIS[index]
+    }
+
+    private fun startIgnitionMonitor() {
+        ignitionTickerJob?.cancel()
+        ignitionTickerJob = scope.launch {
+            while (recorder.isRecording) {
+                delay(IGNITION_CHECK_INTERVAL_MILLIS)
+                checkIgnitionStop()
             }
         }
     }
 
-    private fun stopObdPolling() {
-        obdPollJob?.cancel()
-        obdPollJob = null
+    private fun stopIgnitionMonitor() {
+        ignitionTickerJob?.cancel()
+        ignitionTickerJob = null
+    }
+
+    private fun checkIgnitionStop() {
+        if (!recorder.isRecording) return
+        if (!mutableState.value.settings.autoStopOnCarDisconnect) return
+        val status = obd?.status?.value ?: return
+        val now = time.nowMillis()
+        val fresh = status.isConnected &&
+            status.telemetry != null &&
+            now - status.readingAtMillis <= EXHAUST_READING_MAX_AGE_MILLIS
+        val rpm = if (fresh) status.telemetry.rpm else null
+        if (ignitionPolicy.observe(rpm, now) == IgnitionStopDecision.STOP) {
+            scope.launch {
+                if (recorder.isRecording) {
+                    stopRecordingInternal(overrideMessage = IGNITION_OFF_STOP_MESSAGE)
+                }
+            }
+        }
     }
 
     /**
@@ -738,7 +1027,6 @@ public class DriveSessionController(
      * resume polling on its way out: every caller here is about to own the link itself.
      */
     private fun cancelUdsProbe() {
-        resumePollingAfterProbe = false
         udsDiffJob?.cancel()
         udsDiffJob = null
         mutableState.update { it.copy(udsDiff = it.udsDiff.copy(running = false)) }
@@ -759,6 +1047,7 @@ public class DriveSessionController(
      * OBD-II link state. Synth failures are swallowed so audio never interrupts a recording.
      */
     private fun applyExhaustSound() {
+        if (mutableState.value.exhaust.simulatorActive) return
         val settings = mutableState.value.settings
         val status = obd?.status?.value
         val fresh = status != null &&
@@ -834,6 +1123,21 @@ public class DriveSessionController(
 
         /** A faster round than this would starve the adapter, which needs time between commands. */
         const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 300L
+
+        /** Cadence for keeping an idle adapter link alive while foregrounded or linked to the car. */
+        const val IDLE_LINK_MAINTAIN_MILLIS: Long = 2_000L
+
+        /** Backoff ladder before retrying a dropped or unreachable OBD-II adapter link. */
+        val OBD_RECONNECT_BACKOFF_MILLIS: List<Long> = listOf(5_000L, 10_000L, 15_000L)
+
+        /** Wait step while a diagnostic probe owns the adapter link. */
+        const val PROBE_WAIT_MILLIS: Long = 1_000L
+
+        /** Periodic cadence for checking whether the engine has gone quiet after ignition off. */
+        const val IGNITION_CHECK_INTERVAL_MILLIS: Long = 1_000L
+
+        /** Status notice shown when the session ends automatically because the engine stopped. */
+        const val IGNITION_OFF_STOP_MESSAGE: String = "시동이 꺼진 것으로 보여 기록을 종료했습니다"
 
         /** Readings older than this are treated as stale so the exhaust falls back to idle. */
         const val EXHAUST_READING_MAX_AGE_MILLIS: Long = 5_000L

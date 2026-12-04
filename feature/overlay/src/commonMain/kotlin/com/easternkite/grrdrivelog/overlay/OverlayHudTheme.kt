@@ -214,6 +214,12 @@ public object OverlayHudDefaults {
     /** Default hairline border width on HUD cards (`1.dp`). */
     public val SurfaceStrokeWidth: Dp = 1.dp
 
+    /** Reference viewport width used by the in-app HUD simulator before scaling to screen width. */
+    public val SimulatorFrameWidth: Dp = 1080.dp
+
+    /** Reference viewport height used by the in-app HUD simulator before scaling to screen width. */
+    public val SimulatorFrameHeight: Dp = 608.dp
+
     /** Dark preview backdrop so translucent HUD cards remain legible in IDE previews. */
     internal val PreviewBackdrop: Color = Color(0xFF121317)
 

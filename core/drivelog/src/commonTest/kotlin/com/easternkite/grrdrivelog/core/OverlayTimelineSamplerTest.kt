@@ -361,4 +361,42 @@ class OverlayTimelineSamplerTest {
         val stationaryOnly = OverlayTimelineSampler(log(DriveSample(0L, 37.500, 127.000)))
         assertNull(stationaryOnly.sampleAt(0L).headingDegrees)
     }
+
+    @Test
+    fun prefersObdSpeedOverGpsAcrossInterpolationBoundaryAndHoldFrames() {
+        val samples = arrayOf(
+            DriveSample(offsetMillis = 0L, lat = 37.500, lon = 127.000, speedKph = 0.0, obdSpeedKph = 42.0),
+            DriveSample(offsetMillis = 1_000L, lat = 37.501, lon = 127.000, speedKph = 0.0, obdSpeedKph = 42.0),
+            DriveSample(offsetMillis = 8_000L, lat = 37.505, lon = 127.000, speedKph = 0.0, obdSpeedKph = 60.0),
+        )
+        val sampler = OverlayTimelineSampler(log(*samples))
+
+        val mid = sampler.sampleAt(500L)
+        assertFalse(mid.held)
+        assertEquals(42.0, mid.speedKph, absoluteTolerance = 1e-6)
+
+        val held = sampler.sampleAt(4_000L)
+        assertTrue(held.held)
+        assertEquals(42.0, held.speedKph, absoluteTolerance = 1e-6)
+
+        val end = sampler.sampleAt(8_000L)
+        assertFalse(end.held)
+        assertEquals(60.0, end.speedKph, absoluteTolerance = 1e-6)
+    }
+
+    @Test
+    fun fallsBackToGpsSpeedWhenObdSpeedIsAbsent() {
+        val samples = arrayOf(
+            DriveSample(offsetMillis = 0L, lat = 37.500, lon = 127.000, speedKph = 30.0, obdSpeedKph = null),
+            DriveSample(offsetMillis = 1_000L, lat = 37.501, lon = 127.000, speedKph = 50.0, obdSpeedKph = null),
+            DriveSample(offsetMillis = 8_000L, lat = 37.505, lon = 127.000, speedKph = 70.0, obdSpeedKph = null),
+        )
+        val sampler = OverlayTimelineSampler(log(*samples))
+
+        assertEquals(40.0, sampler.sampleAt(500L).speedKph, absoluteTolerance = 1e-6)
+        val held = sampler.sampleAt(4_000L)
+        assertTrue(held.held)
+        assertEquals(0.0, held.speedKph, absoluteTolerance = 1e-6)
+        assertEquals(70.0, sampler.sampleAt(8_000L).speedKph, absoluteTolerance = 1e-6)
+    }
 }

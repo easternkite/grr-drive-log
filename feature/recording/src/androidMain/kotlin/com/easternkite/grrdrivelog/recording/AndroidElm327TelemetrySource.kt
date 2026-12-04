@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.easternkite.grrdrivelog.core.Elm327Protocol
 import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
+import com.easternkite.grrdrivelog.core.HyundaiUdsTelemetry
 import com.easternkite.grrdrivelog.core.ObdPid
 import com.easternkite.grrdrivelog.core.ObdTelemetry
+import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeProtocol
 import com.easternkite.grrdrivelog.core.UdsProbeQuery
 import com.easternkite.grrdrivelog.core.UdsProbeResult
@@ -63,6 +65,9 @@ public class AndroidElm327TelemetrySource(
     private var connection: BluetoothConnection? = null
     private var readerJob: Job? = null
     private var incoming: Channel<String> = Channel(Channel.UNLIMITED)
+    private var currentTxHeader: String? = null
+    private var pollRound: Int = 0
+    private var lastCoolantTempC: Double? = null
 
     override fun canScan(): Boolean = hasScanPermission() && hasConnectPermission()
 
@@ -110,6 +115,9 @@ public class AndroidElm327TelemetrySource(
             // the adapter's reset answer cannot arrive while nobody is listening.
             delay(SUBSCRIPTION_SETTLE_MILLIS)
             val identity = initialize()
+            currentTxHeader = UdsProbePlan.STANDARD_HEADER
+            pollRound = 0
+            lastCoolantTempC = null
             mutableStatus.update {
                 it.copy(
                     connection = ObdConnectionState.CONNECTED,
@@ -139,7 +147,21 @@ public class AndroidElm327TelemetrySource(
         if (connection == null) return null
         var reading = ObdTelemetry()
         var answered = false
-        for (pid in POLLED_PIDS) {
+
+        // 1. Standard OBD-II segment: return to functional 7DF only when needed.
+        try {
+            ensureHeader(UdsProbePlan.STANDARD_HEADER, responder = null)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            markLinkLost(error)
+            return null
+        }
+
+        val pollCoolant = pollRound % COOLANT_POLL_EVERY_N_ROUNDS == 0
+        pollRound += 1
+        val pids = if (pollCoolant) STANDARD_ALL_PIDS else STANDARD_FAST_PIDS
+        for (pid in pids) {
             val response = try {
                 request(pid.command, Elm327Gatt.PID_TIMEOUT_MILLIS)
             } catch (error: CancellationException) {
@@ -150,9 +172,56 @@ public class AndroidElm327TelemetrySource(
             }
             val value = response?.let { Elm327Protocol.parsePid(it, pid.command, pid) } ?: continue
             reading = reading.with(pid, value)
+            if (pid == ObdPid.COOLANT_TEMP) lastCoolantTempC = value
             answered = true
         }
-        val result = if (answered) reading else null
+        if (pollCoolant && reading.coolantTempC == null) {
+            lastCoolantTempC = null
+        }
+
+        // 2. Live UDS segment: pedal (7E0 -> 7E8), steering (7D4 -> 7DC), brake (7A0 -> 7A8).
+        val accelPedalPercent = queryLiveUds(
+            header = HyundaiUdsTelemetry.PEDAL_HEADER,
+            responder = HyundaiUdsTelemetry.PEDAL_RESPONDER,
+            command = HyundaiUdsTelemetry.PEDAL_COMMAND,
+            decode = HyundaiUdsTelemetry::acceleratorPercent,
+        )
+        if (connection == null) return null
+
+        val steeringAngleDeg = queryLiveUds(
+            header = HyundaiUdsTelemetry.STEERING_HEADER,
+            responder = HyundaiUdsTelemetry.STEERING_RESPONDER,
+            command = HyundaiUdsTelemetry.STEERING_COMMAND,
+            decode = HyundaiUdsTelemetry::steeringAngleDeg,
+        )
+        if (connection == null) return null
+
+        val brakePressed = queryLiveUds(
+            header = HyundaiUdsTelemetry.BRAKE_HEADER,
+            responder = HyundaiUdsTelemetry.BRAKE_RESPONDER,
+            command = HyundaiUdsTelemetry.BRAKE_COMMAND,
+            decode = HyundaiUdsTelemetry::brakePressed,
+        )
+        if (connection == null) return null
+
+        if (accelPedalPercent != null || steeringAngleDeg != null || brakePressed != null) {
+            answered = true
+        }
+
+        val result = if (answered) {
+            ObdTelemetry(
+                rpm = reading.rpm,
+                speedKph = reading.speedKph,
+                throttlePct = reading.throttlePct,
+                coolantTempC = if (pollCoolant) reading.coolantTempC else lastCoolantTempC,
+                engineLoadPct = reading.engineLoadPct,
+                steeringAngleDeg = steeringAngleDeg,
+                accelPedalPercent = accelPedalPercent,
+                brakePressed = brakePressed,
+            )
+        } else {
+            null
+        }
         mutableStatus.update {
             it.copy(
                 telemetry = result,
@@ -160,6 +229,33 @@ public class AndroidElm327TelemetrySource(
             )
         }
         return result
+    }
+
+    private suspend fun ensureHeader(header: String, responder: String?) {
+        if (currentTxHeader == header) return
+        request(UdsProbeProtocol.headerSwitchCommand(header), SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        val filterCommand = responder?.let(UdsProbeProtocol::receiveFilterCommand)
+            ?: UdsProbeProtocol.AUTO_RECEIVE_ADDRESS_COMMAND
+        request(filterCommand, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        currentTxHeader = header
+    }
+
+    private suspend fun <T> queryLiveUds(
+        header: String,
+        responder: String,
+        command: String,
+        decode: (String) -> T?,
+    ): T? {
+        val response = try {
+            ensureHeader(header, responder)
+            request(command, LIVE_UDS_TIMEOUT_MILLIS, tolerateTimeout = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            markLinkLost(error)
+            return null
+        } ?: return null
+        return runCatching { decode(response) }.getOrNull()
     }
 
     override suspend fun probe(
@@ -213,17 +309,21 @@ public class AndroidElm327TelemetrySource(
                 markLinkLost(error)
                 throw error
             } finally {
+                var restoreFailed = false
                 if (!restoreWalkCompleted) {
                     withContext(NonCancellable) {
                         UdsProbeProtocol.restoreCommands.forEach { command ->
                             try {
                                 requestLocked(command, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
                             } catch (_: Exception) {
+                                restoreFailed = true
                                 // The link may already be gone; still attempt the remaining restore commands.
                             }
                         }
                     }
                 }
+                // The probe always runs its restore walk back to 7DF; sync tracked header state.
+                currentTxHeader = if (connection != null && !restoreFailed) UdsProbePlan.STANDARD_HEADER else null
             }
         }
     }
@@ -377,6 +477,9 @@ public class AndroidElm327TelemetrySource(
     private suspend fun closeLink() {
         val link = connection
         connection = null
+        currentTxHeader = null
+        pollRound = 0
+        lastCoolantTempC = null
         readerJob?.cancel()
         readerJob = null
         incoming.close()
@@ -433,18 +536,27 @@ public class AndroidElm327TelemetrySource(
     }
 
     private companion object {
-        val POLLED_PIDS: List<ObdPid> = listOf(
+        val STANDARD_FAST_PIDS: List<ObdPid> = listOf(
             ObdPid.ENGINE_RPM,
             ObdPid.VEHICLE_SPEED,
             ObdPid.THROTTLE,
-            ObdPid.COOLANT_TEMP,
             ObdPid.ENGINE_LOAD,
+        )
+
+        val STANDARD_ALL_PIDS: List<ObdPid> = listOf(
+            ObdPid.ENGINE_RPM,
+            ObdPid.VEHICLE_SPEED,
+            ObdPid.THROTTLE,
+            ObdPid.ENGINE_LOAD,
+            ObdPid.COOLANT_TEMP,
         )
 
         const val SUPPORTED_PIDS_COMMAND: String = "0100"
         const val SETTLE_MILLIS: Long = 250L
         const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
         const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
+        const val LIVE_UDS_TIMEOUT_MILLIS: Long = 400L
+        const val COOLANT_POLL_EVERY_N_ROUNDS: Int = 10
         const val PROBE_SETTLE_MILLIS: Long = 400L
         const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
         const val MAX_11_BIT_CAN_ID: Long = 0x7FFL

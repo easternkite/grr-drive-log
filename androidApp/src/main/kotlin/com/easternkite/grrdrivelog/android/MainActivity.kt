@@ -39,6 +39,16 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.controller.setAppInForeground(true)
+    }
+
+    override fun onStop() {
+        app.controller.setAppInForeground(false)
+        super.onStop()
+    }
+
     override fun startRecording() {
         requestMissingPermissions()
         DriveSessionService.start(this)
