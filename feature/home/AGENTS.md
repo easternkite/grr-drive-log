@@ -61,7 +61,12 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 - Screens never import a UI library: no `com.wanted.android.wanted.design.*`, no
   `androidx.compose.material*`, no `org.jetbrains.compose.material*`. Text, buttons, toggles, containers,
   dividers and the screen frame come from `:weft-core`; if a component is missing, add it to Weft through
-  a policy change rather than working around it here.
+  a policy change rather than working around it here. The one exception is `InlineTextAction`, the
+  app-side composition of the `button-text` component: the installed Montage leaf draws
+  `WeftButtonVariant.Text` at the row's full width (`WantedTextButton` through `WantedTouchArea` uses
+  `fillMaxSize`), which crushed the `weight(1f)` label beside it (v0.2.8 screenshot). It is built only
+  from theme tokens, documented in `DESIGN.md`, and must be removed in favour of
+  `WeftButtonVariant.Text` once the leaf wraps its content.
 - Colours, type, spacing and shapes come from `LocalWeftTheme.current`. A hex colour literal is a bug
   unless it is a bundled asset. Text picks a semantic `WeftTextRole` instead of a font size, so the
   screens render in every design system and in light or dark mode.
@@ -109,6 +114,6 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 ./gradlew :feature:home:compileAndroidMain
 ```
 
-`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 61 and 35 after the UDS probe row —
+`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 63 and 36 after the UDS probe row and `InlineTextAction` —
 and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
 so layout regressions (clipped lists, vertical text, inset overlap) are caught before a phone install.

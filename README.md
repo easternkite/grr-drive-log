@@ -40,10 +40,10 @@ Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft m
 `./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins
 :androidApp:verifyWeftDependencies --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0 failed
 (4m 7s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,819,900 bytes, sha256 `3843118f…93ec5bd5`, `versionName 0.2.9`, `versionCode 11`), all 126 host
+(53,819,900 bytes, sha256 `72e855d8…573891`, `versionName 0.2.9`, `versionCode 11`), all 126 host
 tests passed (60 in `:core:drivelog`, 65 in `:feature:recording`, 1 in `:androidApp`),
 `:androidApp:lintDebug` reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins`
-(1 design-system install, 61 composables and 35 previews in `:feature:home`, no preview or wiring
+(1 design-system install, 63 composables and 36 previews in `:feature:home`, no preview or wiring
 suppressions) and `verifyWeftDependencies` passed for all four modules.
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
 own button pairings and 1 token-summary info.
