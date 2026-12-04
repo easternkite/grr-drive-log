@@ -37,13 +37,31 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 ```
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
-`./gradlew --no-daemon check :androidApp:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks
-executed, 0 failed (3m 2s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,693,935 bytes, sha256 `b9131a0f…23a629`, `versionName 0.2.5`, `versionCode 7`), all 103 host tests
-passed (41 in `:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
-reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system
-install, 52 composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and
+`./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug --rerun-tasks` → BUILD SUCCESSFUL,
+274 tasks executed, 0 failed (4m 40s); `assembleDebug` produced
+`androidApp/build/outputs/apk/debug/androidApp-debug.apk` (53,770,748 bytes, sha256
+`56064623…75f2d2`, `versionName 0.2.6`, `versionCode 8`), all 103 host tests passed (41 in
+`:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug` reported
+0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install, 52
+composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and
 `verifyWeftDependencies` passed for all four modules.
+
+## App icon
+
+The launcher icon is generated with `iconkit-cli` — a Lucide `gauge` (speedometer) symbol on a dark
+slate gradient with a cyan foreground, plus an Android 13+ monochrome layer:
+
+```bash
+npx --yes github:run-spot/iconkit-cli generate \
+  --symbol gauge --set lucide \
+  --gradient "#0F172A,#1E293B,135" --fg-color "#38BDF8" \
+  --monochrome --preview --platforms android --out iconkit-out
+cp -R iconkit-out/android/res/. androidApp/src/main/res/
+```
+
+`androidApp/src/main/AndroidManifest.xml` points `android:icon`/`android:roundIcon` at
+`@mipmap/ic_launcher`/`@mipmap/ic_launcher_round`; the density PNGs under `mipmap-*` carry the adaptive
+background, foreground and monochrome layers as well as the legacy square and round icons.
 
 ## What the app does
 
