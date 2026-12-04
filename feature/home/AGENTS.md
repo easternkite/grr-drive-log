@@ -105,6 +105,6 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 ./gradlew :feature:home:compileAndroidMain
 ```
 
-`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 52 and 29 after the pinned bottom bar —
+`verifyWeftPlugins` reports `N composable(s), M preview(s)` — 58 and 33 after the picker sheets —
 and a missing preview fails the build. On the Mac mini, `prevue` renders the previews to PNG
 so layout regressions (clipped lists, vertical text, inset overlap) are caught before a phone install.

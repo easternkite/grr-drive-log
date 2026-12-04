@@ -37,13 +37,13 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 ```
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
-`./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug --rerun-tasks` → BUILD SUCCESSFUL,
-274 tasks executed, 0 failed (4m 40s); `assembleDebug` produced
-`androidApp/build/outputs/apk/debug/androidApp-debug.apk` (53,770,748 bytes, sha256
-`56064623…75f2d2`, `versionName 0.2.6`, `versionCode 8`), all 103 host tests passed (41 in
-`:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug` reported
-0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install, 52
-composables and 29 previews in `:feature:home`, no preview or wiring suppressions) and
+`./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins
+:androidApp:verifyWeftDependencies --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0 failed
+(3m 56s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,787,132 bytes, sha256 `3cb18878…d5b453`, `versionName 0.2.7`, `versionCode 9`), all 103 host tests
+passed (41 in `:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
+reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install,
+58 composables and 33 previews in `:feature:home`, no preview or wiring suppressions) and
 `verifyWeftDependencies` passed for all four modules.
 
 ## App icon
