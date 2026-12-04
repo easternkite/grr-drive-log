@@ -1,0 +1,333 @@
+---
+version: alpha
+name: "GRR Drive Log"
+description: "Dark-only visual specification for GRR Drive Log, mapped onto WeftTheme semantic tokens resolved by the Montage design-system leaf."
+colors:
+  primary: "#3385FF"
+  on-primary: "#FFFFFF"
+  secondary: "#1A75FF"
+  on-secondary: "#FFFFFF"
+  background: "#1B1C1E"
+  on-background: "#F7F7F8"
+  surface: "#212225"
+  on-surface: "#F7F7F8"
+  surface-variant: "#0F0F10"
+  on-surface-variant: "rgba(174, 176, 182, 0.61)"
+  outline: "rgba(112, 115, 124, 0.28)"
+  error: "#FF6363"
+  success: "#1ED45A"
+  disabled-container: "#2E2F33"
+  on-disabled: "rgba(152, 155, 162, 0.16)"
+typography:
+  display:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 56px
+    fontWeight: 700
+    lineHeight: 72px
+    letterSpacing: -0.0319em
+  headline:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 32px
+    fontWeight: 700
+    lineHeight: 44px
+    letterSpacing: -0.0253em
+  title:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 22px
+    fontWeight: 600
+    lineHeight: 30px
+    letterSpacing: -0.0194em
+  body:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 26px
+    letterSpacing: 0.0057em
+  body-numeric:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 26px
+    letterSpacing: 0.0057em
+    fontFeature: "tnum"
+  label:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 14px
+    fontWeight: 500
+    lineHeight: 20px
+    letterSpacing: 0.0145em
+  caption:
+    fontFamily: "Pretendard, sans-serif"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+    letterSpacing: 0.0252em
+rounded:
+  small: 4px
+  medium: 8px
+  large: 16px
+  pill: 999px
+spacing:
+  xxs: 2px
+  xs: 4px
+  sm: 8px
+  md: 12px
+  lg: 16px
+  xl: 24px
+  xxl: 32px
+components:
+  screen:
+    backgroundColor: "{colors.background}"
+    textColor: "{colors.on-background}"
+    typography: "{typography.body}"
+    padding: "{spacing.lg}"
+  top-bar:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.title}"
+    padding: "{spacing.lg}"
+    height: 56px
+  recording-card:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.display}"
+    rounded: "{rounded.large}"
+    padding: "{spacing.lg}"
+  settings-card:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.label}"
+    rounded: "{rounded.large}"
+    padding: "{spacing.lg}"
+  session-card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.body}"
+    rounded: "{rounded.large}"
+    padding: "{spacing.lg}"
+  empty-state-card:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.title}"
+    rounded: "{rounded.large}"
+    padding: "{spacing.xl}"
+  route-canvas:
+    backgroundColor: "{colors.surface-variant}"
+    rounded: "{rounded.large}"
+    padding: "{spacing.lg}"
+    height: 260px
+  metric-label:
+    textColor: "{colors.on-surface-variant}"
+    typography: "{typography.caption}"
+  metric-value:
+    textColor: "{colors.on-surface}"
+    typography: "{typography.title}"
+  stat-value:
+    textColor: "{colors.on-surface}"
+    typography: "{typography.label}"
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.medium}"
+    padding: "{spacing.md}"
+  button-secondary:
+    backgroundColor: "{colors.secondary}"
+    textColor: "{colors.on-secondary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.medium}"
+    padding: "{spacing.md}"
+  button-text:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.primary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.small}"
+    padding: "{spacing.sm}"
+  status-pill:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.on-surface-variant}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: "{spacing.xs}"
+  status-pill-ok:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.success}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: "{spacing.xs}"
+  status-pill-alert:
+    backgroundColor: "{colors.surface-variant}"
+    textColor: "{colors.error}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: "{spacing.xs}"
+  trigger-badge:
+    backgroundColor: "{colors.disabled-container}"
+    textColor: "{colors.success}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: "{spacing.xs}"
+  bottom-bar:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.label}"
+    padding: "{spacing.lg}"
+  snackbar:
+    backgroundColor: "{colors.on-surface}"
+    textColor: "{colors.surface}"
+    typography: "{typography.body}"
+    rounded: "{rounded.medium}"
+    padding: "{spacing.md}"
+  divider:
+    backgroundColor: "{colors.outline}"
+    height: 1px
+  control-disabled:
+    backgroundColor: "{colors.disabled-container}"
+    textColor: "{colors.on-disabled}"
+    typography: "{typography.label}"
+    rounded: "{rounded.medium}"
+    padding: "{spacing.md}"
+---
+
+# GRR Drive Log Design Spec
+
+Visual specification for `grr-drive-log` (`v0.2.6`), a Weft app on the `kmp-core-client-only` profile targeting Android in this iteration and styled exclusively through `:weft-designsystem:montage`.
+
+## Overview
+
+`grr-drive-log` (`모닝 그르릉 주행 로그`) is a cockpit telemetry recorder for a Hyundai Grandeur IG. It captures filtered GPS tracks and optional ELM327 OBD-II engine readings (`RPM`, throttle, coolant, speed, engine load) while driving, started and stopped automatically by the car's Bluetooth link, so recorded sessions feed the `모닝 그르릉` YouTube channel's dashcam HUD overlay. A session stores elapsed duration, moving duration, distance, route coordinates, and telemetry samples.
+
+- **Personality:** Direct, instrument-grade, low-glare. Every screen prioritises legibility at a glance inside a dark cabin over decoration.
+- **Avoid:** Bright daytime surfaces, ornamental chrome, marketing banners, multi-step onboarding walls, or dense secondary controls that obscure live speed and recording state.
+- **Light/dark mode:** **Dark only.** `GrrDesignSystemContribution` in `:androidApp` installs `MontageDesignSystem { darkTheme = true }`. `WeftThemeProvider` therefore always resolves Montage's dark scheme and never follows the system theme; every colour token in this document describes that dark scheme.
+- **Launcher icon vs. in-app accent:** The Android launcher icon renders a Lucide `gauge` symbol on a `#0F172A` to `#1E293B` 135° slate gradient with a `#38BDF8` sky-cyan foreground. Inside the app, the accent colour is Montage `primary` (`#3385FF`, signal blue). Icon and UI hue differ today because a Weft app cannot inject a custom palette into `WeftThemeProvider`; closing that gap requires a design-system or leaf change rather than a screen-level override.
+
+## Colors
+
+The YAML `colors:` values mirror what `:weft-designsystem:montage` (Montage KMP `0.0.13`) resolves in dark mode and are never an app-side override. YAML declares only the 15 `WeftColors` roles referenced by `components:` below so unused tokens are not emitted as orphans; all 17 `WeftColors` roles on `LocalWeftTheme.current.colors` are documented here, with the two roles this app never paints marked as leaf defaults.
+
+Maintain at least 4.5:1 contrast for body text against its surface, at least 3:1 for large text and icons, and never paint `onPrimary` directly on `background`.
+
+| `WeftColors` role | YAML key | Hue name | Montage dark token | Resolved value | Meaning and app usage |
+| --- | --- | --- | --- | --- | --- |
+| `primary` | `primary` | Signal blue | `primaryNormal` (`blue60`) | `#3385FF` | Primary CTA fill (`WeftButtonVariant.Primary`), text-button labels (`WeftButtonVariant.Text`), `RECORDING` indicator, auto-stop grace notice, `GPS 대기` (waiting for fix), selected-device label, route path stroke (with 18% alpha halo), and 12% alpha fill on active `RecordingCard`. |
+| `onPrimary` | `on-primary` | Static white | `staticWhite` | `#FFFFFF` | Text drawn on `primary` fills (`주행 기록 시작`, `JSON 내보내기`). Never painted directly on `background`. |
+| `secondary` | `secondary` | Deep signal blue | `primaryStrong` (`blue55`) | `#1A75FF` | Secondary action fill (`WeftButtonVariant.Secondary`: `기록 정지`, `삭제`). |
+| `onSecondary` | `on-secondary` | Static white | `staticWhite` | `#FFFFFF` | Text drawn on `secondary` fills. |
+| `background` | `background` | Cabin charcoal | `backgroundNormalNormal` (`coolNeutral15`) | `#1B1C1E` | Root `WeftScaffold` canvas behind every surface, and inner center dots on `RouteCanvas` start/end markers. |
+| `onBackground` | `on-background` | Crisp off-white | `labelNormal` (`coolNeutral99`) | `#F7F7F8` | Primary text and icons drawn directly on `background`. |
+| `surface` | `surface` | Elevated slate | `backgroundElevatedNormal` (`coolNeutral17`) | `#212225` | `WeftTopBar`, `HomeBottomBar`, `SessionRow` (`WeftCard`), and inverted text inside `WeftSnackbarHost`. |
+| `onSurface` | `on-surface` | Crisp off-white | `labelNormal` (`coolNeutral99`) | `#F7F7F8` | Primary text on surfaces: top-bar titles, active speed readout, `Metric` and `StatCell` values, setting titles, session dates and peak speed, `EmptySessions` heading, and `WeftSnackbarHost` container fill. |
+| `surfaceVariant` | `surface-variant` | Deep cockpit black | `backgroundNormalAlternative` (`coolNeutral5`) | `#0F0F10` | Recessed instrument surfaces: `RecordingCard` (standby), `SettingsCard`, `EmptySessions`, `RouteCanvas` frame, and `DeviceStatusBadge` pill. |
+| `onSurfaceVariant` | `on-surface-variant` | Muted cool grey | `labelAlternative` (`coolNeutral80Opacity61`) | `rgba(174, 176, 182, 0.61)` (`#AEB0B6` at 61%, Compose `#9CAEB0B6`) | Secondary copy, captions, `STANDBY` label, `km/h` unit, `Metric`/`StatCell` labels, setting subtitles, device addresses and RSSI, session metadata, disconnected/idle badges, and discard/GPS messages. |
+| `outline` | `outline` | Hairline slate | `lineNormalNeutral` (`coolNeutral50Opacity28`) | `rgba(112, 115, 124, 0.28)` (`#70737C` at 28%, Compose `#4770737C`) | `WeftDivider` lines (between settings rows, above `ObdTelemetryRow`, top edge of `HomeBottomBar`) and the 4x4 reference grid in `RouteCanvas`. |
+| `error` | `error` | Alert coral red | `statusNegative` (`red60`) | `#FF6363` | Active `PulsingDot` (animated 25%–100% alpha), `GpsBadge` failure states (`위치 권한 필요`, `위치 사용 불가`, `GPS 오류`), and `RouteCanvas` route end marker. |
+| `onError` | — | Static white | `staticWhite` | `#FFFFFF` | **Leaf default — not painted directly by this app.** Error states paint `error` text or dots on `surfaceVariant` rather than solid `error` banners. |
+| `success` | `success` | Signal green | `statusPositive` (`green60`) | `#1ED45A` | Connected dot in `DeviceStatusBadge`, `GpsBadge` live state (`GPS 수신`), connected OBD adapter status, automatic `TriggerBadge` (`자동`), and `RouteCanvas` route start marker. |
+| `onSuccess` | — | Static white | `staticWhite` | `#FFFFFF` | **Leaf default — not painted directly by this app.** Positive states paint `success` text or dots on `surfaceVariant` or `disabledContainer`. |
+| `disabledContainer` | `disabled-container` | Muted charcoal | `interactionDisable` (`coolNeutral22`) | `#2E2F33` | Fill of disabled controls (`control-disabled`) and pill fill of `TriggerBadge`. |
+| `onDisabled` | `on-disabled` | Dim cool grey | `labelDisable` (`coolNeutral70Opacity16`) | `rgba(152, 155, 162, 0.16)` (`#989BA2` at 16%, Compose `#29989BA2`) | Disabled control labels (`control-disabled`) and standby `000` speed readout in `RecordingCard`. |
+
+Launcher-icon note: `#38BDF8` (gauge cyan) on the `#0F172A` to `#1E293B` 135° gradient belongs solely to the launcher icon assets and is not a `WeftColors` role. Screens must never copy `#38BDF8` into Compose code.
+
+## Typography
+
+Montage resolves all six `WeftTypography` / `WeftTextRole` roles on `LocalWeftTheme.current.typography` in the **Pretendard** family (`sp` recorded as `px` at the 1:1 baseline). Select styles strictly through `WeftText(role = WeftTextRole.*)`. Keep at most one `Display` element per screen — the live speed readout on `RecordingCard` — with descending emphasis below it.
+
+| `WeftTextRole` / Token | Montage scale | Metrics (size / line height, weight, tracking) | Job in `grr-drive-log` |
+| --- | --- | --- | --- |
+| `Display` (`display`) | `display1Bold` | `56px / 72px`, W700, `-0.0319em` | Single screen hero: zero-padded live speed readout (`042`) in `RecordingCard`. |
+| `Headline` (`headline`) | `heading1Bold` | `32px / 44px`, W700, `-0.0253em` | Major section headline (reserved; no shipped screen uses `Headline` today). |
+| `Title` (`title`) | `title1Bold` | `22px / 30px`, W600, `-0.0194em` | `WeftTopBar` title, `최근 주행` section header, `Metric` values, `SessionRow` peak speed, `EmptySessions` heading. |
+| `Body` (`body`) | `body1ReadingRegular` | `16px / 26px`, W400, `+0.0057em` | Default reading copy and `WeftSnackbarHost` feedback banners. |
+| `body-numeric` | Leaf requirement (`tnum` on body metrics) | `16px / 26px`, W400, `+0.0057em`, `fontFeature: "tnum"` | Tabular-figure requirement for live speed, durations, distance, sample counts, and OBD-II telemetry (`RPM`, throttle, coolant) so ticking digits do not jitter horizontally. |
+| `Label` (`label`) | `label1Medium` | `14px / 20px`, W500, `+0.0145em` | `WeftButton` labels, `RECORDING`/`STANDBY` indicator, setting and picker row titles, `선택됨` tag, `SessionRow` dates, `StatCell` values. |
+| `Caption` (`caption`) | `caption1Regular` | `12px / 16px`, W400, `+0.0252em` | `Metric` and `StatCell` labels, `km/h` unit, `DeviceStatusBadge`, `GpsBadge`, `TriggerBadge`, setting subtitles, Bluetooth addresses/RSSI, auto-stop grace and discard notices, session timestamps. |
+
+Because `WeftText` takes a `WeftTextRole` rather than a Compose `TextStyle`, a screen cannot set `fontFeatureSettings = "tnum"` directly. The `body-numeric` token records tabular figures as a requirement on the Montage leaf; screens continue to pass the semantic role (`Display`, `Title`, or `Label`) rather than hand-rolling a `TextStyle`.
+
+## Layout
+
+All layout sits on a 4dp grid expressed through the seven `WeftSpacing` tokens on `LocalWeftTheme.current.spacing` (recorded at `1dp -> 1px` in YAML).
+
+| Token | Compose `Dp` | YAML value | App usage |
+| --- | --- | --- | --- |
+| `xxs` | `2.dp` | `2px` | Vertical gap between label and value in `Metric` and `StatCell`, between row title and subtitle, and vertical padding inside `TriggerBadge`. |
+| `xs` | `4.dp` | `4px` | Dot-to-label gap in `DeviceStatusBadge`, vertical padding inside `DeviceStatusBadge`, gap below `RecordingCard` speed, and gap below `SessionRow` date. |
+| `sm` | `8.dp` | `8px` | Horizontal gap between status indicators and labels, gap between detail action buttons, vertical row padding in `SettingsCard`, and horizontal padding inside `TriggerBadge`. |
+| `md` | `12.dp` | `12px` | Vertical gap between top-level items on `HomeScreen`, top list padding, vertical padding inside `HomeBottomBar`, and gap between rows in `StatsGrid`. |
+| `lg` | `16.dp` | `16px` | Screen horizontal gutter, `RecordingCard` and `SessionRow` inner padding, `RouteCanvas` inner padding, `SettingsCard` horizontal padding, and vertical item gap on `SessionDetailScreen`. |
+| `xl` | `24.dp` | `24px` | Horizontal spacing between sibling `Metric` blocks (`RecordingCard` and `ObdTelemetryRow`), `EmptySessions` inner padding, and bottom padding on `SessionDetailScreen`. |
+| `xxl` | `32.dp` | `32px` | Bottom list padding on `HomeScreen` so the last `SessionRow` clears the pinned bottom bar comfortably. |
+
+Edge-to-edge and scrolling rules:
+
+- `MainActivity` calls `enableEdgeToEdge()`, and every screen renders inside `WeftScaffold` with the default `WindowInsets.safeDrawing`.
+- Each screen's single root `LazyColumn` merges `innerPadding` with token spacing into `contentPadding` and calls `consumeWindowInsets(innerPadding)`.
+- `HomeScreen` measures `HomeBottomBar` with `onSizeChanged` and lifts `WeftSnackbarHost` by that measured height so snackbars sit cleanly above the start/stop button at any font scale.
+- **Shipped v0.2.6 deviations tracked for cleanup:** `GrrApp.kt` currently contains literal `dp` sizes on compact `WeftButtonVariant.Text` buttons (`32.dp` height, `76.dp`–`112.dp` width), the `삭제` button (`110.dp`), the `RouteCanvas` frame (`260.dp` height), status dots (`7.dp`/`8.dp`), and bounded `.heightIn(max = 220.dp).verticalScroll(...)` device lists inside the expanded `CarBluetoothSection` and `ObdAdapterSection`. New screen code must not repeat these patterns.
+
+## Elevation & Depth
+
+`WeftTheme` exposes no elevation or shadow token. Layering on the dark cabin canvas relies strictly on surface contrast and `outline` dividers:
+
+- **Level 0 (`background`, `#1B1C1E`):** `WeftScaffold` viewport behind scrolling content.
+- **Level 1 (`surface`, `#212225` / `surfaceVariant`, `#0F0F10`):** Elevated chrome and tappable session rows (`WeftTopBar`, `HomeBottomBar`, `SessionRow` via `WeftCard`) sit on `surface`; recessed cockpit panels (`RecordingCard` in standby, `SettingsCard`, `EmptySessions`, `RouteCanvas` frame) sit on `surfaceVariant`. Active recording shifts `RecordingCard` to `primary` at 12% alpha.
+- **Level 2 (maximum):** Pill badges nested inside Level 1 containers — `DeviceStatusBadge` (`surfaceVariant`) inside `WeftTopBar` (`surface`), and `TriggerBadge` (`disabledContainer`) inside `SessionRow` (`surface`).
+- **Dividers (`outline`):** `WeftDivider` separates rows inside `SettingsCard`, separates live GPS metrics from `ObdTelemetryRow`, marks the top edge of `HomeBottomBar`, and draws the 4x4 grid inside `RouteCanvas`.
+
+Two container levels (`surface` containing `surfaceVariant` or `disabledContainer`) is the hard maximum; never nest cards deeper.
+
+## Shapes
+
+Corner geometry comes solely from `LocalWeftTheme.current.shapes` (`1dp -> 1px` in YAML, `pill` recorded as `999px`):
+
+- `small` (`4.dp` / `4px`): compact `WeftButtonVariant.Text` targets and inline tags.
+- `medium` (`8.dp` / `8px`): `WeftButton` (`Primary` and `Secondary`), `WeftSnackbarHost` banners, and default form controls.
+- `large` (`16.dp` / `16px`): `RecordingCard`, `SettingsCard`, `EmptySessions`, `RouteCanvas` container (`WeftSurface(shape = theme.shapes.large)`), and `WeftCard` (`SessionRow`, which the Montage leaf clips to `16.dp`).
+- `pill` (`CircleShape` / `999px`): `DeviceStatusBadge`, `TriggerBadge`, `WeftSwitch` tracks, `PulsingDot`, and circular connection status dots.
+
+## Voice & Content Strategy
+
+All user-visible copy is Korean. Standard telemetry abbreviations and units (`GRR DRIVE LOG`, `RECORDING`, `STANDBY`, `GPS`, `km/h`, `RPM`, `OBD-II`, `ELM327`, `JSON`, `dBm`) stay in Latin uppercase or SI symbols. Never display third-party OBD-II adapter brand names in the UI; refer to hardware generically as `ELM327` / `OBD-II`.
+
+- **Sentence style:** Use concise polite-formal Korean (`합니다` / `습니다`) for setting subtitles, status notices, and empty or permission prompts (for example, `시동을 걸고 블루투스가 연결되면 자동으로 시작합니다`, `45초 안에 다시 연결되면 기록을 이어갑니다`, `차량 연결이 끊겨 잠시 후 자동 종료합니다`, `아직 기록이 없습니다`, `짧은 세션은 저장하지 않았습니다`, `이동이 없어 저장하지 않았습니다`). Omit trailing periods on titles, metric labels, badges, and button text.
+- **Two distinct duration labels:** Never merge total elapsed time and moving time into one label:
+  - `주행 시간` — total elapsed session time from start to stop, including stationary intervals.
+  - `주행 시간(이동)` — moving duration only, counting intervals where speed exceeds 3 km/h.
+- **Canonical domain terminology:**
+  - Live and detail metrics: `시간`, `거리`, `지점`, `주행 시간`, `주행 시간(이동)`, `이동 거리`, `최고 속도`, `평균 속도`, `기록 지점`, `최고 km/h`, `RPM`, `스로틀`, `냉각수`.
+  - GPS and car-link status: `GPS 수신`, `GPS 대기`, `위치 권한 필요`, `위치 사용 불가`, `GPS 오류`, `차량 연결됨`, `차량 연결 없음`, `연결 확인 중`, `연결 중`, `연결 안 됨`, `연결 오류`, `선택 안 함`, `선택됨`.
+  - Session trigger badges: `자동` (car Bluetooth), `수동` (manual start).
+- **Button labels (verb phrases):**
+  - Primary and secondary CTAs: `주행 기록 시작` (idle), `기록 정지` (recording), `JSON 내보내기`, `삭제`.
+  - Text buttons (`WeftButtonVariant.Text`): `← 목록`, `새로고침`, `기기 선택` / `닫기`, `어댑터 선택` / `닫기`, `권한 허용`, `주변 기기 검색` (`검색 중…` while scanning), `연결` / `연결 해제`.
+- **Numeric and date formatting:** Zero-pad the hero speed to three digits (`042`); show summary speeds as whole integers (`92`); format durations as `mm:ss` under one hour and `h:mm:ss` at or above one hour; show distance in `m` below 1 km and one-decimal `km` at or above 1 km; format session dates as `YYYY.MM.DD (요일)` and local timestamps as `MM/DD HH:mm`.
+
+## Components
+
+Screens are composed exclusively from `:weft-core` primitives: `WeftScaffold`, `WeftTopBar`, `WeftSurface`, `WeftCard`, `WeftText`, `WeftButton` (`Primary`, `Secondary`, `Text`), `WeftSwitch`, `WeftDivider`, and `WeftSnackbarHost(rememberWeftSnackbarState())`. (`WeftDialog` and `WeftBottomSheet` are not yet rendered in v0.2.6; if confirmation or sheet flows are added, use `WeftDialog` for short blocking decisions such as delete confirmation and `WeftBottomSheet` for longer picker lists.)
+
+- **Home screen (`HomeScreen`):** `WeftScaffold` with `WeftTopBar` (`GRR DRIVE LOG` title + `DeviceStatusBadge`), `HomeBottomBar` in `bottomBar`, `WeftSnackbarHost` in `snackbarHost`, and one root `LazyColumn` rendering `RecordingCard`, `SettingsCard`, the `최근 주행` header with `새로고침` text button, and `EmptySessions` or `SessionRow` cards. Handles four core states: standby, recording, auto-stop grace (`차량 연결이 끊겨 잠시 후 자동 종료합니다`), and first run without permissions (`위치 권한 필요` with empty session list).
+- **`RecordingCard`:** `WeftSurface` (`rounded.large`, `spacing.lg` padding; `surfaceVariant` in standby, `primary` at 12% alpha while recording). Displays `PulsingDot` (`error` dot) + `RECORDING` (`primary`) or `STANDBY` (`onSurfaceVariant`), `GpsBadge`, live speed in `WeftTextRole.Display` (`onSurface` when recording, `onDisabled` in standby) beside `km/h` (`Caption`), three `Metric` blocks (`시간`, `거리`, `지점` — `Caption` in `onSurfaceVariant` over `Title` in `onSurface`), an optional `WeftDivider` + `ObdTelemetryRow` (`RPM`, `스로틀`, `냉각수`), and conditional `Caption` status lines (auto-stop grace in `primary`, non-live GPS message and discard reason in `onSurfaceVariant`).
+- **Status pills and badges:** `DeviceStatusBadge` (`status-pill` on `surfaceVariant` with `success` dot when connected and `onSurfaceVariant` dot/text otherwise); `GpsBadge` (`Caption` tinted `success` for `GPS 수신`, `primary` for `GPS 대기` while waiting for a fix, `onSurfaceVariant` when idle, and `error` for `위치 권한 필요` / `위치 사용 불가` / `GPS 오류`); `TriggerBadge` (`disabledContainer` pill with `success` text for `자동` or `onSurfaceVariant` text for `수동`).
+- **`SettingsCard`:** `WeftSurface` (`surfaceVariant`, `rounded.large`) separated by `WeftDivider` into `CarBluetoothSection` (paired-device picker with `기기 선택`/`닫기` and `권한 허용` text buttons), `ObdAdapterSection` (ELM327 BLE scanner with `어댑터 선택`/`닫기`, `권한 허용`, `주변 기기 검색`, `연결`/`연결 해제` text buttons, and live adapter status tinted `success` when connected), and three `ToggleRow` controls (`WeftSwitch`) for OBD-II recording, auto-start, and auto-stop.
+- **Session list (`SessionRow` and `EmptySessions`):** `SessionRow` uses a clickable `WeftCard` (`surface`/`onSurface`) showing session date (`Label`), `TriggerBadge`, timestamp/duration/distance metadata (`Caption`), and right-aligned peak speed (`Title` + `최고 km/h` `Caption`). `EmptySessions` uses `WeftSurface` (`surfaceVariant`, `rounded.large`, `spacing.xl` padding) with centered `아직 기록이 없습니다` (`Title`) and setup guidance (`Caption`, `onSurfaceVariant`).
+- **Primary CTA (`HomeBottomBar`):** Pinned in `WeftScaffold(bottomBar = { ... })` on `surface` with a top `WeftDivider`, containing one full-width `WeftButton`: `WeftButtonVariant.Primary` (`주행 기록 시작`) while idle, switching to `WeftButtonVariant.Secondary` (`기록 정지`) while recording. Never float the primary action inside scrolling content.
+- **Session detail screen (`SessionDetailScreen`):** `WeftScaffold` with `WeftTopBar` (session date title, `← 목록` `WeftButtonVariant.Text` navigation action, `TriggerBadge` action) and one root `LazyColumn` holding start-time/vehicle metadata (`Caption`), `RouteCanvas` (north-up Compose `Canvas` in a `surfaceVariant` `rounded.large` frame using `outline` for the 4x4 grid, `primary` for the route stroke and 18% halo, `success` for the start dot, `error` for the end dot, and `background` for marker cores), `StatsGrid` (six `StatCell` items in two rows: `주행 시간`, `이동 거리`, `최고 속도`, `평균 속도`, `기록 지점`, `주행 시간(이동)` — each `Caption` over `Label`), and an action row with `JSON 내보내기` (`WeftButtonVariant.Primary`) and `삭제` (`WeftButtonVariant.Secondary`).
+- **Transient confirmation (`WeftSnackbarHost`):** `HomeScreen` forwards `ControllerState.message` once to `WeftSnackbarHost(rememberWeftSnackbarState())` in `WeftScaffold`'s `snackbarHost` slot and immediately calls `onDismissMessage()` so messages never repeat across recompositions.
+- **Empty, loading, and error states:** Empty session lists render `EmptySessions` on `surfaceVariant` with `onSurfaceVariant` copy; loading a session log keeps `RouteCanvas` framed on its `outline` grid and populates `StatsGrid` from `summary.stats` so layout bounds do not jump; GPS or permission failures paint the `error` role (`GpsBadge`) paired with explanatory copy and an explicit recovery control (`권한 허용`), never neutral `surface` alone.
+- **Icons:** v0.2.6 uses text labels, circular status dots, and Compose `Canvas` without vector icon packs. Any future icons must inherit adjacent text colour (`onSurface`, `onSurfaceVariant`, or `onPrimary` inside filled buttons).
+
+`npx --yes @google/design.md lint DESIGN.md` exits `0` with no errors and three `contrast-ratio` findings, all on Montage's own pairings rather than app overrides: `button-primary` `#FFFFFF` on `#3385FF` at 3.54:1, `button-secondary` `#FFFFFF` on `#1A75FF` at 4.17:1, and `button-text` `#3385FF` on `#212225` at 4.50:1. The app does not restyle them; closing any of them needs a leaf or design-system change, so they are recorded here rather than fixed in screen code. The same ownership applies to `control-disabled`, whose `on-disabled` label is `#989BA2` at 16% — the dimmest pairing in the app — and to the 12% `primary` tint that marks an active `RecordingCard`, which is a fill-only treatment that carries no text.
+
+## Do's and Don'ts
+
+- Do render every screen inside `WeftScaffold` with one root `LazyColumn` and never nest vertical scroll containers inside it.
+- Do keep container nesting to at most two levels (`surface` containing `surfaceVariant` or `disabledContainer`); never nest a card inside a card beyond one container level.
+- Do read every colour, typography role, spacing step, and corner shape from `LocalWeftTheme.current`; never write literal colours, corner radii, or `dp` spacing values in screen code, and never copy hex values, font sizes, or pixel values from `DESIGN.md` into Kotlin.
+- Do provide a `@Preview @Composable` with deterministic sample state wrapped in `WeftApp(previewWeft)` for every concrete UI composable (use function-level `@Suppress("WEFT_MISSING_COMPOSE_PREVIEW")` with `// WEFT_MISSING_COMPOSE_PREVIEW: <reason>` on the preceding line only when genuinely non-previewable).
+- Do keep `WeftNavTransitions` (5% slide plus fade) from `:weft-navigation` as the sole navigation animation; never invent custom transitions or add another navigation stack.
+- Don't install or declare a second design system alongside `MontageDesignSystem { darkTheme = true }` recorded in `WEFT.md`.
+- Don't import `MaterialTheme`, `MiuixTheme`, `androidx.compose.material*`, `org.jetbrains.compose.material*`, `top.yukonga.miuix.*`, `run.thespot.montage.*`, or `com.wanted.android.wanted.design.*` in `:androidApp` or `:feature:home`.
+- Don't paint any colour that the installed Montage leaf does not resolve (including the `#38BDF8` launcher-icon cyan) or inject an app-side palette.
