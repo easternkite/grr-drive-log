@@ -4,6 +4,10 @@ import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.UdsDiff
+import com.easternkite.grrdrivelog.core.UdsDiffProbePlan
+import com.easternkite.grrdrivelog.core.UdsDiffReport
+import com.easternkite.grrdrivelog.core.UdsDiffReportCodec
 import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeReport
 import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
@@ -36,6 +40,9 @@ public data class ControllerState(
     public val obdScanning: Boolean = false,
     public val obdPermissionGranted: Boolean = true,
     public val udsProbe: UdsProbeState = UdsProbeState(),
+    public val udsDiff: UdsDiffState = UdsDiffState(),
+    /** The session the last [DriveSessionController.stopRecording] ended, for the end notification. */
+    public val lastFinished: FinishedSession? = null,
 )
 
 /** Progress and the last shareable diagnostic report. */
@@ -48,6 +55,41 @@ public data class UdsProbeState(
     public val reportJson: String? = null,
     public val reportFileName: String? = null,
 ) {
+    public val hasReport: Boolean get() = reportJson != null
+}
+
+/** Which half of the two-step diff scan has been captured. */
+public enum class UdsDiffPhase {
+    /** Nothing captured yet. */
+    IDLE,
+
+    /** The resting pass is stored; the operated pass can run. */
+    BASELINE_READY,
+
+    /** Both passes ran and the byte changes below describe them. */
+    COMPARED,
+}
+
+/** Progress of the two-step diff scan and the last comparison it produced. */
+public data class UdsDiffState(
+    public val running: Boolean = false,
+    public val phase: UdsDiffPhase = UdsDiffPhase.IDLE,
+    public val completed: Int = 0,
+    public val total: Int = UdsDiffProbePlan.queries.size,
+    /** Positive answers the resting pass captured. */
+    public val baselineAnswered: Int = 0,
+    public val baselineAtMillis: Long? = null,
+    /** Queries both passes answered, whether or not their bytes moved. */
+    public val compared: Int = 0,
+    /** Payload bytes that moved between the two passes. */
+    public val changedBytes: Int = 0,
+    /** Queries whose answer changed at all. */
+    public val changedEntries: Int = 0,
+    public val reportJson: String? = null,
+    public val reportFileName: String? = null,
+) {
+    public val hasBaseline: Boolean get() = phase != UdsDiffPhase.IDLE
+
     public val hasReport: Boolean get() = reportJson != null
 }
 
@@ -81,6 +123,10 @@ public class DriveSessionController(
     private var obdScanJob: Job? = null
     private var obdPollJob: Job? = null
     private var udsProbeJob: Job? = null
+    private var udsDiffJob: Job? = null
+    /** Resting answers of the diff scan, kept in memory between the two taps. */
+    private var udsDiffBaseline: List<UdsProbeResult>? = null
+    private var udsDiffBaselineAtMillis: Long? = null
     private var resumePollingAfterProbe = false
     private var started = false
 
@@ -129,6 +175,7 @@ public class DriveSessionController(
         if (finished != null) {
             mutableState.update {
                 it.copy(
+                    lastFinished = finished,
                     message = when {
                         finished.saved -> "주행 로그를 저장했습니다 · ${finished.stats.sampleCount}개 지점"
                         finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
@@ -360,6 +407,136 @@ public class DriveSessionController(
         }
     }
 
+    /**
+     * First tap of the diff scan: records the resting answers of every controller in
+     * [UdsDiffProbePlan] while the car stands still, and keeps them until the second tap.
+     */
+    public fun captureUdsDiffBaseline() {
+        startUdsDiffScan(isBaseline = true)
+    }
+
+    /**
+     * Second tap of the diff scan: records the answers again while the driver holds the steering
+     * wheel, the brake and the accelerator, compares them with the resting pass, and publishes a
+     * shareable report.
+     */
+    public fun captureUdsDiffAction() {
+        startUdsDiffScan(isBaseline = false)
+    }
+
+    private fun startUdsDiffScan(isBaseline: Boolean) {
+        val source = obd ?: return
+        if (mutableState.value.udsDiff.running || udsDiffJob?.isActive == true) return
+        if (!isBaseline && udsDiffBaseline == null) {
+            mutableState.update { it.copy(message = "기준(정지)을 먼저 찍으세요") }
+            return
+        }
+        udsDiffJob = scope.launch {
+            val wasRecording = recorder.isRecording
+            val previous = mutableState.value.udsDiff
+            resumePollingAfterProbe = wasRecording
+            stopObdPolling()
+            try {
+                val address = mutableState.value.settings.selectedObdAdapterAddress
+                    ?.takeIf(String::isNotBlank)
+                if (address == null) {
+                    mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
+                    return@launch
+                }
+                if (!source.status.value.isConnected) source.connect(address)
+
+                val total = UdsDiffProbePlan.queries.size
+                mutableState.update {
+                    it.copy(
+                        udsDiff = previous.copy(running = true, completed = 0, total = total),
+                        message = if (isBaseline) {
+                            "기준(정지)을 찍는 중입니다 · 차를 세운 채 기다리세요"
+                        } else {
+                            "조작(핸들·페달)을 찍는 중입니다 · 그대로 잡고 계세요"
+                        },
+                    )
+                }
+                val results = source.probe(
+                    queries = UdsDiffProbePlan.queries,
+                    queryTimeoutMillis = UdsDiffProbePlan.QUERY_TIMEOUT_MILLIS,
+                ) { result ->
+                    mutableState.update { current ->
+                        current.copy(udsDiff = current.udsDiff.copy(completed = current.udsDiff.completed + 1))
+                    }
+                }
+                if (isBaseline) {
+                    udsDiffBaseline = results
+                    udsDiffBaselineAtMillis = time.nowMillis()
+                    val answered = results.count(UdsProbeResult::isPositiveResponse)
+                    mutableState.update {
+                        it.copy(
+                            udsDiff = UdsDiffState(
+                                running = false,
+                                phase = UdsDiffPhase.BASELINE_READY,
+                                completed = results.size,
+                                total = results.size,
+                                baselineAnswered = answered,
+                                baselineAtMillis = udsDiffBaselineAtMillis,
+                            ),
+                            message = "기준(정지)을 찍었습니다 · 핸들·페달을 잡은 뒤 2단계를 누르세요",
+                        )
+                    }
+                } else {
+                    val baseline = udsDiffBaseline
+                    if (baseline == null) {
+                        mutableState.update {
+                            it.copy(udsDiff = previous.copy(running = false), message = "기준(정지)을 먼저 찍으세요")
+                        }
+                        return@launch
+                    }
+                    val createdAtMillis = time.nowMillis()
+                    val report = UdsDiffReport(
+                        createdAtMillis = createdAtMillis,
+                        baselineAtMillis = udsDiffBaselineAtMillis,
+                        adapterIdentity = source.status.value.adapterIdentity,
+                        vehicleName = mutableState.value.settings.vehicleName,
+                        entries = UdsDiff.compare(baseline, results),
+                        baseline = baseline,
+                        action = results,
+                    )
+                    val json = UdsDiffReportCodec.encode(report)
+                    mutableState.update {
+                        it.copy(
+                            udsDiff = UdsDiffState(
+                                running = false,
+                                phase = UdsDiffPhase.COMPARED,
+                                completed = results.size,
+                                total = results.size,
+                                baselineAtMillis = udsDiffBaselineAtMillis,
+                                baselineAnswered = baseline.count(UdsProbeResult::isPositiveResponse),
+                                compared = report.comparedCount,
+                                changedBytes = report.changedByteCount,
+                                changedEntries = report.changedEntryCount,
+                                reportJson = json,
+                                reportFileName = UdsDiffReportCodec.fileName(createdAtMillis),
+                            ),
+                            message = "비교 스캔 완료 · 변경 바이트 ${report.changedByteCount}곳 / ${report.changedEntryCount}개 항목",
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                mutableState.update {
+                    it.copy(
+                        udsDiff = previous.copy(running = false),
+                        message = "비교 스캔이 중단됐습니다 · OBD-II 연결을 확인하세요",
+                    )
+                }
+            } finally {
+                mutableState.update { current -> current.copy(udsDiff = current.udsDiff.copy(running = false)) }
+                if (resumePollingAfterProbe && recorder.isRecording) startObdPolling()
+                resumePollingAfterProbe = false
+                udsDiffJob = null
+            }
+        }
+    }
+
     public suspend fun refreshSessions() {
         mutableState.update { it.copy(sessions = store.list()) }
     }
@@ -447,6 +624,9 @@ public class DriveSessionController(
      */
     private fun cancelUdsProbe() {
         resumePollingAfterProbe = false
+        udsDiffJob?.cancel()
+        udsDiffJob = null
+        mutableState.update { it.copy(udsDiff = it.udsDiff.copy(running = false)) }
         val job = udsProbeJob ?: return
         udsProbeJob = null
         job.cancel()

@@ -31,10 +31,14 @@ about drive logic.
   (fine location, `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, notifications) but keeps no selected-session
   state.
 - `DriveSessionService` holds the `location` foreground-service type, shows the ongoing notification
-  with a stop action, and stops itself when the controller reports the session ended. It owns no
+  with a stop action, and stops itself when the controller reports the session ended. On the way out
+  it posts an end notification on its own channel (`주행 기록 종료 알림`, id 4022) with the saved
+  duration/distance/sample summary or the discard reason, so a stop cannot go unnoticed. It owns no
   recording state.
-- `CarLinkReceiver` receives `HEADSET`/`A2DP` connection-state broadcasts while the app is closed and
-  forwards them to `GrrApplication.onSystemCarEvent(...)`, then asks the service to start or notify.
+- `CarLinkReceiver` receives `HEADSET`/`A2DP` connection-state broadcasts, `ACL_DISCONNECTED` and
+  `ACTION_STATE_CHANGED` while the app is closed and forwards them to
+  `GrrApplication.onSystemCarEvent(...)` / `onSystemBluetoothOff()`, then asks the service to start
+  or notify.
 - `ShareLog` writes a session JSON or a probe report JSON into the cache and shares it through the
   `FileProvider` authority `${applicationId}.fileprovider` (both use the `share/` cache path).
 

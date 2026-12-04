@@ -71,6 +71,8 @@ import com.easternkite.grrdrivelog.recording.ObdConnectionState
 import com.easternkite.grrdrivelog.recording.ObdStatus
 import com.easternkite.grrdrivelog.recording.RecorderSettings
 import com.easternkite.grrdrivelog.recording.RecorderSnapshot
+import com.easternkite.grrdrivelog.recording.UdsDiffPhase
+import com.easternkite.grrdrivelog.recording.UdsDiffState
 import com.easternkite.grrdrivelog.recording.UdsProbeState
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftApp
@@ -111,6 +113,10 @@ public data class GrrActions(
     public val onDisconnectObd: () -> Unit = {},
     public val onRunUdsProbe: () -> Unit = {},
     public val onShareUdsProbe: () -> Unit = {},
+    public val onCaptureUdsDiffBaseline: () -> Unit = {},
+    public val onCaptureUdsDiffAction: () -> Unit = {},
+    public val onShareUdsDiff: () -> Unit = {},
+    public val onToggleSaveStationary: (Boolean) -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -519,6 +525,13 @@ private fun SettingsCard(
                 checked = state.settings.autoStopOnCarDisconnect,
                 onCheckedChange = actions.onToggleAutoStop,
             )
+            WeftDivider()
+            ToggleRow(
+                title = "이동 없어도 저장",
+                subtitle = "주차 중 OBD·엔진 테스트 기록도 저장합니다",
+                checked = state.settings.saveStationarySessions,
+                onCheckedChange = actions.onToggleSaveStationary,
+            )
         }
     }
 }
@@ -771,12 +784,20 @@ private fun ObdAdapterSection(
                 onClick = onOpenPicker,
             )
         }
-        if (state.obd.isConnected || state.udsProbe.hasReport) {
+        if (state.obd.isConnected || state.udsProbe.hasReport || state.udsDiff.hasBaseline) {
             UdsProbeRow(
                 probe = state.udsProbe,
                 connected = state.obd.isConnected,
                 onRun = actions.onRunUdsProbe,
                 onShare = actions.onShareUdsProbe,
+            )
+            WeftDivider()
+            UdsDiffRow(
+                diff = state.udsDiff,
+                connected = state.obd.isConnected,
+                onCaptureBaseline = actions.onCaptureUdsDiffBaseline,
+                onCaptureAction = actions.onCaptureUdsDiffAction,
+                onShare = actions.onShareUdsDiff,
             )
         }
     }
@@ -817,6 +838,65 @@ private fun UdsProbeRow(
                 InlineTextAction(
                     label = "프로브 결과 공유",
                     enabled = !probe.running,
+                    onClick = onShare,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The two-step diff scan: capture the resting answers, capture them again while the driver holds the
+ * wheel and the pedals, then share the byte changes. Kept as two text actions because the driver
+ * taps them in the car, one stage at a time, between the two passes.
+ */
+@Composable
+private fun UdsDiffRow(
+    diff: UdsDiffState,
+    connected: Boolean,
+    onCaptureBaseline: () -> Unit,
+    onCaptureAction: () -> Unit,
+    onShare: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val caption = when {
+        diff.running -> "비교 스캔 ${diff.completed}/${diff.total} 진행 중 · 화면을 끄지 마세요"
+        diff.hasReport -> "변경 바이트 ${diff.changedBytes}곳 감지 · ${diff.changedEntries}개 항목 / ${diff.compared}개 비교"
+        diff.hasBaseline -> "기준(정지) 기록됨 · 핸들·페달을 조작한 뒤 2단계를 누르세요"
+        else -> "정지 상태와 조작 상태의 응답 바이트를 비교합니다"
+    }
+    val label = if (diff.running) "스캔 중…" else null
+
+    Column(Modifier.fillMaxWidth().padding(top = theme.spacing.sm)) {
+        WeftText(
+            caption,
+            role = WeftTextRole.Caption,
+            color = theme.colors.onSurfaceVariant,
+        )
+        if (connected) {
+            Spacer(Modifier.height(theme.spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                InlineTextAction(
+                    label = label ?: "기준(정지) 찍기",
+                    enabled = !diff.running,
+                    onClick = onCaptureBaseline,
+                )
+                Spacer(Modifier.width(theme.spacing.sm))
+                InlineTextAction(
+                    label = label ?: "조작(핸들·페달) 찍기",
+                    enabled = !diff.running && diff.hasBaseline,
+                    onClick = onCaptureAction,
+                )
+            }
+        }
+        if (diff.hasReport) {
+            Spacer(Modifier.height(theme.spacing.xs))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                InlineTextAction(
+                    label = "비교 결과 공유",
+                    enabled = !diff.running,
                     onClick = onShare,
                 )
             }
@@ -1909,6 +1989,52 @@ private fun UdsProbeRowRunningWithReportPreview() {
                     ),
                     connected = true,
                     onRun = {},
+                    onShare = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "비교 스캔 · 대기", showBackground = true, widthDp = 372)
+@Composable
+private fun UdsDiffRowIdlePreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                UdsDiffRow(
+                    diff = UdsDiffState(),
+                    connected = true,
+                    onCaptureBaseline = {},
+                    onCaptureAction = {},
+                    onShare = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "비교 스캔 · 변경 감지", showBackground = true, widthDp = 372)
+@Composable
+private fun UdsDiffRowComparedPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                UdsDiffRow(
+                    diff = UdsDiffState(
+                        phase = UdsDiffPhase.COMPARED,
+                        completed = 11,
+                        total = 11,
+                        baselineAnswered = 6,
+                        compared = 6,
+                        changedBytes = 7,
+                        changedEntries = 3,
+                        reportJson = "{}",
+                        reportFileName = "uds-diff-20261204T131512.json",
+                    ),
+                    connected = true,
+                    onCaptureBaseline = {},
+                    onCaptureAction = {},
                     onShare = {},
                 )
             }

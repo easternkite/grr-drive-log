@@ -30,12 +30,18 @@ contract between the app and the overlay rather than an internal detail of the U
   `?`, `7F` negative responses) and decodes the standard PIDs; `Elm327ResponseFramer` buffers the
   chunks a BLE notification delivers. Both are pure Kotlin so the framing rules are host-tested;
   the Bluetooth transport lives in `:feature:recording`'s `androidMain`.
-- `UdsProbePlan` is the fixed read-only query walk (35 queries over `7DF`, `7C6`, `7D1`, `7D0`,
+- `UdsProbePlan` is the fixed read-only query walk (41 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then
   `ATSH 7DF`/`ATCRA`/`ATAR`/`ATH0`). `UdsProbeProtocol.answer(...)` reads a headered answer
   (ISO-TP PCI byte, positive service, `7F` negative code, respondent header) without decoding ECU
   payloads, and `UdsProbeReportCodec` encodes the shareable `uds-probe-YYYYMMDDTHHMMSS.json` payload.
+- `UdsDiffProbePlan` is the short two-pass walk (11 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`)
+  that the in-car comparison scan runs twice; `UdsProbeProtocol.positiveResponsePayload(...)` reads
+  one answer's value bytes (identifier bytes included, consecutive ISO-TP frames joined) and
+  `UdsDiff.compare(...)` aligns two passes by `(header, command)` into `UdsDiffEntry`/`UdsByteChange`.
+  `UdsDiffReport`/`UdsDiffReportCodec` carry both raw passes plus the changes as
+  `uds-diff-YYYYMMDDTHHMMSS.json`.
 
 ## Dependencies and hierarchy
 

@@ -33,10 +33,12 @@ which keeps every screen renderable in a preview.
   destinations without adding Android types to this module.
 - `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth, the
   ELM327 OBD-II adapter (toggle, scan, select, connect, disconnect, run the read-only UDS probe,
-  share its report), navigation, sharing, deletion, refresh and message dismissal.
+  share its report, capture the resting and operated passes of the comparison scan), the
+  `이동 없어도 저장` toggle, navigation, sharing, deletion, refresh and message dismissal.
 - `ObdAdapterSection` / `ObdAdapterRow` render the adapter picker from `ControllerState.obd` and
   `obdDevices`; `UdsProbeRow` sits under the adapter status while the adapter is connected or a probe
-  report exists and offers `UDS 프로브` / `프로브 중…` and `프로브 결과 공유`; `ObdTelemetryRow` shows
+  report exists, and `UdsDiffRow` follows it with `기준(정지) 찍기` / `조작(핸들·페달) 찍기` /
+  `비교 결과 공유`; `UdsProbeRow` offers `UDS 프로브` / `프로브 중…` and `프로브 결과 공유`; `ObdTelemetryRow` shows
   RPM, throttle and coolant on the recording card. Android-only starts, permission requests and both
   share paths (session JSON and probe report) are delegated through `GrrHostActions`.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,

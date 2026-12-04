@@ -80,15 +80,25 @@ public class AndroidCarLinkSource(
             when (intent.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
-                    if (state == BluetoothAdapter.STATE_OFF) {
-                        classicObserved = true
-                        connectedProfiles.clear()
-                        classicDeviceName = null
-                        classicDeviceAddress = null
-                        blePresent = false
-                        bleDeviceName = null
-                        publish("adapter")
+                    // Turning off already ends the link: waiting for STATE_OFF loses the last
+                    // broadcast when the adapter shuts down while a session is running.
+                    if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+                        acceptAdapterOff()
                     }
+                }
+
+                // The profile broadcasts are not guaranteed when the adapter switches off or the
+                // head unit cuts the link, so the ACL drop is a second, blunter signal.
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device = intent.bluetoothDevice() ?: return
+                    val address = device.safeAddress()
+                    val name = device.safeName()
+                    if (!selection().matchesCarBluetoothDevice(address, name)) return
+                    classicObserved = true
+                    connectedProfiles.clear()
+                    classicDeviceName = null
+                    classicDeviceAddress = null
+                    publish("acl")
                 }
 
                 BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
@@ -172,6 +182,23 @@ public class AndroidCarLinkSource(
         publish(event.source ?: "receiver")
     }
 
+    /**
+     * Bluetooth was switched off (or is switching off), so nothing can still be connected.
+     *
+     * The same clear runs from the in-process receiver and from [accept]'s manifest-only sibling in
+     * `:androidApp`, so a session that was started by the car link always sees the disconnect and
+     * can schedule its stop.
+     */
+    public fun acceptAdapterOff() {
+        classicObserved = true
+        connectedProfiles.clear()
+        classicDeviceName = null
+        classicDeviceAddress = null
+        blePresent = false
+        bleDeviceName = null
+        publish("adapter")
+    }
+
     /** Registers the receiver, starts the BLE watch, and emits the current state. */
     public fun start() {
         registerReceiver()
@@ -180,6 +207,11 @@ public class AndroidCarLinkSource(
         watcherJob = scope.launch {
             while (true) {
                 delay(BLE_TIMEOUT_CHECK_MILLIS)
+                // Safety net for a missed broadcast: a disabled adapter cannot hold a car link, and
+                // this is what ends a session whose disconnect broadcast never arrived.
+                if (!isAdapterEnabled() && (connectedProfiles.isNotEmpty() || !classicObserved)) {
+                    acceptAdapterOff()
+                }
                 if (blePresent && !classicConnected().orFalse() &&
                     System.currentTimeMillis() - lastBleSightingMillis > BLE_PRESENCE_TIMEOUT_MILLIS
                 ) {
@@ -235,6 +267,7 @@ public class AndroidCarLinkSource(
             addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Context.RECEIVER_NOT_EXPORTED
@@ -373,6 +406,9 @@ public class AndroidCarLinkSource(
         !selectedCarBluetoothAddress.isNullOrBlank() || !selectedCarBluetoothName.isNullOrBlank()
 
     private fun classicConnected(): Boolean? = if (classicObserved) connectedProfiles.isNotEmpty() else null
+
+    /** False only when the platform says the adapter exists and is switched off. */
+    private fun isAdapterEnabled(): Boolean = runCatching { adapter?.isEnabled }.getOrNull() ?: true
 
     private fun Boolean?.orFalse(): Boolean = this == true
 

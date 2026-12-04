@@ -152,7 +152,12 @@ public class DriveRecorder(
         val trigger = meta.trigger.kind
         val provisional = buildLog(meta.copy(endedAtMillis = endedAt))
         val stats = provisional.stats()
-        val reason = CarTriggerPolicy(settings).discardReason(trigger, stats)
+        // The notification and the discard rule both need a trace of the adapter, not just GPS.
+        val hasObdTelemetry = samples.any { sample ->
+            sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
+                sample.coolantTempC != null || sample.engineLoadPct != null
+        }
+        val reason = CarTriggerPolicy(settings).discardReason(trigger, stats, hasObdTelemetry)
         val keep = reason == null
         if (keep) {
             store.save(provisional)

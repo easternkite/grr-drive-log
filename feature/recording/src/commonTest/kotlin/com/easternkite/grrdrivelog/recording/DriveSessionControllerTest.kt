@@ -3,6 +3,8 @@ package com.easternkite.grrdrivelog.recording
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.UdsDiffProbePlan
+import com.easternkite.grrdrivelog.core.UdsDiffReportCodec
 import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeQuery
 import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
@@ -115,6 +117,7 @@ class DriveSessionControllerTest {
 
         override suspend fun probe(
             queries: List<UdsProbeQuery>,
+            queryTimeoutMillis: Long,
             onResult: (UdsProbeResult) -> Unit,
         ): List<UdsProbeResult> {
             probeCalls += 1
@@ -330,6 +333,43 @@ class DriveSessionControllerTest {
         assertTrue(obd.pollCalls > callsAfterProbe, "polling should resume while the session records")
         fixture.clock.now += 120_000L
         fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun twoStepDiffScanKeepsTheBaselineAndPublishesTheComparison() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(selectedObdAdapterAddress = "66:1E:21:22:09:E0"),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.captureUdsDiffAction()
+        runCurrent()
+        assertEquals(0, obd.probeCalls)
+        assertTrue(assertNotNull(fixture.controller.state.value.message).contains("기준(정지)을 먼저"))
+
+        fixture.controller.captureUdsDiffBaseline()
+        runCurrent()
+
+        val baseline = fixture.controller.state.value.udsDiff
+        assertEquals(UdsDiffPhase.BASELINE_READY, baseline.phase)
+        assertEquals(UdsDiffProbePlan.queries, obd.probedQueries)
+        assertTrue(baseline.hasBaseline)
+        assertFalse(baseline.hasReport)
+
+        fixture.controller.captureUdsDiffAction()
+        runCurrent()
+
+        val compared = fixture.controller.state.value.udsDiff
+        assertEquals(UdsDiffPhase.COMPARED, compared.phase)
+        assertEquals(2, obd.probeCalls)
+        val report = UdsDiffReportCodec.decode(assertNotNull(compared.reportJson))
+        assertEquals(compared.changedBytes, report.changedByteCount)
+        assertEquals(compared.compared, report.comparedCount)
+        assertTrue(assertNotNull(compared.reportFileName).matches(Regex("uds-diff-\\d{8}T\\d{6}\\.json")))
     }
 
     @Test

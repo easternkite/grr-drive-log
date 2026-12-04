@@ -121,6 +121,33 @@ class CarTriggerPolicyTest {
     }
 
     @Test
+    fun parkedSessionWithObdTelemetryIsKeptForAFewSeconds() {
+        val parked = DriveStats(sampleCount = 40, durationMillis = 600_000L, distanceMeters = 0.0, maxSpeedKph = 0.0, averageSpeedKph = 0.0, movingDurationMillis = 0L)
+
+        assertEquals(
+            DiscardReason.TOO_LITTLE_MOVEMENT,
+            policy.discardReason(TriggerKind.CAR_BLUETOOTH, parked),
+        )
+        assertNull(policy.discardReason(TriggerKind.CAR_BLUETOOTH, parked, hasObdTelemetry = true))
+        assertEquals(
+            DiscardReason.TOO_SHORT,
+            policy.discardReason(TriggerKind.CAR_BLUETOOTH, parked.copy(durationMillis = 2_000L), hasObdTelemetry = true),
+        )
+    }
+
+    @Test
+    fun stationarySaveToggleKeepsAParkedSession() {
+        val parkedPolicy = CarTriggerPolicy { settings.copy(saveStationarySessions = true) }
+        val parked = DriveStats(sampleCount = 12, durationMillis = 8_000L, distanceMeters = 0.0, maxSpeedKph = 0.0, averageSpeedKph = 0.0, movingDurationMillis = 0L)
+
+        assertNull(parkedPolicy.discardReason(TriggerKind.CAR_BLUETOOTH, parked))
+        assertEquals(
+            DiscardReason.TOO_SHORT,
+            parkedPolicy.discardReason(TriggerKind.CAR_BLUETOOTH, parked.copy(durationMillis = 1_000L)),
+        )
+    }
+
+    @Test
     fun manualSessionIsNeverDiscarded() {
         val empty = DriveStats.EMPTY
         assertNull(policy.discardReason(TriggerKind.MANUAL, empty))

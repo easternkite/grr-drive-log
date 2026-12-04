@@ -23,6 +23,9 @@ public object Elm327Gatt {
 
     /** Millisecond budget for one PID round when the car bus is silent. */
     public const val PID_TIMEOUT_MILLIS: Long = 900L
+
+    /** Millisecond budget for one diagnostic query; a side controller may answer late. */
+    public const val UDS_QUERY_TIMEOUT_MILLIS: Long = 1_200L
 }
 
 /** Whether an OBD-II adapter is ready to be polled. */
@@ -105,10 +108,12 @@ public interface ObdTelemetrySource {
     /**
      * Runs the read-only diagnostic probe: headers on, one `ATSH <header>` per controller, the
      * plan's queries in order, then the restore commands. Polling must not run while this runs.
-     * [onResult] receives every finished query so the UI can count progress.
+     * [onResult] receives every finished query so the UI can count progress, and
+     * [queryTimeoutMillis] bounds how long one unanswered query holds the pass open.
      */
     public suspend fun probe(
         queries: List<UdsProbeQuery> = UdsProbePlan.queries,
+        queryTimeoutMillis: Long = Elm327Gatt.UDS_QUERY_TIMEOUT_MILLIS,
         onResult: (UdsProbeResult) -> Unit = {},
     ): List<UdsProbeResult>
 

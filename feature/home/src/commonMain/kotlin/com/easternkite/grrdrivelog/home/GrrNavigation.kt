@@ -156,6 +156,18 @@ private fun grrActions(
             }
         }
     },
+    onCaptureUdsDiffBaseline = { controller.captureUdsDiffBaseline() },
+    onCaptureUdsDiffAction = { controller.captureUdsDiffAction() },
+    onShareUdsDiff = {
+        controller.state.value.udsDiff.let { diff ->
+            diff.reportJson?.let { json ->
+                host.shareProbe(diff.reportFileName ?: "uds-diff.json", json)
+            }
+        }
+    },
+    onToggleSaveStationary = { enabled ->
+        scope.launch { controller.updateSettings { it.copy(saveStationarySessions = enabled) } }
+    },
     onDeleteSession = { id ->
         scope.launch {
             controller.deleteSession(id)

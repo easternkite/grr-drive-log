@@ -44,7 +44,10 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   the selected adapter when needed, runs `probe()` under the source's operation mutex (so no poll
   command can slip between probe commands), stores the encoded report in
   `ControllerState.udsProbe` (`completed`, `answered`, `total`, `reportJson`, `reportFileName`) and
-  resumes polling if a session was recording. A failed probe keeps the previous report and never
+  resumes polling if a session was recording. `captureUdsDiffBaseline()` / `captureUdsDiffAction()`
+  run the short `UdsDiffProbePlan` twice, keep the resting answers in memory, compare the operated
+  pass with `UdsDiff.compare`, and publish `ControllerState.udsDiff` (`UdsDiffPhase`, `changedBytes`,
+  `changedEntries`, `compared`, `reportJson`, `reportFileName`). A failed probe keeps the previous report and never
   stops, cancels or discards the recording.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
@@ -81,6 +84,12 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   runs only while a session records; stopping disconnects so another diagnostic app can take the
   adapter. No identifier, string or comment names an adapter brand — the code speaks `ELM327` and
   `OBD-II` only, and discovery works from the `0xFFF0` service or the user's pick.
+- An automatic session that carried OBD telemetry, or that ran with `saveStationarySessions` on, is
+  kept with only `stationaryMinimumMillis` (5 s) of recording instead of the 90 s / 500 m drive rule:
+  a parked OBD or engine test must be openable afterwards.
+- `AndroidCarLinkSource` treats `ACTION_ACL_DISCONNECTED`, `STATE_TURNING_OFF`/`STATE_OFF` and a
+  disabled adapter as a disconnect (`acceptAdapterOff()`), because a profile broadcast is not
+  guaranteed when Bluetooth switches off while a session records.
 - The probe sends read-only mode `01`/`21`/`22` requests only, never a write or control service, and
   always finishes its restore walk (`ATSH 7DF`, `ATCRA`, `ATAR`, `ATH0`) so the next poll round sees
   header-free answers again. `probe()` holds the operation mutex for the whole walk and must not be

@@ -12,6 +12,13 @@ public data class RecorderSettings(
     public val discardShorterThanMillis: Long = 90_000L,
     /** Sessions that moved less than this are not saved. */
     public val discardShorterThanMeters: Double = 500.0,
+    /**
+     * Keep an automatic session even when the car stood still, so a parked OBD or engine test can be
+     * opened afterwards. Only [stationaryMinimumMillis] of recording is still required.
+     */
+    public val saveStationarySessions: Boolean = false,
+    /** Shortest session kept by the stationary rules, in place of [discardShorterThanMillis]. */
+    public val stationaryMinimumMillis: Long = 5_000L,
     /** How often an in-progress session is written to disk so a crash does not lose the drive. */
     public val checkpointIntervalMillis: Long = 15_000L,
     /** Bluetooth address of the paired device selected as the car, when one is selected. */

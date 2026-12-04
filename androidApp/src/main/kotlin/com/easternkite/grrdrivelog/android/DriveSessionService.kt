@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.easternkite.grrdrivelog.home.formatDistance
 import com.easternkite.grrdrivelog.home.formatDuration
+import com.easternkite.grrdrivelog.recording.DiscardReason
+import com.easternkite.grrdrivelog.recording.FinishedSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +46,7 @@ class DriveSessionService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 scope.launch {
-                    app.controller.stopRecording()
+                    postFinishedNotification(app.controller.stopRecording())
                     stopSelf()
                 }
             }
@@ -92,6 +94,7 @@ class DriveSessionService : Service() {
                         ),
                     )
                 } else if (wasRecording) {
+                    postFinishedNotification(state.lastFinished)
                     stopSelf()
                 }
             }
@@ -137,11 +140,62 @@ class DriveSessionService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        // A finished session reports itself on a second, audible channel: the ongoing notification
+        // only disappears, which is why a stop (especially a failed automatic one) went unnoticed.
+        val result = NotificationChannel(
+            RESULT_CHANNEL_ID,
+            "주행 기록 종료 알림",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "주행 기록이 끝나면 저장 결과와 요약을 알려줍니다"
+        }
+        manager.createNotificationChannel(result)
+    }
+
+    /**
+     * Posts the end-of-session notification: the saved summary, or why the session was dropped.
+     *
+     * It uses its own id, so it survives the foreground notification disappearing and stays in the
+     * shade until the driver reads it; tapping it opens the app.
+     */
+    private fun postFinishedNotification(finished: FinishedSession?) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val text = when {
+            finished == null -> "기록이 끝났습니다"
+            finished.saved -> buildString {
+                append("저장됨 · ")
+                append(formatDuration(finished.stats.durationMillis))
+                append(" · ")
+                append(formatDistance(finished.stats.distanceMeters))
+                append(" · ${finished.stats.sampleCount}개 지점")
+            }
+
+            finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
+            finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
+            else -> "저장하지 않았습니다"
+        }
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+            .setContentTitle("주행 기록이 종료되었습니다")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        manager.notify(RESULT_NOTIFICATION_ID, notification)
     }
 
     companion object {
         private const val CHANNEL_ID = "drive-session"
+        private const val RESULT_CHANNEL_ID = "drive-session-result"
         private const val NOTIFICATION_ID = 4021
+        private const val RESULT_NOTIFICATION_ID = 4022
         private const val ACTION_STOP = "com.easternkite.grrdrivelog.STOP"
         private const val ACTION_TOGGLE = "com.easternkite.grrdrivelog.TOGGLE"
         private const val ACTION_CAR_LINK = "com.easternkite.grrdrivelog.CAR_LINK"

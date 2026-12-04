@@ -62,9 +62,25 @@ public class CarTriggerPolicy(
         }
     }
 
-    /** Returns why [stats] from an automatic session should be dropped, or `null` to keep it. */
-    public fun discardReason(trigger: TriggerKind, stats: DriveStats, settings: RecorderSettings = settings()): DiscardReason? {
+    /**
+     * Returns why [stats] from an automatic session should be dropped, or `null` to keep it.
+     *
+     * A parked OBD or engine test is worth keeping: when the session carried OBD telemetry (or the
+     * user turned on [RecorderSettings.saveStationarySessions]) the movement rule is skipped and
+     * only a light [RecorderSettings.stationaryMinimumMillis] of recording is required, because the
+     * user waited for a diagnostic answer rather than for a drive.
+     */
+    public fun discardReason(
+        trigger: TriggerKind,
+        stats: DriveStats,
+        hasObdTelemetry: Boolean = false,
+        settings: RecorderSettings = settings(),
+    ): DiscardReason? {
         if (trigger != TriggerKind.CAR_BLUETOOTH) return null
+        val keepsStationary = hasObdTelemetry || settings.saveStationarySessions
+        if (keepsStationary) {
+            return if (stats.durationMillis < settings.stationaryMinimumMillis) DiscardReason.TOO_SHORT else null
+        }
         if (stats.durationMillis < settings.discardShorterThanMillis) return DiscardReason.TOO_SHORT
         if (stats.distanceMeters < settings.discardShorterThanMeters) return DiscardReason.TOO_LITTLE_MOVEMENT
         return null

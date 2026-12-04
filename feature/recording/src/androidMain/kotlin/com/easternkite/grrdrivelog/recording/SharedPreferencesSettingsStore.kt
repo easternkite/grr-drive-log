@@ -23,6 +23,8 @@ public class SharedPreferencesSettingsStore(
             stopGraceMillis = prefs.getLong("stopGraceMillis", defaults.stopGraceMillis),
             discardShorterThanMillis = prefs.getLong("discardShorterThanMillis", defaults.discardShorterThanMillis),
             discardShorterThanMeters = prefs.getFloat("discardShorterThanMeters", defaults.discardShorterThanMeters.toFloat()).toDouble(),
+            saveStationarySessions = prefs.getBoolean("saveStationarySessions", defaults.saveStationarySessions),
+            stationaryMinimumMillis = prefs.getLong("stationaryMinimumMillis", defaults.stationaryMinimumMillis),
             checkpointIntervalMillis = prefs.getLong("checkpointIntervalMillis", defaults.checkpointIntervalMillis),
             selectedCarBluetoothAddress = prefs.getString(
                 "selectedCarBluetoothAddress",
@@ -67,6 +69,8 @@ public class SharedPreferencesSettingsStore(
             .putLong("stopGraceMillis", settings.stopGraceMillis)
             .putLong("discardShorterThanMillis", settings.discardShorterThanMillis)
             .putFloat("discardShorterThanMeters", settings.discardShorterThanMeters.toFloat())
+            .putBoolean("saveStationarySessions", settings.saveStationarySessions)
+            .putLong("stationaryMinimumMillis", settings.stationaryMinimumMillis)
             .putLong("checkpointIntervalMillis", settings.checkpointIntervalMillis)
             .putString("selectedCarBluetoothAddress", settings.selectedCarBluetoothAddress)
             .putString("selectedCarBluetoothName", settings.selectedCarBluetoothName)

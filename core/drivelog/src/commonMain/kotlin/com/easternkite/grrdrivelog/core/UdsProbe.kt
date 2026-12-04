@@ -8,6 +8,9 @@ import kotlinx.serialization.json.Json
 /** Current schema version for a read-only ECU probe report. */
 public const val UDS_PROBE_SCHEMA_VERSION: Int = 1
 
+/** Current schema version for a two-step (resting vs operated) diff scan report. */
+public const val UDS_DIFF_SCHEMA_VERSION: Int = 1
+
 /** One read-only request sent to a specific CAN identifier. */
 public data class UdsProbeQuery(
     /** CAN identifier the adapter transmits on, as ELM327 `ATSH` prints it: `7DF`, `7C6`, `7E0`. */
@@ -40,8 +43,14 @@ public object UdsProbePlan {
         UdsProbeQuery("7D1", "2102", "ABS local identifier 02"),
         UdsProbeQuery("7D1", "2103", "ABS local identifier 03"),
         UdsProbeQuery("7D1", "220101", "ABS identifier 0101"),
+        UdsProbeQuery("7D1", "220104", "ABS identifier 0104"),
         UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
         UdsProbeQuery("7D1", "22F400", "ABS identifier F400"),
+        UdsProbeQuery("7D4", "2101", "EPS local identifier 01"),
+        UdsProbeQuery("7D4", "2102", "EPS local identifier 02"),
+        UdsProbeQuery("7D4", "220101", "EPS identifier 0101"),
+        UdsProbeQuery("7D4", "22C101", "EPS identifier C101"),
+        UdsProbeQuery("7D4", "22F010", "EPS identifier F010"),
         UdsProbeQuery("7D0", "2101", "brake local identifier 01"),
         UdsProbeQuery("7D0", "2102", "brake local identifier 02"),
         UdsProbeQuery("7D0", "2103", "brake local identifier 03"),
@@ -63,7 +72,42 @@ public object UdsProbePlan {
     )
 
     /** Headers the plan searches, in the order it searches them. */
-    public val searchedHeaders: List<String> = listOf("7DF", "7C6", "7D1", "7D0", "7B3", "7B0", "7E0")
+    public val searchedHeaders: List<String> = listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0")
+}
+
+/**
+ * Short read-only plan for the two-step diff scan.
+ *
+ * The full probe walks 39 queries and takes far too long to hold a steering wheel, a brake pedal and
+ * an accelerator at the same time, so the scan asks only the identifiers that a 2017 Grandeur IG is
+ * known to answer and that carry steering, brake and pedal state: `7DF 0149`/`014A` (pedal), the ABS
+ * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, and the transmission at `730`. Two
+ * passes of this list fit in a couple of seconds each.
+ */
+public object UdsDiffProbePlan {
+    /** Every query in the exact order the scan sends it, grouped by transmit header. */
+    public val queries: List<UdsProbeQuery> = listOf(
+        UdsProbeQuery("7DF", "0149", "accelerator pedal D"),
+        UdsProbeQuery("7DF", "014A", "accelerator pedal E"),
+        UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
+        UdsProbeQuery("7D1", "220104", "ABS identifier 0104"),
+        UdsProbeQuery("7D4", "2101", "EPS local identifier 01"),
+        UdsProbeQuery("7D4", "2102", "EPS local identifier 02"),
+        UdsProbeQuery("7D4", "220101", "EPS identifier 0101"),
+        UdsProbeQuery("7D4", "22C101", "EPS identifier C101"),
+        UdsProbeQuery("7D4", "22F010", "EPS identifier F010"),
+        UdsProbeQuery("7A0", "22B008", "MDPS identifier B008"),
+        UdsProbeQuery("730", "22F010", "transmission identifier F010"),
+    )
+
+    /** Headers the scan searches, in the order it searches them. */
+    public val searchedHeaders: List<String> = listOf("7DF", "7D1", "7D4", "7A0", "730")
+
+    /**
+     * Answer budget for one query of the scan. A controller on a live bus answers in tens of
+     * milliseconds, and a missing one must not stall the pass the driver is holding the wheel for.
+     */
+    public const val QUERY_TIMEOUT_MILLIS: Long = 700L
 }
 
 /** ELM327 command vocabulary and response parsing for a read-only probe. */
@@ -167,14 +211,80 @@ public object UdsProbeProtocol {
         )
     }
 
+    /**
+     * Bytes of the first positive answer to [command] in [rawResponse], counted from the byte right
+     * after the positive service.
+     *
+     * The identifier bytes of a `22` request stay in the answer, so an index into the returned list
+     * is also the offset a raw dump shows minus the service byte. Consecutive ISO-TP frames are
+     * joined, which keeps a long block such as the ABS chassis answer whole.
+     */
+    public fun positiveResponsePayload(rawResponse: String, command: String): List<Int>? {
+        val expectedService = expectedPositiveService(command) ?: return null
+        val requestBytes = parseHexBytes(command) ?: return null
+        val expectedData = requestBytes.drop(1)
+
+        val assembled = ArrayList<Int>()
+        var started = false
+        Elm327Protocol.payloadLines(rawResponse, command).forEach { line ->
+            val frame = parseFrame(line)?.bytes ?: return@forEach
+            if (frame.isEmpty()) return@forEach
+            when (frame[0] ushr 4) {
+                // Single and first frame: the length nibble and byte sit before the service.
+                0 -> if (!started) {
+                    assembled += frame.drop(1)
+                    started = true
+                }
+
+                1 -> if (!started) {
+                    assembled += frame.drop(2)
+                    started = true
+                }
+                // Consecutive frame: one sequence byte, then the rest of the answer.
+                2 -> if (started) assembled += frame.drop(1)
+                else -> Unit
+            }
+        }
+
+        if (!started) return null
+        if (assembled.firstOrNull() != expectedService) return null
+        if (assembled.drop(1).take(expectedData.size) != expectedData) return null
+        return assembled.drop(1)
+    }
+
     private fun parseLine(line: String): ParsedLine? {
+        val frame = parseFrame(line) ?: return null
+        val bytes = frame.bytes
+        val firstByte = bytes.first()
+        val pciType = firstByte ushr 4
+        val serviceIndex = when (pciType) {
+            0 -> 1
+            1 -> 2
+            // Consecutive and flow-control frames carry no service byte of their own.
+            2, 3 -> return null
+            else -> 0
+        }
+        val service = bytes.getOrNull(serviceIndex) ?: return null
+        val negativeResponseCode = if (service == NEGATIVE_RESPONSE_SERVICE) {
+            bytes.getOrNull(serviceIndex + 2)
+        } else {
+            null
+        }
+        return ParsedLine(frame.header, service, negativeResponseCode, bytes.drop(serviceIndex + 1))
+    }
+
+    /**
+     * Hex bytes of one adapter answer line with the optional CAN header split off.
+     *
+     * `ATS1` (the state the probe leaves behind) prints `7E8 06 41 00 BE 3E B8 13`, and a spaceless
+     * line such as `7E8064100BE3EB813` is the same answer without token boundaries.
+     */
+    private fun parseFrame(line: String): Frame? {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return null
         val tokens = trimmed.split(WHITESPACE).filter(String::isNotEmpty)
         if (tokens.isEmpty()) return null
 
-        // `ATS0` (the state normal polling leaves behind) prints a spaceless line such as
-        // `7E8064100BE3EB813`. Split the three-digit CAN header off before decoding the bytes.
         val compact = tokens.singleOrNull()
         val header: String?
         val payloadTokens: List<String>
@@ -192,24 +302,13 @@ public object UdsProbeProtocol {
         }
         val bytes = payloadTokens.mapNotNull(::parseHexBytes).flatten()
         if (bytes.isEmpty()) return null
-
-        val firstByte = bytes.first()
-        val pciType = firstByte ushr 4
-        val serviceIndex = when (pciType) {
-            0 -> 1
-            1 -> 2
-            // Consecutive and flow-control frames carry no service byte of their own.
-            2, 3 -> return null
-            else -> 0
-        }
-        val service = bytes.getOrNull(serviceIndex) ?: return null
-        val negativeResponseCode = if (service == NEGATIVE_RESPONSE_SERVICE) {
-            bytes.getOrNull(serviceIndex + 2)
-        } else {
-            null
-        }
-        return ParsedLine(header, service, negativeResponseCode, bytes.drop(serviceIndex + 1))
+        return Frame(header, bytes)
     }
+
+    private data class Frame(
+        val header: String?,
+        val bytes: List<Int>,
+    )
 
     private fun hasMatchingRequestData(parsed: ParsedLine, command: String): Boolean {
         val requestBytes = parseHexBytes(command) ?: return false
@@ -305,6 +404,131 @@ public object UdsProbeReportCodec {
 
     /** Creates a stable UTC filename for a probe report. */
     public fun fileName(createdAtMillis: Long): String = "uds-probe-${utcStamp(createdAtMillis)}.json"
+}
+
+/** Byte offset inside an answer payload that moved between the resting and the operated scan. */
+@Serializable
+public data class UdsByteChange(
+    /** Offset counted from the first byte after the positive service, so a `22` identifier byte is included. */
+    public val index: Int,
+    /** Value in the resting scan, uppercase hex, or empty when the operated answer is longer. */
+    public val before: String,
+    /** Value in the operated scan, uppercase hex, or empty when the resting answer was longer. */
+    public val after: String,
+)
+
+/** Comparison of the resting and the operated answer to one query. */
+@Serializable
+public data class UdsDiffEntry(
+    public val header: String,
+    public val command: String,
+    public val description: String? = null,
+    /** Whole resting payload, uppercase hex, so a reader can check a byte index by eye. */
+    public val baselineHex: String,
+    /** Whole operated payload, uppercase hex. */
+    public val actionHex: String,
+    public val changes: List<UdsByteChange> = emptyList(),
+) {
+    /** True when at least one payload byte differs. */
+    public val hasChanges: Boolean get() = changes.isNotEmpty()
+}
+
+/** Both passes of the diff scan, the byte changes between them, and the raw answers behind them. */
+@Serializable
+public data class UdsDiffReport(
+    public val schemaVersion: Int = UDS_DIFF_SCHEMA_VERSION,
+    public val createdAtMillis: Long,
+    public val baselineAtMillis: Long? = null,
+    public val adapterIdentity: String? = null,
+    public val vehicleName: String? = null,
+    /** One entry per query both passes answered; a query only one pass answered is left out. */
+    public val entries: List<UdsDiffEntry>,
+    /** Resting answers, exactly as the probe captured them. */
+    public val baseline: List<UdsProbeResult> = emptyList(),
+    /** Operated answers, exactly as the probe captured them. */
+    public val action: List<UdsProbeResult> = emptyList(),
+) {
+    /** Number of payload bytes that moved in total. */
+    public val changedByteCount: Int get() = entries.sumOf { entry -> entry.changes.size }
+
+    /** Number of queries whose answer changed at all. */
+    public val changedEntryCount: Int get() = entries.count(UdsDiffEntry::hasChanges)
+
+    /** Queries both passes answered, whether or not their bytes moved. */
+    public val comparedCount: Int get() = entries.size
+}
+
+/** Compares two passes of the diff scan byte by byte. */
+public object UdsDiff {
+    /**
+     * Aligns the positive answers of [baseline] and [action] by `(header, command)` and records
+     * every payload offset whose value changed. A query missing from either pass, or answered
+     * negatively in either one, is not compared.
+     */
+    public fun compare(
+        baseline: List<UdsProbeResult>,
+        action: List<UdsProbeResult>,
+    ): List<UdsDiffEntry> {
+        val resting = baseline
+            .filter { result ->
+                result.isPositiveResponse &&
+                    UdsProbeProtocol.positiveResponsePayload(result.rawResponse, result.command) != null
+            }
+            .associateBy { result -> result.header to result.command }
+        return action
+            .filter { result -> result.isPositiveResponse }
+            .mapNotNull { operated ->
+                val before = resting[operated.header to operated.command] ?: return@mapNotNull null
+                val beforeBytes = UdsProbeProtocol.positiveResponsePayload(before.rawResponse, before.command)
+                    ?: return@mapNotNull null
+                val afterBytes = UdsProbeProtocol.positiveResponsePayload(operated.rawResponse, operated.command)
+                    ?: return@mapNotNull null
+                val size = maxOf(beforeBytes.size, afterBytes.size)
+                val changes = (0 until size).mapNotNull { index ->
+                    val rest = beforeBytes.getOrNull(index)
+                    val moved = afterBytes.getOrNull(index)
+                    if (rest == moved) null else UdsByteChange(index, rest.toHexOrEmpty(), moved.toHexOrEmpty())
+                }
+                UdsDiffEntry(
+                    header = operated.header,
+                    command = operated.command,
+                    baselineHex = beforeBytes.joinToString(" ") { byte -> byte.toHexByte() },
+                    actionHex = afterBytes.joinToString(" ") { byte -> byte.toHexByte() },
+                    changes = changes,
+                )
+            }
+    }
+
+    private fun Int?.toHexOrEmpty(): String = this?.toHexByte().orEmpty()
+
+    private fun Int.toHexByte(): String = toString(16).uppercase().padStart(2, '0')
+}
+
+/** JSON codec and file naming for a two-step diff scan report. */
+public object UdsDiffReportCodec {
+    /** Stable, readable JSON with optional null fields omitted. */
+    public val json: Json = Json {
+        encodeDefaults = false
+        explicitNulls = false
+        ignoreUnknownKeys = true
+        prettyPrint = true
+    }
+
+    /** Encodes [report] as pretty JSON. */
+    public fun encode(report: UdsDiffReport): String =
+        json.encodeToString(UdsDiffReport.serializer(), report)
+
+    /** Decodes a supported diff report. */
+    public fun decode(text: String): UdsDiffReport {
+        val report = json.decodeFromString(UdsDiffReport.serializer(), text)
+        require(report.schemaVersion == UDS_DIFF_SCHEMA_VERSION) {
+            "Unsupported UDS diff schema ${report.schemaVersion}; expected $UDS_DIFF_SCHEMA_VERSION"
+        }
+        return report
+    }
+
+    /** Creates a stable UTC filename for a diff report. */
+    public fun fileName(createdAtMillis: Long): String = "uds-diff-${utcStamp(createdAtMillis)}.json"
 }
 
 /** One command the probe writes; [query] is null for setup and restore commands. */

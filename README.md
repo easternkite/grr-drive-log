@@ -39,15 +39,25 @@ export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
 `./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins
-:androidApp:verifyWeftDependencies --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0 failed
-(4m 7s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,819,900 bytes, sha256 `72e855d8…573891`, `versionName 0.2.9`, `versionCode 11`), all 126 host
-tests passed (60 in `:core:drivelog`, 65 in `:feature:recording`, 1 in `:androidApp`),
-`:androidApp:lintDebug` reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins`
-(1 design-system install, 63 composables and 36 previews in `:feature:home`, no preview or wiring
+:androidApp:verifyWeftDependencies` → BUILD SUCCESSFUL, 300 actionable tasks (63 executed, 237
+up-to-date, 2m 3s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,869,128 bytes, sha256 `872683a4…f490a2`, `versionName 0.2.10`, `versionCode 12`), all 150 host
+tests passed (81 in `:core:drivelog`, 68 in `:feature:recording`, 1 in `:androidApp`),
+`:androidApp:lintDebug` reported 0 errors and 24 warnings, and `verifyWeftAgents`, `verifyWeftPlugins`
+(1 design-system install, 66 composables and 38 previews in `:feature:home`, no preview or wiring
 suppressions) and `verifyWeftDependencies` passed for all four modules.
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
 own button pairings and 1 token-summary info.
+
+### In-car diagnostic scan (v0.2.10)
+
+The settings card carries two OBD actions next to the read-only probe:
+
+- `UDS 프로브` — the full plan, 41 read-only queries over `7DF`/`7C6`/`7D1`/`7D4`/`7D0`/`7B3`/`7B0`/`7E0`.
+- `기준(정지) 찍기` → `조작(핸들·페달) 찍기` — the short `UdsDiffProbePlan` (11 queries over
+  `7DF`/`7D1`/`7D4`/`7A0`/`730`) run twice, once parked and once with the wheel, brake and accelerator
+  held; `UdsDiff.compare` reports every payload byte that moved and `비교 결과 공유` hands over
+  `uds-diff-YYYYMMDDTHHMMSS.json` with the byte changes plus both raw passes.
 
 ## Overlay HUD (video + in-app)
 

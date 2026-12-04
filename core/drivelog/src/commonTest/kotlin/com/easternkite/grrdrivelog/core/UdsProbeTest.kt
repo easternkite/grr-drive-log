@@ -14,15 +14,19 @@ class UdsProbeTest {
         val expectedCommands = linkedMapOf(
             "7DF" to listOf("0100", "0120", "0140", "0111", "0149", "014A"),
             "7C6" to listOf("2101", "2102", "2103", "22B002", "22B003"),
-            "7D1" to listOf("2101", "2102", "2103", "220101", "22C101", "22F400"),
+            "7D1" to listOf("2101", "2102", "2103", "220101", "220104", "22C101", "22F400"),
+            "7D4" to listOf("2101", "2102", "220101", "22C101", "22F010"),
             "7D0" to listOf("2101", "2102", "2103", "220101", "22C101", "22F400"),
             "7B3" to listOf("2101", "2102", "22F400"),
             "7B0" to listOf("2101", "2102", "22F400"),
             "7E0" to listOf("2101", "2102", "2103", "22F40C", "22F40D", "22F449"),
         )
 
-        assertEquals(35, UdsProbePlan.queries.size)
-        assertEquals(listOf("7DF", "7C6", "7D1", "7D0", "7B3", "7B0", "7E0"), UdsProbePlan.searchedHeaders)
+        assertEquals(41, UdsProbePlan.queries.size)
+        assertEquals(
+            listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0"),
+            UdsProbePlan.searchedHeaders,
+        )
         assertTrue(UdsProbePlan.queries.all { query ->
             query.command.startsWith("01") || query.command.startsWith("21") || query.command.startsWith("22")
         })
@@ -223,6 +227,120 @@ class UdsProbeTest {
     fun reportCodecRejectsAnEmptyResultsList() {
         assertFailsWith<IllegalArgumentException> {
             UdsProbeReportCodec.decode("""{"createdAtMillis":1,"results":[]}""")
+        }
+    }
+
+    @Test
+    fun diffPlanAsksOnlyTheSteeringBrakeAndPedalControllers() {
+        assertEquals(
+            linkedMapOf(
+                "7DF" to listOf("0149", "014A"),
+                "7D1" to listOf("22C101", "220104"),
+                "7D4" to listOf("2101", "2102", "220101", "22C101", "22F010"),
+                "7A0" to listOf("22B008"),
+                "730" to listOf("22F010"),
+            ),
+            UdsDiffProbePlan.queries.groupBy({ it.header }, { it.command }),
+        )
+        assertEquals(listOf("7DF", "7D1", "7D4", "7A0", "730"), UdsDiffProbePlan.searchedHeaders)
+        assertEquals(
+            UdsDiffProbePlan.searchedHeaders,
+            UdsDiffProbePlan.queries.map { it.header }.distinct(),
+        )
+        assertEquals(11, UdsDiffProbePlan.queries.size)
+        assertEquals("738", UdsProbeProtocol.responderHeader("730"))
+        assertEquals("7DC", UdsProbeProtocol.responderHeader("7D4"))
+        assertEquals("7A8", UdsProbeProtocol.responderHeader("7A0"))
+    }
+
+    @Test
+    fun diffPlanStepsPinEachResponderAndRestoreThePoller() {
+        val steps = udsProbeSteps(UdsDiffProbePlan.queries)
+        val commands = steps.map(UdsProbeStep::command)
+
+        assertEquals(listOf("ATH1", "ATS1", "ATSH 7DF", "ATAR"), commands.take(4))
+        assertEquals("ATCRA 7D9", commands[commands.indexOf("ATSH 7D1") + 1])
+        assertEquals("ATCRA 7DC", commands[commands.indexOf("ATSH 7D4") + 1])
+        assertEquals("ATCRA 7A8", commands[commands.indexOf("ATSH 7A0") + 1])
+        assertEquals("ATCRA 738", commands[commands.indexOf("ATSH 730") + 1])
+        assertEquals(listOf("ATSH 7DF", "ATCRA", "ATAR", "ATH0", "ATS0"), commands.takeLast(5))
+    }
+
+    @Test
+    fun payloadSkipsTheServiceAndTheIdentifierBytes() {
+        val payload = assertNotNull(
+            UdsProbeProtocol.positiveResponsePayload("7D9 05 62 C1 01 25 00", "22C101"),
+        )
+        assertEquals(listOf(0xC1, 0x01, 0x25, 0x00), payload)
+        assertEquals(
+            listOf(0x49, 0x25),
+            assertNotNull(UdsProbeProtocol.positiveResponsePayload("7E8 03 41 49 25", "0149")),
+        )
+    }
+
+    @Test
+    fun payloadJoinsConsecutiveFrames() {
+        val response = "7D9 10 0A 62 C1 01 11 22 33\r7D9 21 44 55 66 77 88 99"
+        val payload = assertNotNull(UdsProbeProtocol.positiveResponsePayload(response, "22C101"))
+        assertEquals(
+            listOf(0xC1, 0x01, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99),
+            payload,
+        )
+    }
+
+    @Test
+    fun payloadIgnoresANegativeAnswer() {
+        assertNull(UdsProbeProtocol.positiveResponsePayload("7D9 03 7F 22 31", "22C101"))
+    }
+
+    @Test
+    fun compareReportsEveryPayloadByteThatMoved() {
+        val baseline = listOf(
+            UdsProbeResult("7D1", "22C101", "7D9 05 62 C1 01 25 00", true, 1L, "7D9"),
+            UdsProbeResult("7DF", "0149", "7E8 03 41 49 25", true, 1L, "7E8"),
+            UdsProbeResult("7D4", "2101", "NO DATA", false, 1L),
+        )
+        val action = listOf(
+            UdsProbeResult("7D1", "22C101", "7D9 05 62 C1 01 2A 00", true, 1L, "7D9"),
+            UdsProbeResult("7DF", "0149", "7E8 03 41 49 25", true, 1L, "7E8"),
+            UdsProbeResult("7D4", "2101", "NO DATA", false, 1L),
+        )
+
+        val entries = UdsDiff.compare(baseline, action)
+
+        assertEquals(2, entries.size)
+        val abs = entries.first { it.command == "22C101" }
+        assertEquals(listOf(UdsByteChange(index = 2, before = "25", after = "2A")), abs.changes)
+        assertEquals("C1 01 25 00", abs.baselineHex)
+        assertEquals("C1 01 2A 00", abs.actionHex)
+        assertFalse(entries.first { it.command == "0149" }.hasChanges)
+    }
+
+    @Test
+    fun diffReportCountsChangesAndRoundTripsThroughJson() {
+        val baseline = listOf(UdsProbeResult("7D4", "22F010", "7DC 04 62 F0 10 00", true, 1L, "7DC"))
+        val action = listOf(UdsProbeResult("7D4", "22F010", "7DC 04 62 F0 10 07", true, 1L, "7DC"))
+        val report = UdsDiffReport(
+            createdAtMillis = 1_796_166_720_000L,
+            baselineAtMillis = 1_796_166_700_000L,
+            entries = UdsDiff.compare(baseline, action),
+            baseline = baseline,
+            action = action,
+        )
+
+        assertEquals(1, report.changedByteCount)
+        assertEquals(1, report.changedEntryCount)
+        assertEquals(1, report.comparedCount)
+        assertEquals("uds-diff-20261201T231200.json", UdsDiffReportCodec.fileName(report.createdAtMillis))
+        val encoded = UdsDiffReportCodec.encode(report)
+        assertTrue("\"schemaVersion\"" !in encoded)
+        assertEquals(report, UdsDiffReportCodec.decode(encoded))
+    }
+
+    @Test
+    fun diffReportRejectsAnUnsupportedSchema() {
+        assertFailsWith<IllegalArgumentException> {
+            UdsDiffReportCodec.decode("""{"schemaVersion":9,"createdAtMillis":1,"entries":[]}""")
         }
     }
 }

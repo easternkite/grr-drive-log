@@ -82,4 +82,14 @@ class GrrApplication : Application() {
             ),
         )
     }
+
+    /**
+     * Called when the phone's Bluetooth is switched off.
+     *
+     * The adapter lives in the `:feature:recording` source, so the shell only forwards the fact; the
+     * source clears the classic link and emits one disconnect, which is what schedules the stop.
+     */
+    fun onSystemBluetoothOff() {
+        carLinkSource.acceptAdapterOff()
+    }
 }

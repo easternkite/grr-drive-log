@@ -164,6 +164,7 @@ public class AndroidElm327TelemetrySource(
 
     override suspend fun probe(
         queries: List<UdsProbeQuery>,
+        queryTimeoutMillis: Long,
         onResult: (UdsProbeResult) -> Unit,
     ): List<UdsProbeResult> {
         requireReadOnlyQueries(queries)
@@ -184,7 +185,7 @@ public class AndroidElm327TelemetrySource(
                         val startedAtMillis = System.currentTimeMillis()
                         val response = requestLocked(
                             command = query.command,
-                            timeoutMillis = UDS_QUERY_TIMEOUT_MILLIS,
+                            timeoutMillis = queryTimeoutMillis,
                             tolerateTimeout = true,
                         )
                         val elapsedMs = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0L)
@@ -444,7 +445,6 @@ public class AndroidElm327TelemetrySource(
         const val SETTLE_MILLIS: Long = 250L
         const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
         const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
-        const val UDS_QUERY_TIMEOUT_MILLIS: Long = 1_200L
         const val PROBE_SETTLE_MILLIS: Long = 400L
         const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
         const val MAX_11_BIT_CAN_ID: Long = 0x7FFL
