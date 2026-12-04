@@ -57,6 +57,10 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         }
     }
 
+    override fun shareProbe(fileName: String, json: String) {
+        ShareLog.shareProbe(this, json, fileName)
+    }
+
     private fun requestMissingPermissions() {
         val wanted = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)

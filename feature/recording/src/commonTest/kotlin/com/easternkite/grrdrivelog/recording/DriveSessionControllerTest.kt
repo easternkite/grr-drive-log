@@ -3,6 +3,10 @@ package com.easternkite.grrdrivelog.recording
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.UdsProbePlan
+import com.easternkite.grrdrivelog.core.UdsProbeQuery
+import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
+import com.easternkite.grrdrivelog.core.UdsProbeResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,6 +14,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -54,6 +59,8 @@ class DriveSessionControllerTest {
     private class FakeObd(
         var permissionGranted: Boolean = true,
         var failure: Exception? = null,
+        var probeFailure: Exception? = null,
+        var probeGate: CompletableDeferred<Unit>? = null,
         var devices: List<ObdAdapterDevice> = listOf(
             ObdAdapterDevice(id = "0C:8B:FD:71:24:31", name = "OBDII", rssi = -81),
             ObdAdapterDevice(id = "66:1E:21:22:09:E0", name = "ELM327 BLE", rssi = -55, advertisesElm327Service = true),
@@ -67,6 +74,20 @@ class DriveSessionControllerTest {
             private set
         var pollCalls: Int = 0
             private set
+        var probeCalls: Int = 0
+            private set
+        var probedQueries: List<UdsProbeQuery> = emptyList()
+            private set
+        val probeResults: List<UdsProbeResult> = UdsProbePlan.queries.mapIndexed { index, query ->
+            UdsProbeResult(
+                header = query.header,
+                command = query.command,
+                rawResponse = if (index == 0) "7E8 06 41 00 BE 3E B8 13" else "NO DATA",
+                isPositiveResponse = index == 0,
+                elapsedMs = index.toLong(),
+                respondentHeader = if (index == 0) "7E8" else null,
+            )
+        }
         var connectedId: String? = null
             private set
 
@@ -90,6 +111,18 @@ class DriveSessionControllerTest {
             val reading = ObdTelemetry(rpm = 1726.0, coolantTempC = 83.0)
             mutableStatus.value = mutableStatus.value.copy(telemetry = reading, readingAtMillis = 1_796_193_000_000L)
             return reading
+        }
+
+        override suspend fun probe(
+            queries: List<UdsProbeQuery>,
+            onResult: (UdsProbeResult) -> Unit,
+        ): List<UdsProbeResult> {
+            probeCalls += 1
+            probedQueries = queries
+            probeGate?.await()
+            probeFailure?.let { throw it }
+            probeResults.forEach(onResult)
+            return probeResults
         }
 
         override suspend fun disconnect() {
@@ -243,6 +276,103 @@ class DriveSessionControllerTest {
         assertNotNull(fixture.controller.state.value.message)
 
         fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun probePausesPollingAndResumesItAfterSavingTheReport() = runTest {
+        val probeGate = CompletableDeferred<Unit>()
+        val obd = FakeObd(probeGate = probeGate)
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 300L,
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+        advanceTimeBy(600L)
+        runCurrent()
+        val callsBeforeProbe = obd.pollCalls
+
+        fixture.controller.runUdsProbe()
+        runCurrent()
+
+        assertTrue(fixture.controller.state.value.udsProbe.running)
+        assertEquals(1, obd.probeCalls)
+        val pausedCalls = obd.pollCalls
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(pausedCalls, obd.pollCalls)
+        assertTrue(pausedCalls >= callsBeforeProbe)
+
+        probeGate.complete(Unit)
+        runCurrent()
+
+        val probeState = fixture.controller.state.value.udsProbe
+        assertFalse(probeState.running)
+        assertEquals(UdsProbePlan.queries.size, probeState.completed)
+        assertEquals(1, probeState.answered)
+        assertEquals(UdsProbePlan.queries, obd.probedQueries)
+        val report = UdsProbeReportCodec.decode(assertNotNull(probeState.reportJson))
+        assertEquals(obd.probeResults, report.results)
+        assertTrue(assertNotNull(probeState.reportFileName).matches(Regex("uds-probe-\\d{8}T\\d{6}\\.json")))
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        val callsAfterProbe = obd.pollCalls
+        advanceTimeBy(350L)
+        runCurrent()
+        assertTrue(obd.pollCalls > callsAfterProbe, "polling should resume while the session records")
+        fixture.clock.now += 120_000L
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun probeWithoutASelectedAdapterDoesNotCallTheSource() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(backgroundScope, obd = obd)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.runUdsProbe()
+        runCurrent()
+
+        assertEquals(0, obd.probeCalls)
+        assertTrue(assertNotNull(fixture.controller.state.value.message).contains("먼저 선택하세요"))
+        assertFalse(fixture.controller.state.value.udsProbe.running)
+    }
+
+    @Test
+    fun failedProbeKeepsThePreviousReportAndRecordingActive() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(selectedObdAdapterAddress = "66:1E:21:22:09:E0"),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+
+        fixture.controller.runUdsProbe()
+        runCurrent()
+        val previousReport = assertNotNull(fixture.controller.state.value.udsProbe.reportJson)
+        obd.probeFailure = IllegalStateException("probe link lost")
+
+        fixture.controller.runUdsProbe()
+        runCurrent()
+
+        assertFalse(fixture.controller.state.value.udsProbe.running)
+        assertTrue(assertNotNull(fixture.controller.state.value.message).contains("UDS 프로브가 중단됐습니다"))
+        assertEquals(previousReport, fixture.controller.state.value.udsProbe.reportJson)
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        fixture.clock.now += 120_000L
         fixture.controller.stopRecording()
     }
 

@@ -33,12 +33,19 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   and Weft's BLE scan, filtered to the selected device.
 - `RecorderSettingsStore` (with `InMemoryRecorderSettingsStore`) and `TimeSource` are the seams that
   make the controller testable.
-- OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `disconnect()`),
-  `ObdStatus`, `ObdAdapterDevice` and `TimedObdTelemetry` are the platform-neutral contract;
-  `AndroidElm327TelemetrySource` implements it over `weft-bluetooth` against `Elm327Gatt` (`0xFFF0`
-  service, `0xFFF1` notify, `0xFFF2` write). The controller owns scanning, the persisted selection
-  (`selectedObdAdapterAddress` / `selectedObdAdapterName`), connect and the polling loop, and the
-  recorder copies the newest reading into each sample through its `obdTelemetry` provider.
+- OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `probe()`,
+  `disconnect()`), `ObdStatus`, `ObdAdapterDevice`, `TimedObdTelemetry` and `UdsProbeState` are the
+  platform-neutral contract; `AndroidElm327TelemetrySource` implements them over `weft-bluetooth`
+  against `Elm327Gatt` (`0xFFF0` service, `0xFFF1` notify, `0xFFF2` write). The controller owns
+  scanning, the persisted selection (`selectedObdAdapterAddress` / `selectedObdAdapterName`), connect,
+  the polling loop and `runUdsProbe()`, and the recorder copies the newest reading into each sample
+  through its `obdTelemetry` provider.
+- The UDS probe is read-only and separate from recording: `runUdsProbe()` pauses the poll job, connects
+  the selected adapter when needed, runs `probe()` under the source's operation mutex (so no poll
+  command can slip between probe commands), stores the encoded report in
+  `ControllerState.udsProbe` (`completed`, `answered`, `total`, `reportJson`, `reportFileName`) and
+  resumes polling if a session was recording. A failed probe keeps the previous report and never
+  stops, cancels or discards the recording.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.
@@ -74,6 +81,10 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   runs only while a session records; stopping disconnects so another diagnostic app can take the
   adapter. No identifier, string or comment names an adapter brand — the code speaks `ELM327` and
   `OBD-II` only, and discovery works from the `0xFFF0` service or the user's pick.
+- The probe sends read-only mode `01`/`21`/`22` requests only, never a write or control service, and
+  always finishes its restore walk (`ATSH 7DF`, `ATCRA`, `ATAR`, `ATH0`) so the next poll round sees
+  header-free answers again. `probe()` holds the operation mutex for the whole walk and must not be
+  called while polling is running.
 - Keep the module's declared dependencies inside the Weft allowlist; a new library needs a harness
   decision, not a local exception.
 
@@ -85,5 +96,7 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 ```
 
 The host tests cover the trigger branches, the grace-period timer, discard rules, the controller's
-settings/selection flow with fakes, the OBD-II selection/scan/poll flow and the sample stamping. A behaviour change in the car-link source itself needs a phone
+settings/selection flow with fakes, the OBD-II selection/scan/poll flow, the sample stamping, and the
+probe run (polling paused and resumed, report stored, missing selection, failed run keeping the
+previous report and the active session). A behaviour change in the car-link source itself needs a phone
 test: pair two headsets, select one, and confirm only that one starts and stops a session.

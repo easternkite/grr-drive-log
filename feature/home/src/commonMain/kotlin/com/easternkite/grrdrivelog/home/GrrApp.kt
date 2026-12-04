@@ -55,6 +55,7 @@ import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.SessionMeta
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.VehicleProfile
 import com.easternkite.grrdrivelog.core.stats
 import com.easternkite.grrdrivelog.core.summary
@@ -69,6 +70,7 @@ import com.easternkite.grrdrivelog.recording.ObdConnectionState
 import com.easternkite.grrdrivelog.recording.ObdStatus
 import com.easternkite.grrdrivelog.recording.RecorderSettings
 import com.easternkite.grrdrivelog.recording.RecorderSnapshot
+import com.easternkite.grrdrivelog.recording.UdsProbeState
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftApp
 import run.thespot.weft.core.designsystem.LocalWeftTheme
@@ -106,6 +108,8 @@ public data class GrrActions(
     public val onSelectObdAdapter: (ObdAdapterDevice?) -> Unit = {},
     public val onConnectObd: () -> Unit = {},
     public val onDisconnectObd: () -> Unit = {},
+    public val onRunUdsProbe: () -> Unit = {},
+    public val onShareUdsProbe: () -> Unit = {},
     public val onOpenSession: (String) -> Unit = {},
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
@@ -454,7 +458,11 @@ private fun SettingsCard(
         Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
             CarBluetoothSection(state = state, onOpenPicker = onOpenCarBluetoothPicker)
             WeftDivider()
-            ObdAdapterSection(state = state, onOpenPicker = onOpenObdAdapterPicker)
+            ObdAdapterSection(
+                state = state,
+                actions = actions,
+                onOpenPicker = onOpenObdAdapterPicker,
+            )
             WeftDivider()
             ToggleRow(
                 title = "OBD-II 주행 데이터 기록",
@@ -669,6 +677,7 @@ private fun CarBluetoothDeviceRow(
 @Composable
 private fun ObdAdapterSection(
     state: ControllerState,
+    actions: GrrActions,
     onOpenPicker: () -> Unit,
 ) {
     val theme = LocalWeftTheme.current
@@ -726,6 +735,58 @@ private fun ObdAdapterSection(
                 onClick = onOpenPicker,
                 variant = WeftButtonVariant.Text,
             )
+        }
+        if (state.obd.isConnected || state.udsProbe.hasReport) {
+            UdsProbeRow(
+                probe = state.udsProbe,
+                connected = state.obd.isConnected,
+                onRun = actions.onRunUdsProbe,
+                onShare = actions.onShareUdsProbe,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UdsProbeRow(
+    probe: UdsProbeState,
+    connected: Boolean,
+    onRun: () -> Unit,
+    onShare: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val caption = when {
+        probe.running -> "UDS 프로브 ${probe.completed}/${probe.total} 진행 중"
+        probe.hasReport -> "UDS 프로브 완료 · 응답 ${probe.answered}건 · 결과를 공유할 수 있습니다"
+        else -> "진단 ECU에 읽기 전용 UDS 질의를 보냅니다"
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = theme.spacing.sm)) {
+        WeftText(
+            caption,
+            role = WeftTextRole.Caption,
+            color = theme.colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(theme.spacing.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            if (connected) {
+                WeftButton(
+                    text = if (probe.running) "프로브 중…" else "UDS 프로브",
+                    enabled = !probe.running,
+                    onClick = onRun,
+                    variant = WeftButtonVariant.Text,
+                )
+            }
+            if (probe.hasReport) {
+                if (connected) Spacer(Modifier.width(theme.spacing.sm))
+                WeftButton(
+                    text = "프로브 결과 공유",
+                    enabled = !probe.running,
+                    onClick = onShare,
+                    variant = WeftButtonVariant.Text,
+                )
+            }
         }
     }
 }
@@ -1345,6 +1406,7 @@ private fun previewControllerState(
     obdDevices: List<ObdAdapterDevice> = previewObdAdapters(),
     obdScanning: Boolean = false,
     obdPermissionGranted: Boolean = true,
+    udsProbe: UdsProbeState = UdsProbeState(),
 ): ControllerState = ControllerState(
     recorder = recorder,
     carLink = carLink,
@@ -1359,6 +1421,7 @@ private fun previewControllerState(
     obdDevices = obdDevices,
     obdScanning = obdScanning,
     obdPermissionGranted = obdPermissionGranted,
+    udsProbe = udsProbe,
 )
 
 /**
@@ -1734,6 +1797,7 @@ private fun ObdAdapterSectionConnectedPreview() {
                         ),
                         obd = previewObdConnected(),
                     ),
+                    actions = previewActions,
                     onOpenPicker = {},
                 )
             }
@@ -1747,7 +1811,52 @@ private fun ObdAdapterSectionIdlePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
-                ObdAdapterSection(state = previewControllerState(), onOpenPicker = {})
+                ObdAdapterSection(
+                    state = previewControllerState(),
+                    actions = previewActions,
+                    onOpenPicker = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "UDS 프로브 · 연결됨", showBackground = true, widthDp = 372)
+@Composable
+private fun UdsProbeRowIdleConnectedPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                UdsProbeRow(
+                    probe = UdsProbeState(),
+                    connected = true,
+                    onRun = {},
+                    onShare = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "UDS 프로브 · 진행 중", showBackground = true, widthDp = 372)
+@Composable
+private fun UdsProbeRowRunningWithReportPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                UdsProbeRow(
+                    probe = UdsProbeState(
+                        running = true,
+                        completed = 7,
+                        answered = 2,
+                        total = UdsProbePlan.queries.size,
+                        reportJson = "{}",
+                        reportFileName = "uds-probe-20261204T131155.json",
+                    ),
+                    connected = true,
+                    onRun = {},
+                    onShare = {},
+                )
             }
         }
     }

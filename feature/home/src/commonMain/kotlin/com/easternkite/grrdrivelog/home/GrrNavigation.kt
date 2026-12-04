@@ -148,6 +148,14 @@ private fun grrActions(
     onOpenSession = { id -> navigator.push(SessionDetailRoute(id)) },
     onCloseSession = { navigator.pop() },
     onShareSession = { id -> host.shareSession(id) },
+    onRunUdsProbe = { controller.runUdsProbe() },
+    onShareUdsProbe = {
+        controller.state.value.udsProbe.let { probe ->
+            probe.reportJson?.let { json ->
+                host.shareProbe(probe.reportFileName ?: "uds-probe.json", json)
+            }
+        }
+    },
     onDeleteSession = { id ->
         scope.launch {
             controller.deleteSession(id)

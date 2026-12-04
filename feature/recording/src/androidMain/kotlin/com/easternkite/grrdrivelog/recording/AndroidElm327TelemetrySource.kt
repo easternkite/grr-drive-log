@@ -8,9 +8,14 @@ import com.easternkite.grrdrivelog.core.Elm327Protocol
 import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
 import com.easternkite.grrdrivelog.core.ObdPid
 import com.easternkite.grrdrivelog.core.ObdTelemetry
+import com.easternkite.grrdrivelog.core.UdsProbeProtocol
+import com.easternkite.grrdrivelog.core.UdsProbeQuery
+import com.easternkite.grrdrivelog.core.UdsProbeResult
+import com.easternkite.grrdrivelog.core.udsProbeSteps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.delay
@@ -24,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import run.thespot.weft.bluetooth.BluetoothConnection
 import run.thespot.weft.bluetooth.BluetoothException
 import run.thespot.weft.bluetooth.BluetoothFailureReason
@@ -156,6 +162,59 @@ public class AndroidElm327TelemetrySource(
         return result
     }
 
+    override suspend fun probe(
+        queries: List<UdsProbeQuery>,
+        onResult: (UdsProbeResult) -> Unit,
+    ): List<UdsProbeResult> {
+        requireReadOnlyQueries(queries)
+        return operationMutex.withLock {
+            val results = mutableListOf<UdsProbeResult>()
+            var restoreWalkCompleted = false
+            try {
+                udsProbeSteps(queries).forEach { step ->
+                    val query = step.query
+                    if (query == null) {
+                        requestLocked(step.command, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+                    } else {
+                        val startedAtMillis = System.currentTimeMillis()
+                        val response = requestLocked(
+                            command = query.command,
+                            timeoutMillis = UDS_QUERY_TIMEOUT_MILLIS,
+                            tolerateTimeout = true,
+                        )
+                        val elapsedMs = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0L)
+                        val answer = UdsProbeProtocol.answer(response ?: "", query.command)
+                        val result = UdsProbeResult(
+                            header = query.header,
+                            command = query.command,
+                            rawResponse = response ?: "",
+                            isPositiveResponse = answer.isPositive,
+                            elapsedMs = elapsedMs,
+                            respondentHeader = answer.respondentHeader,
+                            negativeResponseCode = answer.negativeResponseCode,
+                        )
+                        results += result
+                        onResult(result)
+                    }
+                }
+                restoreWalkCompleted = true
+                results
+            } finally {
+                if (!restoreWalkCompleted) {
+                    withContext(NonCancellable) {
+                        UdsProbeProtocol.restoreCommands.forEach { command ->
+                            try {
+                                requestLocked(command, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+                            } catch (_: Exception) {
+                                // The link may already be gone; still attempt the remaining restore commands.
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     override suspend fun disconnect() {
         closeLink()
         mutableStatus.update {
@@ -197,6 +256,15 @@ public class AndroidElm327TelemetrySource(
         timeoutMillis: Long,
         tolerateTimeout: Boolean = true,
     ): String? = operationMutex.withLock {
+        requestLocked(command, timeoutMillis, tolerateTimeout)
+    }
+
+    /** Writes one command while the caller holds [operationMutex]. */
+    internal suspend fun requestLocked(
+        command: String,
+        timeoutMillis: Long,
+        tolerateTimeout: Boolean = true,
+    ): String? {
         val link = connection ?: throw ObdException(
             ObdFailureReason.NO_DEVICE_SELECTED,
             "No OBD-II adapter is connected.",
@@ -211,7 +279,7 @@ public class AndroidElm327TelemetrySource(
             throw ObdException(ObdFailureReason.CONNECTION_FAILED, "The adapter write failed.", error)
         }
 
-        try {
+        val response = try {
             withTimeoutOrNull(timeoutMillis) {
                 var answer: String? = null
                 while (answer == null) {
@@ -222,12 +290,11 @@ public class AndroidElm327TelemetrySource(
             }
         } catch (error: ClosedReceiveChannelException) {
             throw ObdException(ObdFailureReason.CONNECTION_FAILED, "The adapter link closed.", error)
-        }.let { response: String? ->
-            if (response == null && !tolerateTimeout) {
-                throw ObdException(ObdFailureReason.NO_RESPONSE, "The adapter did not answer $command.")
-            }
-            response
         }
+        if (response == null && !tolerateTimeout) {
+            throw ObdException(ObdFailureReason.NO_RESPONSE, "The adapter did not answer $command.")
+        }
+        return response
     }
 
     /**
@@ -259,6 +326,27 @@ public class AndroidElm327TelemetrySource(
             // A late answer to an earlier command must not be read as the answer to this one.
         }
     }
+
+    private fun requireReadOnlyQueries(queries: List<UdsProbeQuery>) {
+        queries.forEach { query ->
+            val headerLengthIsValid = query.header.length == 3 || query.header.length == 8
+            val headerValue = query.header.toLongOrNull(16)
+            val headerIsHex = headerLengthIsValid && query.header.all { it.isHexDigit() } &&
+                headerValue != null && when (query.header.length) {
+                    3 -> headerValue <= MAX_11_BIT_CAN_ID
+                    8 -> headerValue <= MAX_29_BIT_CAN_ID
+                    else -> false
+                }
+            val commandIsReadOnlyHex = query.command.length >= 4 && query.command.length % 2 == 0 &&
+                query.command.all { it.isHexDigit() } &&
+                UdsProbeProtocol.expectedPositiveService(query.command) != null
+            require(headerIsHex && commandIsReadOnlyHex) {
+                "Probe accepts valid CAN headers and read-only mode 01, 21 and 22 requests only."
+            }
+        }
+    }
+
+    private fun Char.isHexDigit(): Boolean = this in '0'..'9' || uppercaseChar() in 'A'..'F'
 
     private suspend fun markLinkLost(error: Exception) {
         closeLink()
@@ -344,6 +432,9 @@ public class AndroidElm327TelemetrySource(
         const val SETTLE_MILLIS: Long = 250L
         const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
         const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
+        const val UDS_QUERY_TIMEOUT_MILLIS: Long = 1_200L
         const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
+        const val MAX_11_BIT_CAN_ID: Long = 0x7FFL
+        const val MAX_29_BIT_CAN_ID: Long = 0x1FFFFFFFL
     }
 }

@@ -26,16 +26,17 @@ about drive logic.
   controller (as the polling and picker source).
 - `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, hosts
   `GrrApp(weft, entries, controller, offsetMillis, hostActions)` from `:feature:home` and implements
-  `GrrHostActions` for permission requests, foreground-service starts and JSON sharing. Navigation owns
-  session selection; the Activity requests runtime permissions (fine location, `BLUETOOTH_CONNECT`,
-  `BLUETOOTH_SCAN`, notifications) but keeps no selected-session state.
+  `GrrHostActions` for permission requests, foreground-service starts and JSON sharing (drive log and
+  UDS probe report). Navigation owns session selection; the Activity requests runtime permissions
+  (fine location, `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, notifications) but keeps no selected-session
+  state.
 - `DriveSessionService` holds the `location` foreground-service type, shows the ongoing notification
   with a stop action, and stops itself when the controller reports the session ended. It owns no
   recording state.
 - `CarLinkReceiver` receives `HEADSET`/`A2DP` connection-state broadcasts while the app is closed and
   forwards them to `GrrApplication.onSystemCarEvent(...)`, then asks the service to start or notify.
-- `ShareLog` writes a session JSON into the cache and shares it through the `FileProvider` authority
-  `${applicationId}.fileprovider`.
+- `ShareLog` writes a session JSON or a probe report JSON into the cache and shares it through the
+  `FileProvider` authority `${applicationId}.fileprovider` (both use the `share/` cache path).
 
 ## Dependencies and hierarchy
 

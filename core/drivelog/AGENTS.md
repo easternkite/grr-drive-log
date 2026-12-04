@@ -6,7 +6,9 @@ This module owns the data contract of a recorded drive and nothing else. It defi
 models (`DriveLog`, `SessionMeta`, `DriveSample`, `DriveStats`, `DriveLogSummary`, `VehicleProfile`,
 `TriggerInfo`, `TriggerKind`), the JSON codec and its validation, the session-id format, the
 `DriveLogStore` interface with an in-memory implementation, the ELM327/OBD-II protocol helpers
-(`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`), and the geometry/statistics helpers
+(`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`), the read-only diagnostic probe
+(`UdsProbePlan`, `UdsProbeProtocol`, `udsProbeSteps`, `UdsProbeReport` and `UdsProbeReportCodec`), and
+the geometry/statistics helpers
 (haversine distance, initial bearing, effective bearing, track distance with a GPS-gap rule, and
 `DriveStats`/`DriveLog.summary()`). It is plain Kotlin: no Android type, no Compose type, no file
 system, no clock. The overlay that renders the video uses the same JSON, so this module is the
@@ -28,6 +30,12 @@ contract between the app and the overlay rather than an internal detail of the U
   `?`, `7F` negative responses) and decodes the standard PIDs; `Elm327ResponseFramer` buffers the
   chunks a BLE notification delivers. Both are pure Kotlin so the framing rules are host-tested;
   the Bluetooth transport lives in `:feature:recording`'s `androidMain`.
+- `UdsProbePlan` is the fixed read-only query walk (35 queries over `7DF`, `7C6`, `7D1`, `7D0`,
+  `7B3`, `7B0`, `7E0`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
+  (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then
+  `ATSH 7DF`/`ATCRA`/`ATAR`/`ATH0`). `UdsProbeProtocol.answer(...)` reads a headered answer
+  (ISO-TP PCI byte, positive service, `7F` negative code, respondent header) without decoding ECU
+  payloads, and `UdsProbeReportCodec` encodes the shareable `uds-probe-YYYYMMDDTHHMMSS.json` payload.
 
 ## Dependencies and hierarchy
 
@@ -48,6 +56,11 @@ is [the repository AGENTS.md](../../AGENTS.md).
 - Statistics are deterministic and testable on the host; keep them free of wall-clock access and pass
   timestamps in.
 - Keep every declaration `public` only when another module needs it; helpers stay internal.
+- The probe is read-only by contract: it may send only mode `01`, `21` and `22` requests. Never add a
+  write, actuator-control, routine, coding, session-change (`10`), security-access (`27`) or clear-DTC
+  service to the plan, and keep `UdsProbeProtocol.restoreCommands` complete so normal polling gets its
+  header-free state back. A probe report is a diagnostic record, not part of the drive-log schema:
+  changing it does not touch `DRIVE_LOG_SCHEMA_VERSION` or the overlay.
 - Keep tracked content in English, including KDoc.
 
 ## Verification
@@ -58,6 +71,7 @@ is [the repository AGENTS.md](../../AGENTS.md).
 ```
 
 The tests cover codec round-trips and rejection (including the OBD-II ranges), the ELM327 framing and
-PID decoding, session ids, haversine/bearing math and statistics.
+PID decoding, session ids, haversine/bearing math and statistics, and the UDS probe plan, command
+order/header restoration, positive/negative answer parsing and report serialization.
 When the schema changes, also run `cd overlay && npm test` so the JavaScript validator and the Kotlin
 codec still agree.

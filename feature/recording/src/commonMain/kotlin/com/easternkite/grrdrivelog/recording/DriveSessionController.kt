@@ -4,6 +4,10 @@ import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
+import com.easternkite.grrdrivelog.core.UdsProbePlan
+import com.easternkite.grrdrivelog.core.UdsProbeReport
+import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
+import com.easternkite.grrdrivelog.core.UdsProbeResult
 import run.thespot.weft.live.LiveActivityPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +35,21 @@ public data class ControllerState(
     public val obdDevices: List<ObdAdapterDevice> = emptyList(),
     public val obdScanning: Boolean = false,
     public val obdPermissionGranted: Boolean = true,
+    public val udsProbe: UdsProbeState = UdsProbeState(),
 )
+
+/** Progress and the last shareable diagnostic report. */
+public data class UdsProbeState(
+    public val running: Boolean = false,
+    public val completed: Int = 0,
+    /** Queries the last report counted as positive answers. */
+    public val answered: Int = 0,
+    public val total: Int = UdsProbePlan.queries.size,
+    public val reportJson: String? = null,
+    public val reportFileName: String? = null,
+) {
+    public val hasReport: Boolean get() = reportJson != null
+}
 
 /**
  * Single orchestration point between the car link, the trigger policy, and the recorder.
@@ -62,6 +80,7 @@ public class DriveSessionController(
     private var stopJob: Job? = null
     private var obdScanJob: Job? = null
     private var obdPollJob: Job? = null
+    private var udsProbeJob: Job? = null
     private var started = false
 
     /** Loads settings and stored sessions, then subscribes to the car link and recorder. */
@@ -257,6 +276,80 @@ public class DriveSessionController(
     public suspend fun setObdTelemetryEnabled(enabled: Boolean) {
         updateSettings { it.copy(obdTelemetryEnabled = enabled) }
         if (!enabled) disconnectObdAdapter()
+    }
+
+    /** Runs a read-only ECU probe without changing the active recording. */
+    public fun runUdsProbe() {
+        val source = obd ?: return
+        if (mutableState.value.udsProbe.running || udsProbeJob?.isActive == true) return
+        udsProbeJob = scope.launch {
+            if (mutableState.value.udsProbe.running) return@launch
+            val wasRecording = recorder.isRecording
+            val previousProbe = mutableState.value.udsProbe
+            var reportCreated = false
+            stopObdPolling()
+            try {
+                val address = mutableState.value.settings.selectedObdAdapterAddress
+                    ?.takeIf(String::isNotBlank)
+                if (address == null) {
+                    mutableState.update { it.copy(message = "OBD-II 어댑터를 먼저 선택하세요") }
+                    return@launch
+                }
+                if (!source.status.value.isConnected) source.connect(address)
+
+                mutableState.update {
+                    it.copy(
+                        udsProbe = UdsProbeState(
+                            running = true,
+                            completed = 0,
+                            total = UdsProbePlan.queries.size,
+                        ),
+                        message = "UDS 프로브를 시작합니다 · 읽기 전용 질의 ${UdsProbePlan.queries.size}건",
+                    )
+                }
+                val results = source.probe(UdsProbePlan.queries) {
+                    mutableState.update { current ->
+                        current.copy(udsProbe = current.udsProbe.copy(completed = current.udsProbe.completed + 1))
+                    }
+                }
+                val report = UdsProbeReport(
+                    createdAtMillis = time.nowMillis(),
+                    adapterIdentity = source.status.value.adapterIdentity,
+                    vehicleName = mutableState.value.settings.vehicleName,
+                    results = results,
+                )
+                val json = UdsProbeReportCodec.encode(report)
+                mutableState.update {
+                    it.copy(
+                        udsProbe = UdsProbeState(
+                            running = false,
+                            completed = results.size,
+                            answered = report.answeredCount,
+                            total = results.size,
+                            reportJson = json,
+                            reportFileName = UdsProbeReportCodec.fileName(report.createdAtMillis),
+                        ),
+                        message = "UDS 프로브 완료 · 응답 ${report.answeredCount}건 / ${results.size}건",
+                    )
+                }
+                reportCreated = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                mutableState.update {
+                    it.copy(message = "UDS 프로브가 중단됐습니다 · OBD-II 연결을 확인하세요")
+                }
+            } finally {
+                mutableState.update { current ->
+                    current.copy(
+                        udsProbe = if (reportCreated) current.udsProbe.copy(running = false)
+                        else previousProbe.copy(running = false),
+                    )
+                }
+                if (wasRecording && recorder.isRecording) startObdPolling()
+                udsProbeJob = null
+            }
+        }
     }
 
     public suspend fun refreshSessions() {

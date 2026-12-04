@@ -12,6 +12,7 @@ public interface GrrHostActions {
     public fun startRecording()
     public fun requestBluetoothPermission()
     public fun shareSession(sessionId: String)
+    public fun shareProbe(fileName: String, json: String)
 }
 
 /** Host actions for previews and other contexts without Android behavior. */
@@ -21,6 +22,8 @@ public object NoOpGrrHostActions : GrrHostActions {
     override fun requestBluetoothPermission(): Unit = Unit
 
     override fun shareSession(sessionId: String): Unit = Unit
+
+    override fun shareProbe(fileName: String, json: String): Unit = Unit
 }
 
 /** Host-specific actions available to the feature screens. */

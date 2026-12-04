@@ -32,11 +32,13 @@ which keeps every screen renderable in a preview.
   session sharing. `LocalGrrHostActions` and `LocalUtcOffsetMillis` provide those host values to
   destinations without adding Android types to this module.
 - `GrrActions` is the screen callback bundle for recording controls, settings, car Bluetooth, the
-  ELM327 OBD-II adapter (toggle, scan, select, connect, disconnect), navigation, sharing, deletion,
-  refresh and message dismissal.
+  ELM327 OBD-II adapter (toggle, scan, select, connect, disconnect, run the read-only UDS probe,
+  share its report), navigation, sharing, deletion, refresh and message dismissal.
 - `ObdAdapterSection` / `ObdAdapterRow` render the adapter picker from `ControllerState.obd` and
-  `obdDevices`; `ObdTelemetryRow` shows RPM, throttle and coolant on the recording card. Android-only starts, permission
-  requests and sharing are delegated through `GrrHostActions`.
+  `obdDevices`; `UdsProbeRow` sits under the adapter status while the adapter is connected or a probe
+  report exists and offers `UDS 프로브` / `프로브 중…` and `프로브 결과 공유`; `ObdTelemetryRow` shows
+  RPM, throttle and coolant on the recording card. Android-only starts, permission requests and both
+  share paths (session JSON and probe report) are delegated through `GrrHostActions`.
 - `ControllerState` (from `:feature:recording`) is the whole input: recorder snapshot, car link event,
   settings (including the selected car Bluetooth device), paired device list and its permission flag,
   stored sessions, pending stop time and the one-line message.
@@ -94,7 +96,9 @@ another platform later. The parent map is [the repository AGENTS.md](../../AGENT
 - The settings card is the only place that changes recording preferences; keep the car Bluetooth and
   ELM327 adapter pickers there and keep the "no permission", "no paired device" and "no adapter
   found" states explained to the user. Adapter labels say `ELM327` / `OBD-II`; a brand name must not
-  appear in the UI.
+  appear in the UI. `UdsProbeRow` stays inside the settings card (no new container level), offers the
+  probe only while the adapter is connected and the share action only while a report is held, and
+  says `읽기 전용` about what the probe does.
 - User-visible strings are Korean; comments, KDoc and preview names' descriptive part follow the
   existing mixed style.
 

@@ -1,0 +1,285 @@
+package com.easternkite.grrdrivelog.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** Current schema version for a read-only ECU probe report. */
+public const val UDS_PROBE_SCHEMA_VERSION: Int = 1
+
+/** One read-only request sent to a specific CAN identifier. */
+public data class UdsProbeQuery(
+    /** CAN identifier the adapter transmits on, as ELM327 `ATSH` prints it: `7DF`, `7C6`, `7E0`. */
+    public val header: String,
+    /** Read-only service request: a mode `01`, `21` or `22` PDU in hex, without spaces. */
+    public val command: String,
+    /** Short English name of what the query asks for. */
+    public val description: String,
+)
+
+/** Ordered read-only query plan for standard PIDs and selected Hyundai/Kia ECU identifiers. */
+public object UdsProbePlan {
+    /** Functional broadcast header used by the normal poller. */
+    public const val STANDARD_HEADER: String = "7DF"
+
+    /** Every query in the exact order the probe sends it. */
+    public val queries: List<UdsProbeQuery> = listOf(
+        UdsProbeQuery("7DF", "0100", "supported PIDs 01-20"),
+        UdsProbeQuery("7DF", "0120", "supported PIDs 21-40"),
+        UdsProbeQuery("7DF", "0140", "supported PIDs 41-60"),
+        UdsProbeQuery("7DF", "0111", "throttle position"),
+        UdsProbeQuery("7DF", "0149", "accelerator pedal D"),
+        UdsProbeQuery("7DF", "014A", "accelerator pedal E"),
+        UdsProbeQuery("7C6", "2101", "cluster local identifier 01"),
+        UdsProbeQuery("7C6", "2102", "cluster local identifier 02"),
+        UdsProbeQuery("7C6", "2103", "cluster local identifier 03"),
+        UdsProbeQuery("7C6", "22B002", "cluster identifier B002"),
+        UdsProbeQuery("7C6", "22B003", "cluster identifier B003"),
+        UdsProbeQuery("7D1", "2101", "ABS local identifier 01"),
+        UdsProbeQuery("7D1", "2102", "ABS local identifier 02"),
+        UdsProbeQuery("7D1", "2103", "ABS local identifier 03"),
+        UdsProbeQuery("7D1", "220101", "ABS identifier 0101"),
+        UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
+        UdsProbeQuery("7D1", "22F400", "ABS identifier F400"),
+        UdsProbeQuery("7D0", "2101", "brake local identifier 01"),
+        UdsProbeQuery("7D0", "2102", "brake local identifier 02"),
+        UdsProbeQuery("7D0", "2103", "brake local identifier 03"),
+        UdsProbeQuery("7D0", "220101", "brake identifier 0101"),
+        UdsProbeQuery("7D0", "22C101", "brake identifier C101"),
+        UdsProbeQuery("7D0", "22F400", "brake identifier F400"),
+        UdsProbeQuery("7B3", "2101", "steering local identifier 01"),
+        UdsProbeQuery("7B3", "2102", "steering local identifier 02"),
+        UdsProbeQuery("7B3", "22F400", "steering identifier F400"),
+        UdsProbeQuery("7B0", "2101", "MDPS local identifier 01"),
+        UdsProbeQuery("7B0", "2102", "MDPS local identifier 02"),
+        UdsProbeQuery("7B0", "22F400", "MDPS identifier F400"),
+        UdsProbeQuery("7E0", "2101", "engine local identifier 01"),
+        UdsProbeQuery("7E0", "2102", "engine local identifier 02"),
+        UdsProbeQuery("7E0", "2103", "engine local identifier 03"),
+        UdsProbeQuery("7E0", "22F40C", "engine identifier F40C"),
+        UdsProbeQuery("7E0", "22F40D", "engine identifier F40D"),
+        UdsProbeQuery("7E0", "22F449", "engine identifier F449"),
+    )
+
+    /** Headers the plan searches, in the order it searches them. */
+    public val searchedHeaders: List<String> = listOf("7DF", "7C6", "7D1", "7D0", "7B3", "7B0", "7E0")
+}
+
+/** ELM327 command vocabulary and response parsing for a read-only probe. */
+public object UdsProbeProtocol {
+    /** Enables CAN headers on answer lines during the probe. */
+    public const val HEADERS_ON_COMMAND: String = "ATH1"
+
+    /** Restores header-free answers expected by normal polling. */
+    public const val HEADERS_OFF_COMMAND: String = "ATH0"
+
+    /** Clears the receive-address filter so answers from any ECU address are visible. */
+    public const val CLEAR_RECEIVE_FILTER_COMMAND: String = "ATCRA"
+
+    /** Returns receive-address matching to automatic mode. */
+    public const val AUTO_RECEIVE_ADDRESS_COMMAND: String = "ATAR"
+
+    /** Header expected by the standard telemetry poller. */
+    public const val RESTORE_HEADER: String = "7DF"
+
+    /** Builds the ELM327 command that selects a CAN transmit header. */
+    public fun headerSwitchCommand(header: String): String = "ATSH $header"
+
+    /** Commands that restore the header and receive-filter state used by the standard poller. */
+    public val restoreCommands: List<String> = listOf(
+        headerSwitchCommand(RESTORE_HEADER),
+        CLEAR_RECEIVE_FILTER_COMMAND,
+        AUTO_RECEIVE_ADDRESS_COMMAND,
+        HEADERS_OFF_COMMAND,
+    )
+
+    /** Returns the positive response service for a supported request mode, or `null`. */
+    public fun expectedPositiveService(command: String): Int? {
+        if (command.length < 2 || command.length % 2 != 0 || command.any { !it.isHexDigit() }) return null
+        val mode = command.substring(0, 2).toIntOrNull(16) ?: return null
+        return when (mode) {
+            0x01 -> 0x41
+            0x21 -> 0x61
+            0x22 -> 0x62
+            else -> null
+        }
+    }
+
+    /** Interprets positive and negative services without decoding any ECU payload values. */
+    public fun answer(rawResponse: String, command: String): UdsProbeAnswer {
+        val expectedService = expectedPositiveService(command)
+        var foundPositive = false
+        // A controller that only rejects the request still tells the driver which address exists, so
+        // its header is reported too; a positive answer from any controller wins.
+        var firstAnsweringHeader: String? = null
+        var firstNegativeResponseCode: Int? = null
+
+        Elm327Protocol.payloadLines(rawResponse, command).forEach { line ->
+            val parsed = parseLine(line) ?: return@forEach
+            if (expectedService != null && parsed.service == expectedService &&
+                hasMatchingRequestData(parsed, command) && !foundPositive
+            ) {
+                foundPositive = true
+                firstAnsweringHeader = parsed.header
+            } else if (parsed.service == NEGATIVE_RESPONSE_SERVICE) {
+                if (firstNegativeResponseCode == null) firstNegativeResponseCode = parsed.negativeResponseCode
+                if (!foundPositive && firstAnsweringHeader == null) firstAnsweringHeader = parsed.header
+            }
+        }
+
+        return UdsProbeAnswer(
+            isPositive = foundPositive,
+            respondentHeader = firstAnsweringHeader,
+            negativeResponseCode = if (foundPositive) null else firstNegativeResponseCode,
+        )
+    }
+
+    private fun parseLine(line: String): ParsedLine? {
+        val tokens = line.trim().split(WHITESPACE).filter(String::isNotEmpty)
+        if (tokens.isEmpty()) return null
+        val hasHeader = tokens.size > 1 && tokens.first().let { token ->
+            token.length in HEADER_LENGTHS && token.all { it.isHexDigit() }
+        }
+        val header = if (hasHeader) tokens.first().uppercase() else null
+        val payloadTokens = if (hasHeader) tokens.drop(1) else tokens
+        val bytes = payloadTokens.mapNotNull(::parseHexBytes).flatten()
+        if (bytes.isEmpty()) return null
+
+        val firstByte = bytes.first()
+        val pciType = firstByte ushr 4
+        val serviceIndex = when (pciType) {
+            0 -> 1
+            1 -> 2
+            2 -> return null
+            3 -> 1
+            else -> 0
+        }
+        val service = bytes.getOrNull(serviceIndex) ?: return null
+        val negativeResponseCode = if (service == NEGATIVE_RESPONSE_SERVICE) {
+            bytes.getOrNull(serviceIndex + 2)
+        } else {
+            null
+        }
+        return ParsedLine(header, service, negativeResponseCode, bytes.drop(serviceIndex + 1))
+    }
+
+    private fun hasMatchingRequestData(parsed: ParsedLine, command: String): Boolean {
+        val requestBytes = parseHexBytes(command) ?: return false
+        val expectedData = requestBytes.drop(1)
+        return parsed.data.size >= expectedData.size && parsed.data.take(expectedData.size) == expectedData
+    }
+
+    private fun parseHexBytes(token: String): List<Int>? {
+        if (token.isEmpty() || token.length % 2 != 0 || token.any { !it.isHexDigit() }) return null
+        return token.chunked(2).mapNotNull { byte -> byte.toIntOrNull(16) }
+    }
+
+    private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this.uppercaseChar() in 'A'..'F'
+
+    private data class ParsedLine(
+        val header: String?,
+        val service: Int,
+        val negativeResponseCode: Int?,
+        val data: List<Int>,
+    )
+
+    private val WHITESPACE: Regex = Regex("\\s+")
+    private val HEADER_LENGTHS: Set<Int> = setOf(3, 8)
+    private const val NEGATIVE_RESPONSE_SERVICE: Int = 0x7F
+}
+
+/** Parsed positive/negative state for one probe query. */
+public data class UdsProbeAnswer(
+    public val isPositive: Boolean,
+    public val respondentHeader: String?,
+    public val negativeResponseCode: Int?,
+)
+
+/** One captured ECU query result. */
+@Serializable
+public data class UdsProbeResult(
+    public val header: String,
+    public val command: String,
+    public val rawResponse: String,
+    public val isPositiveResponse: Boolean,
+    public val elapsedMs: Long,
+    public val respondentHeader: String? = null,
+    public val negativeResponseCode: Int? = null,
+)
+
+/** Shareable, versioned report from one UDS probe. */
+@Serializable
+public data class UdsProbeReport(
+    public val schemaVersion: Int = UDS_PROBE_SCHEMA_VERSION,
+    public val createdAtMillis: Long,
+    public val adapterIdentity: String? = null,
+    public val vehicleName: String? = null,
+    public val results: List<UdsProbeResult>,
+) {
+    /** Queries that came back positive. */
+    public val answeredCount: Int get() = results.count { it.isPositiveResponse }
+
+    /**
+     * Controllers that answered at least one query, in plan order. A controller that only returned a
+     * negative response is listed as well: its address is reachable, which is what the probe is for.
+     */
+    public val respondedHeaders: List<String>
+        get() = results.asSequence()
+            .mapNotNull(UdsProbeResult::respondentHeader)
+            .distinct()
+            .toList()
+}
+
+/** JSON codec and file naming for shareable UDS probe reports. */
+public object UdsProbeReportCodec {
+    /** Stable, readable JSON with optional null fields omitted. */
+    public val json: Json = Json {
+        encodeDefaults = false
+        explicitNulls = false
+        ignoreUnknownKeys = true
+        prettyPrint = true
+    }
+
+    /** Encodes [report] as pretty JSON. */
+    public fun encode(report: UdsProbeReport): String =
+        json.encodeToString(UdsProbeReport.serializer(), report)
+
+    /** Decodes a supported, non-empty probe report. */
+    public fun decode(text: String): UdsProbeReport {
+        val report = json.decodeFromString(UdsProbeReport.serializer(), text)
+        require(report.schemaVersion == UDS_PROBE_SCHEMA_VERSION) {
+            "Unsupported UDS probe schema ${report.schemaVersion}; expected $UDS_PROBE_SCHEMA_VERSION"
+        }
+        require(report.results.isNotEmpty()) { "UDS probe report must contain at least one result" }
+        return report
+    }
+
+    /** Creates a stable UTC filename for a probe report. */
+    public fun fileName(createdAtMillis: Long): String = "uds-probe-${utcStamp(createdAtMillis)}.json"
+}
+
+/** One command the probe writes; [query] is null for setup and restore commands. */
+public data class UdsProbeStep(
+    public val command: String,
+    public val query: UdsProbeQuery? = null,
+)
+
+/** Expands a plan into the exact command order the adapter sees. */
+public fun udsProbeSteps(queries: List<UdsProbeQuery> = UdsProbePlan.queries): List<UdsProbeStep> = buildList {
+    add(UdsProbeStep(UdsProbeProtocol.HEADERS_ON_COMMAND))
+    // Pin the transmit header before the first query so the walk does not depend on what the adapter
+    // was left with; the same command also restores it at the end.
+    add(UdsProbeStep(UdsProbeProtocol.headerSwitchCommand(UdsProbePlan.STANDARD_HEADER)))
+    add(UdsProbeStep(UdsProbeProtocol.CLEAR_RECEIVE_FILTER_COMMAND))
+    var previousHeader = UdsProbePlan.STANDARD_HEADER
+    queries.forEach { query ->
+        if (query.header != previousHeader) {
+            add(UdsProbeStep(UdsProbeProtocol.headerSwitchCommand(query.header)))
+            add(UdsProbeStep(UdsProbeProtocol.CLEAR_RECEIVE_FILTER_COMMAND))
+            previousHeader = query.header
+        }
+        add(UdsProbeStep(query.command, query))
+    }
+    UdsProbeProtocol.restoreCommands.forEach { command -> add(UdsProbeStep(command)) }
+}

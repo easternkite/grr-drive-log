@@ -1,6 +1,9 @@
 package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.ObdTelemetry
+import com.easternkite.grrdrivelog.core.UdsProbePlan
+import com.easternkite.grrdrivelog.core.UdsProbeQuery
+import com.easternkite.grrdrivelog.core.UdsProbeResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -98,6 +101,16 @@ public interface ObdTelemetrySource {
 
     /** Runs one polling round. Returns `null` when the adapter answered none of the PIDs. */
     public suspend fun poll(): ObdTelemetry?
+
+    /**
+     * Runs the read-only diagnostic probe: headers on, one `ATSH <header>` per controller, the
+     * plan's queries in order, then the restore commands. Polling must not run while this runs.
+     * [onResult] receives every finished query so the UI can count progress.
+     */
+    public suspend fun probe(
+        queries: List<UdsProbeQuery> = UdsProbePlan.queries,
+        onResult: (UdsProbeResult) -> Unit = {},
+    ): List<UdsProbeResult>
 
     /** Closes the link; safe to call when not connected. */
     public suspend fun disconnect()

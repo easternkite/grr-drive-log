@@ -31,20 +31,22 @@ export JAVA_HOME=/workspace/.toolchains/jdk17
 export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
-./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, track math (41 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD (61 tests)
+./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, UDS probe, track math (57 tests)
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD, probe (64 tests)
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
 Verified on 2026-12-04 on the Mac mini (JDK 17, Android SDK 37.1) against Weft main `e3a58ea`:
 `./gradlew --no-daemon check :androidApp:assembleDebug :androidApp:lintDebug :androidApp:verifyWeftPlugins
 :androidApp:verifyWeftDependencies --rerun-tasks` → BUILD SUCCESSFUL, 274 tasks executed, 0 failed
-(3m 56s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(53,787,132 bytes, sha256 `3cb18878…d5b453`, `versionName 0.2.7`, `versionCode 9`), all 103 host tests
-passed (41 in `:core:drivelog`, 61 in `:feature:recording`, 1 in `:androidApp`), `:androidApp:lintDebug`
-reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins` (1 design-system install,
-58 composables and 33 previews in `:feature:home`, no preview or wiring suppressions) and
-`verifyWeftDependencies` passed for all four modules.
+(4m 4s); `assembleDebug` produced `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(53,819,904 bytes, sha256 `dd717059…2499095b`, `versionName 0.2.8`, `versionCode 10`), all 122 host
+tests passed (57 in `:core:drivelog`, 64 in `:feature:recording`, 1 in `:androidApp`),
+`:androidApp:lintDebug` reported 0 errors and 25 warnings, and `verifyWeftAgents`, `verifyWeftPlugins`
+(1 design-system install, 61 composables and 35 previews in `:feature:home`, no preview or wiring
+suppressions) and `verifyWeftDependencies` passed for all four modules.
+`npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
+own button pairings and 1 token-summary info.
 
 ## App icon
 
@@ -96,6 +98,17 @@ background, foreground and monochrome layers as well as the legacy square and ro
 - **Sessions** — the home screen shows a live recording card (speed, elapsed time, distance, fix
   count), the session list with distance and top speed, and a detail screen with a north-up route
   preview, statistics, JSON export through the share sheet, and delete.
+- **Read-only UDS probe** — while an ELM327 adapter is connected, the settings card offers `UDS
+  프로브`. It turns CAN headers on (`ATH1`), clears the receive filter (`ATCRA`), walks the 35
+  read-only queries of `UdsProbePlan` — standard OBD (`0100`, `0120`, `0140`, `0111`, `0149`, `014A` on
+  `7DF`), cluster/steering/vehicle (`7C6`), ABS/brake (`7D1`, `7D0`), MDPS/steering-angle (`7B3`,
+  `7B0`) and engine/accelerator (`7E0`) with mode `21`/`22` identifiers — and captures
+  `(header, command, rawResponse, isPositiveResponse, elapsedMs)` for each answer, including the
+  controller address that answered and the `0x7F` negative code when one rejected the request. It then
+  restores `ATSH 7DF`, `ATCRA`, `ATAR` and `ATH0` so normal polling keeps working, saves
+  `uds-probe-YYYYMMDDTHHMMSS.json` (UTC stamp, schema 1), and shares it through the same
+  `FileProvider` share sheet. The probe pauses telemetry polling for its run, never sends a write,
+  control or coding service, and never ends a session.
 
 ## Drive-log format (schema v1)
 
