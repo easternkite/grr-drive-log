@@ -162,11 +162,12 @@ public class DriveSessionController(
         if (started) return
         started = true
         scope.launch {
-            val loaded = settingsStore.load()
+            val loaded = runCatching { settingsStore.load() }.getOrElse { RecorderSettings() }
+            val sessions = runCatching { store.list() }.getOrDefault(emptyList())
             mutableState.update {
                 it.copy(
                     settings = loaded,
-                    sessions = store.list(),
+                    sessions = sessions,
                     initialized = true,
                     exhaust = it.exhaust.copy(
                         enabled = loaded.exhaustSoundEnabled,

@@ -37,7 +37,10 @@ about drive logic.
   with a stop action, and stops itself when the controller reports the session ended. On the way out
   it posts an end notification on its own channel (`주행 기록 종료 알림`, id 4022) with the saved
   duration/distance/sample summary or the discard reason, so a stop cannot go unnoticed. It owns no
-  recording state.
+  recording state. It holds `ACCESS_BACKGROUND_LOCATION`, and a refused foreground start (`SecurityException`,
+  `ForegroundServiceStartNotAllowedException`) never crashes the process: the service stops itself
+  and posts a `주행 기록 종료 알림` channel notice asking for the "always" location grant (id 4023,
+  best effort under a denied `POST_NOTIFICATIONS`).
 - `CarLinkReceiver` receives `HEADSET`/`A2DP` connection-state broadcasts, `ACL_DISCONNECTED` and
   `ACTION_STATE_CHANGED` while the app is closed and forwards them to
   `GrrApplication.onSystemCarEvent(...)` / `onSystemBluetoothOff()`, then asks the service to start

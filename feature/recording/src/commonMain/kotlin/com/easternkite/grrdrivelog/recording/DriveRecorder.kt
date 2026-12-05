@@ -98,10 +98,14 @@ public class DriveRecorder(
     private var checkpointJob: Job? = null
     private var distanceMeters: Double = 0.0
     private var gpsSampleFilter: GpsSampleFilter? = null
+    private val lock = RecorderLock()
+
+    /** Set under [lock] at the start of [stop] so no fix can enter a log that is already being written. */
+    private var stopping: Boolean = false
 
     /** Starts a new session unless one is already running. */
-    public fun start(trigger: TriggerInfo): Boolean {
-        if (current != null) return false
+    public fun start(trigger: TriggerInfo): Boolean = lock.withLock {
+        if (current != null) return@withLock false
         val now = time.nowMillis()
         val id = sessionIdFactory(now)
         val config = settings()
@@ -120,6 +124,7 @@ public class DriveRecorder(
         )
         samples.clear()
         distanceMeters = 0.0
+        stopping = false
         mutableSnapshot.value = RecorderSnapshot(
             session = ActiveSession(
                 id = id,
@@ -137,99 +142,113 @@ public class DriveRecorder(
         )
         gpsJob = scope.launch { collectLocations() }
         checkpointJob = scope.launch { checkpointLoop() }
-        return true
+        true
     }
 
     /** Ends the session, writes it (unless the policy discards it), and returns what happened. */
     public suspend fun stop(): FinishedSession? {
-        val meta = current ?: return null
         gpsJob?.cancel()
         checkpointJob?.cancel()
         gpsJob = null
         checkpointJob = null
 
         val endedAt = time.nowMillis()
-        val trigger = meta.trigger.kind
-        val provisional = buildLog(meta.copy(endedAtMillis = endedAt))
-        val stats = provisional.stats()
-        // The notification and the discard rule both need a trace of the adapter, not just GPS.
-        val hasObdTelemetry = samples.any { sample ->
-            sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
-                sample.coolantTempC != null || sample.engineLoadPct != null ||
-                sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                sample.accelPedalPercent != null
-        }
-        val reason = CarTriggerPolicy(settings).discardReason(trigger, stats, hasObdTelemetry)
+        val pending = lock.withLock {
+            val meta = current
+            if (meta == null) {
+                null
+            } else {
+                stopping = true
+                val provisional = buildLog(meta.copy(endedAtMillis = endedAt))
+                // The notification and the discard rule both need a trace of the adapter, not just GPS.
+                val hasObdTelemetry = samples.any { sample ->
+                    sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
+                        sample.coolantTempC != null || sample.engineLoadPct != null ||
+                        sample.steeringAngleDeg != null || sample.brakePercent != null ||
+                        sample.accelPedalPercent != null
+                }
+                PendingStop(meta = meta, log = provisional, hasObdTelemetry = hasObdTelemetry)
+            }
+        } ?: return null
+        val meta = pending.meta
+        val stats = pending.log.stats()
+        val reason = CarTriggerPolicy(settings).discardReason(meta.trigger.kind, stats, pending.hasObdTelemetry)
         val keep = reason == null
-        if (keep) {
-            store.save(provisional)
+        // File I/O stays outside the lock: the GPS collector must not wait for the disk.
+        val saved = if (keep) {
+            runCatching { store.save(pending.log) }.isSuccess
         } else {
-            store.delete(meta.id)
+            runCatching { store.delete(meta.id) }.isSuccess
         }
-
-        current = null
-        samples.clear()
-        distanceMeters = 0.0
-        gpsSampleFilter?.reset()
-        gpsSampleFilter = null
+        lock.withLock {
+            current = null
+            samples.clear()
+            distanceMeters = 0.0
+            gpsSampleFilter?.reset()
+            gpsSampleFilter = null
+            stopping = false
+        }
         mutableSnapshot.value = RecorderSnapshot.Idle.copy(
             lastDiscardReason = reason,
-            lastSavedId = if (keep) meta.id else null,
+            lastSavedId = if (keep && saved) meta.id else null,
         )
-        return FinishedSession(id = meta.id, stats = stats, saved = keep, discardReason = reason)
+        return FinishedSession(id = meta.id, stats = stats, saved = keep && saved, discardReason = reason)
     }
 
     /** True while a session is active. */
-    public val isRecording: Boolean get() = current != null
+    public val isRecording: Boolean get() = lock.withLock { current != null }
 
     private suspend fun collectLocations() {
         val config = settings()
         try {
             gps.locationUpdates.collect { location ->
-                val meta = current ?: return@collect
-                val offset = (location.timestampMillis - meta.startedAtMillis).coerceAtLeast(0L)
-                val last = samples.lastOrNull()
-                if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@collect
+                lock.withLock {
+                    if (stopping) return@withLock
+                    val meta = current ?: return@withLock
+                    val offset = (location.timestampMillis - meta.startedAtMillis).coerceAtLeast(0L)
+                    val last = samples.lastOrNull()
+                    if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@withLock
 
-                val speedKph = location.speedMetersPerSecond?.let { it * 3.6 }?.coerceAtLeast(0.0)
-                val reading = obdTelemetry()?.takeIf { timed ->
-                    time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
-                }?.telemetry
-                val sample = DriveSample(
-                    offsetMillis = offset,
-                    lat = location.latitude,
-                    lon = location.longitude,
-                    speedKph = speedKph,
-                    bearingDegrees = location.bearingDegrees?.normalizeBearing(),
-                    altitudeMeters = location.altitudeMeters,
-                    accuracyMeters = location.horizontalAccuracyMeters,
-                    rpm = reading?.rpm,
-                    obdSpeedKph = reading?.speedKph,
-                    throttlePct = reading?.throttlePct,
-                    coolantTempC = reading?.coolantTempC,
-                    engineLoadPct = reading?.engineLoadPct,
-                    steeringAngleDeg = reading?.steeringAngleDeg,
-                    brakePercent = reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 }
-                        ?: reading?.brakePercent,
-                    accelPedalPercent = reading?.accelPedalPercent,
-                )
-                val filter = gpsSampleFilter ?: return@collect
-                when (filter.decide(sample, last)) {
-                    GpsSampleDecision.Keep -> {
-                        samples += sample
-                        if (last != null) {
-                            distanceMeters += legDistanceMeters(last, sample)
+                    val speedKph = location.speedMetersPerSecond?.let { it * 3.6 }?.coerceAtLeast(0.0)
+                    val reading = obdTelemetry()?.takeIf { timed ->
+                        time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
+                    }?.telemetry
+                    val sample = DriveSample(
+                        offsetMillis = offset,
+                        lat = location.latitude,
+                        lon = location.longitude,
+                        speedKph = speedKph,
+                        bearingDegrees = location.bearingDegrees?.normalizeBearing(),
+                        altitudeMeters = location.altitudeMeters,
+                        accuracyMeters = location.horizontalAccuracyMeters,
+                        rpm = reading?.rpm,
+                        obdSpeedKph = reading?.speedKph,
+                        throttlePct = reading?.throttlePct,
+                        coolantTempC = reading?.coolantTempC,
+                        engineLoadPct = reading?.engineLoadPct,
+                        steeringAngleDeg = reading?.steeringAngleDeg,
+                        brakePercent = reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 }
+                            ?: reading?.brakePercent,
+                        accelPedalPercent = reading?.accelPedalPercent,
+                    )
+                    val filter = gpsSampleFilter ?: return@withLock
+                    when (filter.decide(sample, last)) {
+                        GpsSampleDecision.Keep -> {
+                            samples += sample
+                            if (last != null) {
+                                distanceMeters += legDistanceMeters(last, sample)
+                            }
+                            publishLive(offsetMillis = offset, sample = sample)
                         }
-                        publishLive(offsetMillis = offset, sample = sample)
+                        GpsSampleDecision.Reanchor -> {
+                            samples += sample
+                            publishLive(offsetMillis = offset, sample = sample)
+                        }
+                        // A parked car keeps its clock and speed readout live; its track does not move.
+                        GpsSampleDecision.Stationary ->
+                            publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
+                        is GpsSampleDecision.Drop -> return@withLock
                     }
-                    GpsSampleDecision.Reanchor -> {
-                        samples += sample
-                        publishLive(offsetMillis = offset, sample = sample)
-                    }
-                    // A parked car keeps its clock and speed readout live; its track does not move.
-                    GpsSampleDecision.Stationary ->
-                        publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
-                    is GpsSampleDecision.Drop -> return@collect
                 }
             }
         } catch (error: GpsException) {
@@ -274,18 +293,31 @@ public class DriveRecorder(
     private suspend fun checkpointLoop() {
         while (true) {
             kotlinx.coroutines.delay(settings().checkpointIntervalMillis)
-            val meta = current ?: return
-            if (samples.isEmpty()) continue
-            store.save(buildLog(meta))
+            val running = lock.withLock { current != null }
+            if (!running) return
+            val log = lock.withLock {
+                val meta = current ?: return@withLock null
+                if (samples.isEmpty()) null else buildLog(meta)
+            }
+            // The snapshot is taken under the lock; the disk write is not. A failing checkpoint must
+            // not escape into the app scope, where an uncaught exception ends the process.
+            if (log != null) runCatching { store.save(log) }
         }
     }
 
     private fun buildLog(meta: SessionMeta): DriveLog = DriveLog(session = meta, samples = samples.toList())
 
+    /** The state [stop] needs once it leaves [lock]; the file write happens after that. */
+    private data class PendingStop(
+        val meta: SessionMeta,
+        val log: DriveLog,
+        val hasObdTelemetry: Boolean,
+    )
+
     private fun Double.normalizeBearing(): Double = ((this % 360.0) + 360.0) % 360.0
 
     /** Rough progress used by the notification: total distance rounded to 100 m. */
-    public fun distanceHundredMeters(): Long = (distanceMeters / 100.0).roundToLong()
+    public fun distanceHundredMeters(): Long = lock.withLock { (distanceMeters / 100.0).roundToLong() }
 
     private companion object {
         /** A reading older than this is not copied into a sample; the adapter stopped answering. */

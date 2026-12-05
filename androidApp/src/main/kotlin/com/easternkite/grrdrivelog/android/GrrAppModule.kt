@@ -13,6 +13,7 @@ import com.easternkite.grrdrivelog.recording.TimedObdTelemetry
 import com.easternkite.grrdrivelog.recording.SharedPreferencesSettingsStore
 import com.easternkite.grrdrivelog.recording.TimeSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.annotation.ComponentScan
@@ -91,7 +92,11 @@ public class GrrAppModule(private val application: GrrApplication) {
     public fun liveActivityPlugin(weft: Weft): LiveActivityPlugin = weft.get(LiveActivityPlugin::class)
 
     @Single
-    public fun appScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    public fun appScope(): CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            android.util.Log.e("GrrAppScope", "background task failed", error)
+        },
+    )
 
     @Single
     public fun timeSource(): TimeSource = TimeSource { System.currentTimeMillis() }

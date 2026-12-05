@@ -98,6 +98,10 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   fix still advances the live duration and speed readout, it just adds no point and no distance. An
   implausible short-gap jump is dropped, repeated jumps re-anchor, and long gaps are recorded without
   spike checking.
+- `DriveRecorder` state (`samples`, `current`, `distanceMeters`, `gpsSampleFilter`) is only touched
+  inside its `RecorderLock`, because the GPS collector, the checkpoint loop and `stop()` run on the
+  multi-threaded app scope; `checkpointLoop()` copies the log under the lock and writes the file
+  outside it, and a failed checkpoint or final write is caught so it can never end the process.
 - Clearing the car selection must also stop the BLE watch, so a parked car cannot keep a session
   alive through a stale advertisement.
 - Telemetry is decoration on top of the track: a failing, absent or slow adapter must never stop,

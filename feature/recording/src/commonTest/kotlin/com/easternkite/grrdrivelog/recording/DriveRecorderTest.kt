@@ -9,6 +9,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -520,5 +526,64 @@ class DriveRecorderTest {
         assertTrue(active.distanceMeters > 25.0, "distance ${active.distanceMeters}")
         clock.now += 10_000
         recorder.stop()
+    }
+
+    @Test
+    fun checkpointsAndGpsCollectionShareTheSampleListSafely() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val realScope = CoroutineScope(Dispatchers.Default)
+        val recorder = recorder(realScope, gps, store, clock, settings(checkpointIntervalMillis = 1L))
+        try {
+            recorder.start(TriggerInfo(TriggerKind.MANUAL))
+            // Four writers append fixes while the checkpoint loop copies the list every millisecond.
+            (0 until 4).map { writer ->
+                async(Dispatchers.Default) {
+                    repeat(250) { index ->
+                        val step = (writer * 250 + index).toLong()
+                        gps.source.emit(location(clock, step * 10L, lat = 37.5000 + step * 0.000001))
+                    }
+                }
+            }.awaitAll()
+            withContext(Dispatchers.Default) { delay(100L) }
+
+            val active = assertNotNull(recorder.snapshot.value.session)
+            assertTrue(active.sampleCount > 0, "sampleCount ${active.sampleCount}")
+            clock.now += 1_000L
+            val finished = assertNotNull(recorder.stop())
+            assertTrue(finished.stats.sampleCount >= active.sampleCount)
+        } finally {
+            realScope.cancel()
+        }
+    }
+
+    @Test
+    fun stopsWhileFixesAreStillArriving() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val realScope = CoroutineScope(Dispatchers.Default)
+        val recorder = recorder(realScope, gps, store, clock, settings(checkpointIntervalMillis = 1L))
+        try {
+            recorder.start(TriggerInfo(TriggerKind.MANUAL))
+            val writers = (0 until 4).map { writer ->
+                async(Dispatchers.Default) {
+                    repeat(250) { index ->
+                        val step = (writer * 250 + index).toLong()
+                        gps.source.emit(location(clock, step * 10L, lat = 37.5000 + step * 0.000001))
+                    }
+                }
+            }
+            withContext(Dispatchers.Default) { delay(20L) }
+            clock.now += 1_000L
+            val finished = assertNotNull(recorder.stop())
+            writers.awaitAll()
+            assertTrue(finished.saved)
+            val saved = assertNotNull(store.read("session-1"))
+            assertTrue(saved.samples.isNotEmpty(), "the stopped session still carries its fixes")
+        } finally {
+            realScope.cancel()
+        }
     }
 }
