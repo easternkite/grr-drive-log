@@ -127,6 +127,17 @@ class Elm327ProtocolTest {
         assertEquals(1726.0, Elm327Protocol.parsePid("410C1af8\r\r", "010C", ObdPid.ENGINE_RPM))
     }
 
+    @Test
+    fun decodesTheResponseCountHintFormUsedByTheReactiveRound() {
+        // The reactive poll sends `010C1`/`01111`: the trailing digit only tells the adapter to stop
+        // after one response, and the answer is the usual `41 <pid>` line.
+        assertEquals(1726.0, Elm327Protocol.parsePid("41 0C 1A F8\r\r", "010C1", ObdPid.ENGINE_RPM))
+        val throttle = Elm327Protocol.parsePid("41 11 80\r\r", "01111", ObdPid.THROTTLE)
+        assertNotNull(throttle)
+        assertEquals(128 * 100.0 / 255.0, throttle, 0.001)
+        assertNull(Elm327Protocol.parsePid("NO DATA\r\r", "010C1", ObdPid.ENGINE_RPM))
+    }
+
     // --- identification -------------------------------------------------------------------------
 
     @Test

@@ -52,6 +52,12 @@ class DriveSessionControllerExhaustTest {
 
         override suspend fun poll(): ObdTelemetry? = mutableStatus.value.telemetry
 
+        val reactiveCalls: MutableList<Boolean> = mutableListOf()
+
+        override fun setReactiveExhaustPolling(enabled: Boolean) {
+            reactiveCalls += enabled
+        }
+
         override suspend fun probe(
             queries: List<UdsProbeQuery>,
             queryTimeoutMillis: Long,
@@ -206,6 +212,26 @@ class DriveSessionControllerExhaustTest {
         assertNull(staleTarget.rpm)
         assertNull(staleTarget.throttlePct)
         assertNull(fixture.controller.state.value.exhaust.rpm)
+    }
+
+    @Test
+    fun reactiveExhaustPollingFollowsPlaybackAndStopsForTheSimulator() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.setExhaustSoundEnabled(true)
+        fixture.obd.emitConnectedReading(rpm = 2_400.0, throttlePct = 35.0)
+        runCurrent()
+        assertEquals(true, fixture.obd.reactiveCalls.last(), "playback should ask for the fast RPM cadence")
+
+        fixture.controller.setExhaustSoundEnabled(false)
+        runCurrent()
+        assertEquals(false, fixture.obd.reactiveCalls.last(), "stopping playback should restore the normal round")
+
+        fixture.controller.startSimulatorExhaust(ExhaustPreset.SUBARU_EJ25)
+        runCurrent()
+        assertEquals(false, fixture.obd.reactiveCalls.last(), "the simulator drives the synth itself")
     }
 
     @Test

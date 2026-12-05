@@ -45,6 +45,8 @@ public object UdsProbePlan {
         UdsProbeQuery("7D1", "220101", "ABS identifier 0101"),
         UdsProbeQuery("7D1", "220104", "ABS identifier 0104"),
         UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
+        UdsProbeQuery("7D1", "22C102", "ABS identifier C102"),
+        UdsProbeQuery("7D1", "22C103", "ABS identifier C103"),
         UdsProbeQuery("7D1", "22F400", "ABS identifier F400"),
         UdsProbeQuery("7D4", "2101", "EPS local identifier 01"),
         UdsProbeQuery("7D4", "2102", "EPS local identifier 02"),
@@ -66,6 +68,9 @@ public object UdsProbePlan {
         UdsProbeQuery("7E0", "2101", "engine local identifier 01"),
         UdsProbeQuery("7E0", "2102", "engine local identifier 02"),
         UdsProbeQuery("7E0", "2103", "engine local identifier 03"),
+        UdsProbeQuery("7E0", "22E013", "brake booster pressure"),
+        UdsProbeQuery("7E0", "22E001", "engine identifier E001"),
+        UdsProbeQuery("7E0", "22E002", "engine identifier E002"),
         UdsProbeQuery("7E0", "22F40C", "engine identifier F40C"),
         UdsProbeQuery("7E0", "22F40D", "engine identifier F40D"),
         UdsProbeQuery("7E0", "22F449", "engine identifier F449"),
@@ -83,19 +88,28 @@ public object UdsProbePlan {
 /**
  * Short read-only plan for the two-step diff scan.
  *
- * The full probe walks 39 queries and takes far too long to hold a steering wheel, a brake pedal and
+ * The full probe walks 51 queries and takes far too long to hold a steering wheel, a brake pedal and
  * an accelerator at the same time, so the scan asks only the identifiers that a 2017 Grandeur IG is
  * known to answer and that carry steering, brake and pedal state: `7DF 0149`/`014A` (pedal), the ABS
- * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, and the transmission at `730`. Two
- * passes of this list fit in a couple of seconds each.
+ * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, the engine at `7E0`, and the
+ * transmission at `730`. Two passes of this list fit in a couple of seconds each.
+ *
+ * The `7D1` and `7E0` block identifiers are the analog brake-pressure candidates: the `7A0 22B008`
+ * switch only says pressed or released and `7D1 220104` is rejected with `7F 22 31` on this car, so a
+ * comparison scan against a hard brake press shows which of `22C102`, `22C103`, `22E013`, `22E001`
+ * and `22E002` actually carries the hydraulic pressure byte.
  */
 public object UdsDiffProbePlan {
     /** Every query in the exact order the scan sends it, grouped by transmit header. */
     public val queries: List<UdsProbeQuery> = listOf(
         UdsProbeQuery("7DF", "0149", "accelerator pedal D"),
         UdsProbeQuery("7DF", "014A", "accelerator pedal E"),
+        UdsProbeQuery("7D1", "2101", "ABS local identifier 01"),
+        UdsProbeQuery("7D1", "220101", "ABS identifier 0101"),
         UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
         UdsProbeQuery("7D1", "220104", "ABS identifier 0104"),
+        UdsProbeQuery("7D1", "22C102", "ABS identifier C102"),
+        UdsProbeQuery("7D1", "22C103", "ABS identifier C103"),
         UdsProbeQuery("7D4", "2101", "EPS local identifier 01"),
         UdsProbeQuery("7D4", "2102", "EPS local identifier 02"),
         UdsProbeQuery("7D4", "220101", "EPS identifier 0101"),
@@ -103,6 +117,9 @@ public object UdsDiffProbePlan {
         UdsProbeQuery("7D4", "22F010", "EPS identifier F010"),
         UdsProbeQuery("7A0", "22B008", "MDPS identifier B008"),
         UdsProbeQuery("730", "22F010", "transmission identifier F010"),
+        UdsProbeQuery("7E0", "22E013", "brake booster pressure"),
+        UdsProbeQuery("7E0", "22E001", "engine identifier E001"),
+        UdsProbeQuery("7E0", "22E002", "engine identifier E002"),
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
@@ -111,7 +128,7 @@ public object UdsDiffProbePlan {
     )
 
     /** Headers the scan searches, in the order it searches them. */
-    public val searchedHeaders: List<String> = listOf("7DF", "7D1", "7D4", "7A0", "730", "7E1")
+    public val searchedHeaders: List<String> = listOf("7DF", "7D1", "7D4", "7A0", "730", "7E0", "7E1")
 
     /**
      * Answer budget for one query of the scan. A controller on a live bus answers in tens of

@@ -14,16 +14,16 @@ class UdsProbeTest {
         val expectedCommands = linkedMapOf(
             "7DF" to listOf("0100", "0120", "0140", "0111", "0149", "014A"),
             "7C6" to listOf("2101", "2102", "2103", "22B002", "22B003"),
-            "7D1" to listOf("2101", "2102", "2103", "220101", "220104", "22C101", "22F400"),
+            "7D1" to listOf("2101", "2102", "2103", "220101", "220104", "22C101", "22C102", "22C103", "22F400"),
             "7D4" to listOf("2101", "2102", "220101", "22C101", "22F010"),
             "7D0" to listOf("2101", "2102", "2103", "220101", "22C101", "22F400"),
             "7B3" to listOf("2101", "2102", "22F400"),
             "7B0" to listOf("2101", "2102", "22F400"),
-            "7E0" to listOf("2101", "2102", "2103", "22F40C", "22F40D", "22F449"),
+            "7E0" to listOf("2101", "2102", "2103", "22E013", "22E001", "22E002", "22F40C", "22F40D", "22F449"),
             "7E1" to listOf("2101", "2102", "220101", "221101", "22F010"),
         )
 
-        assertEquals(46, UdsProbePlan.queries.size)
+        assertEquals(51, UdsProbePlan.queries.size)
         assertEquals(
             listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0", "7E1"),
             UdsProbePlan.searchedHeaders,
@@ -236,23 +236,26 @@ class UdsProbeTest {
         assertEquals(
             linkedMapOf(
                 "7DF" to listOf("0149", "014A"),
-                "7D1" to listOf("22C101", "220104"),
+                "7D1" to listOf("2101", "220101", "22C101", "220104", "22C102", "22C103"),
                 "7D4" to listOf("2101", "2102", "220101", "22C101", "22F010"),
                 "7A0" to listOf("22B008"),
                 "730" to listOf("22F010"),
+                "7E0" to listOf("22E013", "22E001", "22E002"),
                 "7E1" to listOf("2101", "2102", "220101", "221101", "22F010"),
             ),
             UdsDiffProbePlan.queries.groupBy({ it.header }, { it.command }),
         )
-        assertEquals(listOf("7DF", "7D1", "7D4", "7A0", "730", "7E1"), UdsDiffProbePlan.searchedHeaders)
+        assertEquals(listOf("7DF", "7D1", "7D4", "7A0", "730", "7E0", "7E1"), UdsDiffProbePlan.searchedHeaders)
         assertEquals(
             UdsDiffProbePlan.searchedHeaders,
             UdsDiffProbePlan.queries.map { it.header }.distinct(),
         )
-        assertEquals(16, UdsDiffProbePlan.queries.size)
+        assertEquals(23, UdsDiffProbePlan.queries.size)
         assertEquals("738", UdsProbeProtocol.responderHeader("730"))
+        assertEquals("7D9", UdsProbeProtocol.responderHeader("7D1"))
         assertEquals("7DC", UdsProbeProtocol.responderHeader("7D4"))
         assertEquals("7A8", UdsProbeProtocol.responderHeader("7A0"))
+        assertEquals("7E8", UdsProbeProtocol.responderHeader("7E0"))
         assertEquals("7E9", UdsProbeProtocol.responderHeader("7E1"))
     }
 
@@ -266,6 +269,7 @@ class UdsProbeTest {
         assertEquals("ATCRA 7DC", commands[commands.indexOf("ATSH 7D4") + 1])
         assertEquals("ATCRA 7A8", commands[commands.indexOf("ATSH 7A0") + 1])
         assertEquals("ATCRA 738", commands[commands.indexOf("ATSH 730") + 1])
+        assertEquals("ATCRA 7E8", commands[commands.indexOf("ATSH 7E0") + 1])
         assertEquals("ATCRA 7E9", commands[commands.indexOf("ATSH 7E1") + 1])
         assertEquals(listOf("ATSH 7DF", "ATCRA", "ATAR", "ATH0", "ATS0"), commands.takeLast(5))
     }

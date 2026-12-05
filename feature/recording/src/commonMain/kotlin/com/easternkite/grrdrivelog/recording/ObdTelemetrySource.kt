@@ -106,6 +106,16 @@ public interface ObdTelemetrySource {
     public suspend fun poll(): ObdTelemetry?
 
     /**
+     * Tells the source whether the low-latency mode the virtual exhaust needs is wanted.
+     *
+     * While it is on, an implementation may stay on the engine controller and read only RPM and
+     * throttle at the fastest cadence the adapter allows, refreshing steering, brake, pedal, speed
+     * and load less often and repeating the last value of a signal it did not read this round. Safe
+     * to call at any time; the default does nothing.
+     */
+    public fun setReactiveExhaustPolling(enabled: Boolean) {}
+
+    /**
      * Runs the read-only diagnostic probe: headers on, one `ATSH <header>` per controller, the
      * plan's queries in order, then the restore commands. Polling must not run while this runs.
      * [onResult] receives every finished query so the UI can count progress, and

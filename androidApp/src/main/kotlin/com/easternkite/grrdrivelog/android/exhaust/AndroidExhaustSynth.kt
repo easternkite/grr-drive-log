@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
  * dedicated `grr-exhaust` audio thread.
  *
  * Each rendered block of 512 frames:
- * 1. Smooths the latest OBD-II target RPM with a 90 ms exponential time constant (starting from
+ * 1. Smooths the latest OBD-II target RPM with a 40 ms exponential time constant (starting from
  *    [ExhaustBandMixer.IDLE_RPM]), or drives a 4.0 s `1,500 → 5,500` RPM ramp during test sweep mode.
  * 2. Resolves the adjacent loop bands, crossfade weight and clamped pitch ratios via
  *    [ExhaustBandMixer.mix].
@@ -353,7 +353,11 @@ public class AndroidExhaustSynth(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_FLOAT,
         ).coerceAtLeast(0)
-        val bufferBytes = maxOf(minBytes * BUFFER_MULTIPLIER, MIN_BUFFER_FRAMES * Float.SIZE_BYTES)
+        // Whole 512-frame blocks so a write never leaves a partial block, and never under the
+        // platform minimum: ~35 ms of audio instead of the old ~185 ms.
+        val blockBytes = BLOCK_FRAMES * Float.SIZE_BYTES
+        val targetBytes = maxOf(minBytes, MIN_BUFFER_FRAMES * Float.SIZE_BYTES)
+        val bufferBytes = ((targetBytes + blockBytes - 1) / blockBytes) * blockBytes
         AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -396,9 +400,8 @@ public class AndroidExhaustSynth(
         const val TAG: String = "AndroidExhaustSynth"
         const val THREAD_NAME: String = "grr-exhaust"
         const val BLOCK_FRAMES: Int = 512
-        const val MIN_BUFFER_FRAMES: Int = 4_096
-        const val BUFFER_MULTIPLIER: Int = 4
-        const val RPM_SMOOTHING_SECONDS: Double = 0.09
+        const val MIN_BUFFER_FRAMES: Int = 1_536
+        const val RPM_SMOOTHING_SECONDS: Double = 0.04
         const val FADE_SECONDS: Float = 0.12f
         const val MASTER_GAIN: Float = 0.8f
         const val SWEEP_DURATION_SECONDS: Double = 4.0

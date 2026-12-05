@@ -152,6 +152,9 @@ public class DriveSessionController(
     private var obdLinkSuppressed = false
     private var obdFailureNoticeShown = false
     private var appInForeground = false
+    /** True while the virtual exhaust follows live OBD-II readings, so the source may poll faster. */
+    @Volatile
+    private var exhaustReactivePolling = false
     /** Resting answers of the diff scan, kept in memory between the two taps. */
     private var udsDiffBaseline: List<UdsProbeResult>? = null
     private var udsDiffBaselineAtMillis: Long? = null
@@ -346,6 +349,7 @@ public class DriveSessionController(
     public fun startSimulatorExhaust(preset: ExhaustPreset) {
         exhaustStartJob?.cancel()
         exhaustStartJob = null
+        setExhaustReactivePolling(false)
         val synth = exhaustSynth
         val volume = mutableState.value.settings.exhaustVolume
         mutableState.update { current ->
@@ -975,8 +979,12 @@ public class DriveSessionController(
                 }
             }
             val interval = if (recorder.isRecording) {
-                mutableState.value.settings.obdPollIntervalMillis
-                    .coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS)
+                if (exhaustReactivePolling) {
+                    REACTIVE_EXHAUST_POLL_INTERVAL_MILLIS
+                } else {
+                    mutableState.value.settings.obdPollIntervalMillis
+                        .coerceAtLeast(MIN_OBD_POLL_INTERVAL_MILLIS)
+                }
             } else {
                 IDLE_LINK_MAINTAIN_MILLIS
             }
@@ -1048,13 +1056,17 @@ public class DriveSessionController(
      * OBD-II link state. Synth failures are swallowed so audio never interrupts a recording.
      */
     private fun applyExhaustSound() {
-        if (mutableState.value.exhaust.simulatorActive) return
+        if (mutableState.value.exhaust.simulatorActive) {
+            setExhaustReactivePolling(false)
+            return
+        }
         val settings = mutableState.value.settings
         val status = obd?.status?.value
         val fresh = status != null &&
             status.telemetry != null &&
             time.nowMillis() - status.readingAtMillis <= EXHAUST_READING_MAX_AGE_MILLIS
         val active = settings.exhaustSoundEnabled && (fresh || status?.isConnected == true)
+        setExhaustReactivePolling(active)
         val synth = exhaustSynth
 
         if (!active) {
@@ -1118,12 +1130,28 @@ public class DriveSessionController(
         }
     }
 
+    /**
+     * Keeps the OBD-II source in its low-latency mode exactly while the virtual exhaust is driven by
+     * live readings, so RPM reaches the synth at a few Hz instead of once per full round.
+     */
+    private fun setExhaustReactivePolling(enabled: Boolean) {
+        if (exhaustReactivePolling == enabled) return
+        exhaustReactivePolling = enabled
+        obd?.let { source -> runCatching { source.setReactiveExhaustPolling(enabled) } }
+    }
+
     private companion object {
         /** How long the adapter picker listens before it stops the scan by itself. */
         const val OBD_SCAN_DURATION_MILLIS: Long = 12_000L
 
         /** A faster round than this would starve the adapter, which needs time between commands. */
         const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 300L
+
+        /**
+         * Pause between reactive rounds. The round itself takes a few hundred milliseconds on BLE,
+         * so the loop starts the next one right away and the adapter paces the cadence.
+         */
+        const val REACTIVE_EXHAUST_POLL_INTERVAL_MILLIS: Long = 0L
 
         /** Cadence for keeping an idle adapter link alive while foregrounded or linked to the car. */
         const val IDLE_LINK_MAINTAIN_MILLIS: Long = 2_000L
