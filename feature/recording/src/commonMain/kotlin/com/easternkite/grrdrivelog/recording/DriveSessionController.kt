@@ -65,6 +65,8 @@ public data class CarDevicePresenceState(
     public val supported: Boolean = false,
     /** The selected car device is associated with the app, so the OS will observe it. */
     public val associated: Boolean = false,
+    /** The system's device chooser is being opened for the car; the row shows progress meanwhile. */
+    public val requesting: Boolean = false,
     /** The association prompt or the observation request failed; [message] says why. */
     public val message: String? = null,
 )
@@ -501,12 +503,14 @@ public class DriveSessionController(
         supported: Boolean,
         associated: Boolean,
         message: String? = null,
+        requesting: Boolean = false,
     ) {
         mutableState.update {
             it.copy(
                 carDevicePresence = CarDevicePresenceState(
                     supported = supported,
                     associated = associated,
+                    requesting = requesting,
                     message = message,
                 ),
             )

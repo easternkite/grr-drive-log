@@ -20,6 +20,14 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
 
+    <!-- CompanionDeviceManager refuses an association for an app that does not declare this
+         feature (the system throws "Must declare uses-feature android.software.companion_device_setup
+         in manifest to use this API"), so the "연결 허용" button stayed silent without it. It is
+         optional: the Bluetooth broadcast path still works on a phone without the feature. -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
+
     <application
         android:name=".GrrApplication"
         android:allowBackup="true"

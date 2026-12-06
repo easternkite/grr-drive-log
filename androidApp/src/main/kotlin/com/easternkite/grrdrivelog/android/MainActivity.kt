@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.easternkite.grrdrivelog.home.GrrApp
 import com.easternkite.grrdrivelog.home.GrrHostActions
+import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
 import kotlinx.coroutines.launch
 import java.util.TimeZone
 
@@ -33,25 +36,33 @@ class MainActivity : ComponentActivity(), GrrHostActions {
     /** Result of the CompanionDeviceManager chooser started by [requestCarDeviceAccess]. */
     private val companionChooser =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode != Activity.RESULT_OK) {
+                // A cancelled chooser used to look like the button doing nothing at all.
+                publishCarPresence(
+                    associated = CarPresence.isAssociated(this, selectedCarAddress()),
+                    message = "기기 연결을 취소했습니다",
+                )
+                return@registerForActivityResult
+            }
             val address = CarPresence.associationFromResult(this, result.data)
-            if (result.resultCode == Activity.RESULT_OK && address != null) {
-                val failure = CarPresence.startObserving(this, address)
-                app.controller.updateCarDevicePresence(
-                    supported = CarPresence.isSupported,
-                    associated = failure == null,
-                    message = failure,
+                ?: CarPresence.associatedAddresses(this).lastOrNull()
+            if (address == null) {
+                publishCarPresence(
+                    associated = false,
+                    message = "기기 연결은 되었지만 주소를 읽지 못했습니다. 다시 시도해 주세요",
                 )
-            } else if (result.resultCode != Activity.RESULT_OK) {
-                app.controller.updateCarDevicePresence(
-                    supported = CarPresence.isSupported,
-                    associated = CarPresence.isAssociated(
-                        this,
-                        app.controller.state.value.settings.selectedCarBluetoothAddress,
-                    ),
-                    message = null,
-                )
+                return@registerForActivityResult
+            }
+            val failure = CarPresence.startObserving(this, address)
+            publishCarPresence(associated = failure == null, message = failure)
+            if (!address.equals(selectedCarAddress(), ignoreCase = true)) {
+                adoptAssociatedDevice(address)
             }
         }
+
+    /** Clears the "opening the system window" caption if the platform never answers. */
+    private val presenceWatchdog = Handler(Looper.getMainLooper())
+    private var presenceWatchdogTask: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -100,36 +111,102 @@ class MainActivity : ComponentActivity(), GrrHostActions {
      * from the background.
      */
     override fun requestCarDeviceAccess() {
-        val address = app.controller.state.value.settings.selectedCarBluetoothAddress
-        if (address.isNullOrBlank()) {
-            app.controller.updateCarDevicePresence(
-                supported = CarPresence.isSupported,
+        val settings = app.controller.state.value.settings
+        val address = settings.selectedCarBluetoothAddress
+        val name = settings.selectedCarBluetoothName
+        if (address.isNullOrBlank() && name.isNullOrBlank()) {
+            publishCarPresence(
                 associated = false,
                 message = "차량 블루투스 기기를 먼저 선택하세요",
             )
             return
         }
         if (!CarPresence.isSupported) {
-            app.controller.updateCarDevicePresence(
-                supported = false,
+            publishCarPresence(
                 associated = false,
                 message = "이 Android 버전에서는 블루투스 알림으로 자동 기록합니다",
             )
             return
         }
+        // The system chooser can take a moment to appear (it may start a scan first), so the row
+        // switches to a progress caption the instant the button is pressed and a watchdog clears
+        // it if the platform never answers.
+        publishCarPresence(
+            associated = CarPresence.isAssociated(this, address),
+            message = null,
+            requesting = true,
+        )
+        startPresenceWatchdog()
         CarPresence.requestAssociation(
             context = this,
+            deviceAddress = address,
+            deviceName = name,
             onChooser = { intentSender: IntentSender ->
+                publishCarPresence(associated = CarPresence.isAssociated(this, address))
                 companionChooser.launch(IntentSenderRequest.Builder(intentSender).build())
             },
+            onAssociated = { associatedAddress ->
+                val failure = CarPresence.startObserving(this, associatedAddress)
+                publishCarPresence(associated = failure == null, message = failure)
+                if (associatedAddress != null &&
+                    !associatedAddress.equals(address, ignoreCase = true)
+                ) {
+                    adoptAssociatedDevice(associatedAddress)
+                }
+            },
             onFailure = { message ->
-                app.controller.updateCarDevicePresence(
-                    supported = true,
-                    associated = false,
-                    message = message,
-                )
+                publishCarPresence(associated = false, message = message)
             },
         )
+    }
+
+    /** The address the app currently treats as the car, for the presence checks above. */
+    private fun selectedCarAddress(): String? =
+        app.controller.state.value.settings.selectedCarBluetoothAddress
+
+    /** Publishes the association state the car section renders, with its caption. */
+    private fun publishCarPresence(
+        associated: Boolean,
+        message: String? = null,
+        requesting: Boolean = false,
+    ) {
+        app.controller.updateCarDevicePresence(
+            supported = CarPresence.isSupported,
+            associated = associated,
+            message = message,
+            requesting = requesting,
+        )
+    }
+
+    private fun startPresenceWatchdog() {
+        presenceWatchdogTask?.let(presenceWatchdog::removeCallbacks)
+        val task = Runnable {
+            if (app.controller.state.value.carDevicePresence.requesting) {
+                publishCarPresence(
+                    associated = CarPresence.isAssociated(this, selectedCarAddress()),
+                    message = "Android가 기기 연결 창을 열지 않았습니다. 다시 시도해 주세요",
+                )
+            }
+        }
+        presenceWatchdogTask = task
+        presenceWatchdog.postDelayed(task, PRESENCE_TIMEOUT_MILLIS)
+    }
+
+    /**
+     * Aligns the app's car selection with the device the system associated.
+     *
+     * The chooser can return another device than the row had selected (the filter found nothing, so
+     * the driver picked the car from the full list). Observing that address while the settings still
+     * named the old one would leave the row showing "연결 허용" after a successful association.
+     */
+    private fun adoptAssociatedDevice(address: String) {
+        val device = app.controller.state.value.carBluetoothDevices
+            .firstOrNull { it.address.equals(address, ignoreCase = true) }
+            ?: BondedBluetoothDevice(name = null, address = address)
+        app.appScope.launch {
+            app.controller.selectCarBluetoothDevice(device)
+            refreshCarPresence()
+        }
     }
 
     /** Opens the system battery-optimization list so the driver can exempt this app. */
@@ -179,6 +256,11 @@ class MainActivity : ComponentActivity(), GrrHostActions {
             associated = associated && message == null,
             message = message,
         )
+    }
+
+    private companion object {
+        /** How long the row waits for the platform's chooser before it reports that it did not open. */
+        const val PRESENCE_TIMEOUT_MILLIS = 8_000L
     }
 
     private fun requestMissingPermissions() {

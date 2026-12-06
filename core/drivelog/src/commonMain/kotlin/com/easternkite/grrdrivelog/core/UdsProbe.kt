@@ -34,6 +34,7 @@ public object UdsProbePlan {
         UdsProbeQuery("7DF", "0111", "throttle position"),
         UdsProbeQuery("7DF", "0149", "accelerator pedal D"),
         UdsProbeQuery("7DF", "014A", "accelerator pedal E"),
+        UdsProbeQuery("7DF", "01A4", "transmission actual gear"),
         UdsProbeQuery("7C6", "2101", "cluster local identifier 01"),
         UdsProbeQuery("7C6", "2102", "cluster local identifier 02"),
         UdsProbeQuery("7C6", "2103", "cluster local identifier 03"),
@@ -74,11 +75,14 @@ public object UdsProbePlan {
         UdsProbeQuery("7E0", "22F40C", "engine identifier F40C"),
         UdsProbeQuery("7E0", "22F40D", "engine identifier F40D"),
         UdsProbeQuery("7E0", "22F449", "engine identifier F449"),
+        UdsProbeQuery("7E1", "01A4", "transmission actual gear"),
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
         UdsProbeQuery("7E1", "22C101", "transmission identifier C101"),
         UdsProbeQuery("7E1", "22E001", "transmission identifier E001"),
+        UdsProbeQuery("7E1", "22E002", "transmission identifier E002"),
+        UdsProbeQuery("7E1", "22E003", "transmission identifier E003"),
         UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
         UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )
@@ -90,7 +94,7 @@ public object UdsProbePlan {
 /**
  * Short read-only plan for the two-step diff scan.
  *
- * The full probe walks 51 queries and takes far too long to hold a steering wheel, a brake pedal and
+ * The full probe walks 57 queries and takes far too long to hold a steering wheel, a brake pedal and
  * an accelerator at the same time, so the scan asks only the identifiers that a 2017 Grandeur IG is
  * known to answer and that carry steering, brake and pedal state: `7DF 0149`/`014A` (pedal), the ABS
  * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, the engine at `7E0`, and the
@@ -101,13 +105,17 @@ public object UdsProbePlan {
  * asks `7A0 22B008`. The scan keeps the old switch, the `7D1`/`7E0` block identifiers and the
  * `22C102`, `22C103`, `22E013`, `22E001`, `22E002` candidates so a later comparison can still map
  * whatever else moves under a pedal press. The `7E1` transmission identifiers `22C101` and `22E001`
- * were added for the PRND hunt, because `22F010` held `F0 10 FE 00 00 00` through P/R/N/D.
+ * were added for the PRND hunt, because `22F010` held `F0 10 FE 00 00 00` through P/R/N/D. The
+ * 2026-12-06 gear scan then had `7E1` refuse `2101`/`2102` (`7F 21 11`) and `220101`/`22C101`/
+ * `22E001` (`7F 22 31`), so the scan now also asks the standard `01A4` gear PID on both `7DF` and
+ * `7E1`, and the neighbouring TCU identifiers `22E002`/`22E003`.
  */
 public object UdsDiffProbePlan {
     /** Every query in the exact order the scan sends it, grouped by transmit header. */
     public val queries: List<UdsProbeQuery> = listOf(
         UdsProbeQuery("7DF", "0149", "accelerator pedal D"),
         UdsProbeQuery("7DF", "014A", "accelerator pedal E"),
+        UdsProbeQuery("7DF", "01A4", "transmission actual gear"),
         UdsProbeQuery("7D1", "2101", "ABS local identifier 01"),
         UdsProbeQuery("7D1", "220101", "ABS identifier 0101"),
         UdsProbeQuery("7D1", "22C101", "ABS identifier C101"),
@@ -124,11 +132,14 @@ public object UdsDiffProbePlan {
         UdsProbeQuery("7E0", "22E013", "brake booster pressure"),
         UdsProbeQuery("7E0", "22E001", "engine identifier E001"),
         UdsProbeQuery("7E0", "22E002", "engine identifier E002"),
+        UdsProbeQuery("7E1", "01A4", "transmission actual gear"),
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
         UdsProbeQuery("7E1", "22C101", "transmission identifier C101"),
         UdsProbeQuery("7E1", "22E001", "transmission identifier E001"),
+        UdsProbeQuery("7E1", "22E002", "transmission identifier E002"),
+        UdsProbeQuery("7E1", "22E003", "transmission identifier E003"),
         UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
         UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )

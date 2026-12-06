@@ -62,6 +62,7 @@ import com.easternkite.grrdrivelog.core.stats
 import com.easternkite.grrdrivelog.core.summary
 import com.easternkite.grrdrivelog.recording.ActiveSession
 import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
+import com.easternkite.grrdrivelog.recording.CarDevicePresenceState
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
@@ -637,13 +638,14 @@ private fun CarBluetoothSection(
             )
         }
         if (hasSelection && state.carDevicePresence.supported) {
+            val presence = state.carDevicePresence
             Spacer(Modifier.height(theme.spacing.xxs))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WeftText(
-                    if (state.carDevicePresence.associated) {
-                        "화면이 꺼져 있어도 자동으로 기록을 시작·종료합니다"
-                    } else {
-                        "백그라운드 자동 기록을 위해 기기 연결을 허용하세요"
+                    when {
+                        presence.requesting -> "Android 기기 연결 창을 여는 중…"
+                        presence.associated -> "화면이 꺼져 있어도 자동으로 기록을 시작·종료합니다"
+                        else -> "백그라운드 자동 기록을 위해 기기 연결을 허용하세요"
                     },
                     modifier = Modifier.weight(1f),
                     role = WeftTextRole.Caption,
@@ -651,14 +653,30 @@ private fun CarBluetoothSection(
                 )
                 Spacer(Modifier.width(theme.spacing.sm))
                 InlineTextAction(
-                    label = if (state.carDevicePresence.associated) "연결됨" else "연결 허용",
+                    label = when {
+                        presence.requesting -> "여는 중…"
+                        presence.associated -> "연결됨"
+                        else -> "연결 허용"
+                    },
+                    enabled = !presence.requesting,
                     onClick = {
-                        if (state.carDevicePresence.associated) {
+                        if (presence.associated) {
                             actions.onOpenBatteryOptimization()
                         } else {
                             actions.onRequestCarDeviceAccess()
                         }
                     },
+                )
+            }
+            // The platform's own messages are English and easy to miss in a log, and a failed
+            // association used to leave this row looking untouched; show whatever it said.
+            presence.message?.takeIf { it.isNotBlank() }?.let { message ->
+                Spacer(Modifier.height(theme.spacing.xxs))
+                WeftText(
+                    message,
+                    modifier = Modifier.fillMaxWidth(),
+                    role = WeftTextRole.Caption,
+                    color = colors.error,
                 )
             }
         }
@@ -1759,6 +1777,10 @@ private fun previewControllerState(
     message: String? = null,
     carBluetoothDevices: List<BondedBluetoothDevice> = previewBondedBluetoothDevices(),
     carBluetoothPermissionGranted: Boolean = true,
+    carDevicePresence: CarDevicePresenceState = CarDevicePresenceState(
+        supported = true,
+        associated = true,
+    ),
     obd: ObdStatus = ObdStatus(),
     obdDevices: List<ObdAdapterDevice> = previewObdAdapters(),
     obdScanning: Boolean = false,
@@ -1775,6 +1797,7 @@ private fun previewControllerState(
     initialized = true,
     carBluetoothDevices = carBluetoothDevices,
     carBluetoothPermissionGranted = carBluetoothPermissionGranted,
+    carDevicePresence = carDevicePresence,
     obd = obd,
     obdDevices = obdDevices,
     obdScanning = obdScanning,
@@ -2193,6 +2216,62 @@ private fun CarBluetoothSectionSelectedPreview() {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 기기 · 연결되지 않음", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothSectionUnassociatedPreview() {
+    val car = previewBondedBluetoothDevices().first()
+    WeftApp(previewWeft) {
+        val theme = LocalWeftTheme.current
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(theme.spacing.lg)) {
+                CarBluetoothSection(
+                    state = previewControllerState(
+                        settings = RecorderSettings(
+                            selectedCarBluetoothAddress = car.address,
+                            selectedCarBluetoothName = car.name,
+                        ),
+                        carDevicePresence = CarDevicePresenceState(
+                            supported = true,
+                            associated = false,
+                            message = "앱이 Android에 기기 연결 기능을 선언하지 않아 거부되었습니다",
+                        ),
+                    ),
+                    onOpenPicker = {},
+                    actions = previewActions,
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "차량 블루투스 기기 · 여는 중", showBackground = true, widthDp = 372)
+@Composable
+private fun CarBluetoothSectionRequestingPreview() {
+    val car = previewBondedBluetoothDevices().first()
+    WeftApp(previewWeft) {
+        val theme = LocalWeftTheme.current
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(theme.spacing.lg)) {
+                CarBluetoothSection(
+                    state = previewControllerState(
+                        settings = RecorderSettings(
+                            selectedCarBluetoothAddress = car.address,
+                            selectedCarBluetoothName = car.name,
+                        ),
+                        carDevicePresence = CarDevicePresenceState(
+                            supported = true,
+                            associated = false,
+                            requesting = true,
+                        ),
+                    ),
+                    onOpenPicker = {},
+                    actions = previewActions,
+                )
             }
         }
     }
