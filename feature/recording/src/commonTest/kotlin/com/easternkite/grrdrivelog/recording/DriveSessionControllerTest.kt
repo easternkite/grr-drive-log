@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.recording
 
+import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerKind
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -172,10 +174,10 @@ class DriveSessionControllerTest {
         carBluetooth: CarBluetoothDeviceCatalog? = null,
         recorderSettings: RecorderSettings = settings,
         val obd: FakeObd? = null,
+        val store: DriveLogStore = InMemoryDriveLogStore(),
     ) {
         val gps = FakeGps()
         val carLink = FakeCarLink()
-        val store = InMemoryDriveLogStore()
         val settingsStore = InMemoryRecorderSettingsStore(recorderSettings)
         val clock = Clock()
         val recorder = DriveRecorder(
@@ -523,6 +525,34 @@ class DriveSessionControllerTest {
         assertNotNull(fixture.controller.state.value.recorder.session)
 
         fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aCancelledStopStillClosesTheSession() = runTest {
+        val store = GatedDriveLogStore()
+        val fixture = Fixture(backgroundScope, store = store)
+        fixture.controller.start()
+        runCurrent()
+        assertTrue(fixture.controller.startManual())
+        runCurrent()
+        fixture.gps.source.emit(location(fixture.clock, 0))
+        runCurrent()
+
+        fixture.clock.now += 5_000
+        val call = launch { fixture.controller.stopRecording() }
+        store.entered.await()
+
+        // The caller's scope dies while the log is being written; the close-out must still finish.
+        call.cancel()
+        store.gate.complete(Unit)
+        call.join()
+
+        runCurrent()
+        assertNull(fixture.controller.state.value.recorder.session)
+        val finished = assertNotNull(fixture.controller.state.value.lastFinished)
+        assertTrue(finished.saved)
+        val saved = assertNotNull(store.savedLog)
+        assertEquals(fixture.clock.now, saved.session.endedAtMillis)
     }
 
     @Test

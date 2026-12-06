@@ -73,6 +73,11 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.
+- `SteeringAngleFilter` cleans the MDPS steering reading before it is stamped into a sample: at or
+  above 30 km/h a value one `±25.6°` (256-count) tier away from the trusted angle is unwrapped back
+  toward it (torn byte pair), and a change faster than the speed allows (60 °/s at 40 km/h and up,
+  600 °/s below) repeats the trusted angle until three rejects in a row re-anchor. Below 30 km/h a
+  `25.6°` step is kept, because a parking turn really does sweep hundreds of degrees between samples.
 
 ## Dependencies and hierarchy
 
@@ -98,10 +103,14 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   fix still advances the live duration and speed readout, it just adds no point and no distance. An
   implausible short-gap jump is dropped, repeated jumps re-anchor, and long gaps are recorded without
   spike checking.
-- `DriveRecorder` state (`samples`, `current`, `distanceMeters`, `gpsSampleFilter`) is only touched
-  inside its `RecorderLock`, because the GPS collector, the checkpoint loop and `stop()` run on the
-  multi-threaded app scope; `checkpointLoop()` copies the log under the lock and writes the file
-  outside it, and a failed checkpoint or final write is caught so it can never end the process.
+- `DriveRecorder` state (`samples`, `current`, `distanceMeters`, `gpsSampleFilter`, `steeringFilter`)
+  is only touched inside its `RecorderLock`, because the GPS collector, the checkpoint loop and `stop()`
+  run on the multi-threaded app scope; `checkpointLoop()` copies the log under the lock and writes the
+  file outside it, and a failed checkpoint or final write is caught so it can never end the process.
+- `DriveRecorder.stop()`, `DriveSessionController.stopRecording()` and the service's stop and
+  `onDestroy` paths run under `NonCancellable`. The final write is the only place `endedAtMillis` and
+  the samples after the last checkpoint are persisted, and the caller is regularly a scope that is
+  cancelled in the same breath (the service cancels its scope in `onDestroy`).
 - Clearing the car selection must also stop the BLE watch, so a parked car cannot keep a session
   alive through a stale advertisement.
 - Telemetry is decoration on top of the track: a failing, absent or slow adapter must never stop,

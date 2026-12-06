@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -37,6 +38,8 @@ class DriveRecorderTest {
     private class Clock(var now: Long = 1_796_193_000_000L) : TimeSource {
         override fun nowMillis(): Long = now
     }
+
+    private fun Double.roundToTenth(): Double = kotlin.math.round(this * 10.0) / 10.0
 
     private fun settings(
         minimumSampleIntervalMillis: Long = 0L,
@@ -189,6 +192,133 @@ class DriveRecorderTest {
         assertEquals(-53.5, sample.steeringAngleDeg)
         assertEquals(100.0, sample.brakePercent)
         assertEquals(18.5, sample.accelPedalPercent)
+    }
+
+    @Test
+    fun unwrapsTornSteeringBytesBeforeTheyReachTheSample() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        var reading = ObdTelemetry(steeringAngleDeg = 1.6)
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        // grr-drive-20261206T063354-c4a5 at ~64 km/h: one 256-count tier step above the true angle.
+        listOf(1.6, 25.3, 25.3, 0.2).forEachIndexed { index, angle ->
+            reading = ObdTelemetry(steeringAngleDeg = angle)
+            gps.source.emit(location(clock, index * 1_000L, speedMetersPerSecond = 64.4 / 3.6))
+            runCurrent()
+        }
+
+        clock.now += 4_000L
+        recorder.stop()
+
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(
+            listOf(1.6, -0.3, -0.3, 0.2),
+            saved.samples.map { assertNotNull(it.steeringAngleDeg).roundToTenth() },
+        )
+    }
+
+    @Test
+    fun holdsThroughAOneFrameSteeringMisread() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        var reading = ObdTelemetry(steeringAngleDeg = 0.3)
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        // The same log at 78.6 km/h: +0.3° → -487.4° → -487.4° → -1.4°.
+        listOf(0.3, -487.4, -487.4, -1.4).forEachIndexed { index, angle ->
+            reading = ObdTelemetry(steeringAngleDeg = angle)
+            gps.source.emit(location(clock, index * 1_000L, speedMetersPerSecond = 78.6 / 3.6))
+            runCurrent()
+        }
+
+        clock.now += 4_000L
+        recorder.stop()
+
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(
+            listOf(0.3, 0.3, 0.3, -1.4),
+            saved.samples.map { assertNotNull(it.steeringAngleDeg).roundToTenth() },
+        )
+    }
+
+    @Test
+    fun keepsARealLowSpeedSteeringSwing() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        var reading = ObdTelemetry(steeringAngleDeg = -0.1)
+        val recorder = recorder(
+            backgroundScope,
+            gps,
+            store,
+            clock,
+            settings(),
+            obd = { TimedObdTelemetry(reading, clock.now) },
+        )
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        // Parking-speed turn in the same log: the wheel really does sweep hundreds of degrees.
+        val angles = listOf(-0.1, -156.3, -411.4, -154.2)
+        angles.forEachIndexed { index, angle ->
+            reading = ObdTelemetry(steeringAngleDeg = angle)
+            gps.source.emit(location(clock, index * 1_000L, speedMetersPerSecond = 6.0 / 3.6))
+            runCurrent()
+        }
+
+        clock.now += 4_000L
+        recorder.stop()
+
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(angles, saved.samples.map { assertNotNull(it.steeringAngleDeg).roundToTenth() })
+    }
+
+    @Test
+    fun finishesTheFinalSaveWhenTheCallerIsCancelled() = runTest {
+        val gps = FakeGps()
+        val store = GatedDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        clock.now += 1_000L
+        val call = launch { recorder.stop() }
+        store.entered.await()
+
+        // The service scope is cancelled while the log is being written, as in onDestroy().
+        call.cancel()
+        store.gate.complete(Unit)
+        call.join()
+
+        val saved = assertNotNull(store.savedLog, "the stop must write the log after its caller is cancelled")
+        assertEquals(clock.now, saved.session.endedAtMillis)
+        assertEquals(1, saved.samples.size)
+        assertNull(recorder.snapshot.value.session)
     }
 
     @Test

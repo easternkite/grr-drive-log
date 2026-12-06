@@ -16,11 +16,13 @@ import run.thespot.weft.sensor.gps.GpsException
 import run.thespot.weft.sensor.gps.GpsPlugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToLong
 
 /** Where the GPS stream is in its lifecycle. */
@@ -99,6 +101,7 @@ public class DriveRecorder(
     private var checkpointJob: Job? = null
     private var distanceMeters: Double = 0.0
     private var gpsSampleFilter: GpsSampleFilter? = null
+    private val steeringFilter: SteeringAngleFilter = SteeringAngleFilter()
     private val gForces: GForceEstimator = GForceEstimator()
     private val lock = RecorderLock()
 
@@ -126,6 +129,7 @@ public class DriveRecorder(
         )
         samples.clear()
         distanceMeters = 0.0
+        steeringFilter.reset()
         gForces.reset()
         stopping = false
         mutableSnapshot.value = RecorderSnapshot(
@@ -148,8 +152,18 @@ public class DriveRecorder(
         true
     }
 
-    /** Ends the session, writes it (unless the policy discards it), and returns what happened. */
-    public suspend fun stop(): FinishedSession? {
+    /**
+     * Ends the session, writes it (unless the policy discards it), and returns what happened.
+     *
+     * The work runs under [NonCancellable]: a stop is the only moment the last samples and
+     * `endedAtMillis` reach the file, and the caller is often a service that is being torn down right
+     * after asking (its own scope is cancelled in `onDestroy`). Without this, a cancellation between
+     * the snapshot and the write left a two-hour log with no end time and everything after the last
+     * checkpoint missing.
+     */
+    public suspend fun stop(): FinishedSession? = withContext(NonCancellable) { finishSession() }
+
+    private suspend fun finishSession(): FinishedSession? {
         gpsJob?.cancel()
         checkpointJob?.cancel()
         gpsJob = null
@@ -189,6 +203,7 @@ public class DriveRecorder(
             distanceMeters = 0.0
             gpsSampleFilter?.reset()
             gpsSampleFilter = null
+            steeringFilter.reset()
             gForces.reset()
             stopping = false
         }
@@ -217,9 +232,16 @@ public class DriveRecorder(
                     val reading = obdTelemetry()?.takeIf { timed ->
                         time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
                     }?.telemetry
+                    val sampleSpeedKph = speedKph ?: reading?.speedKph
+                    // Torn MDPS bytes and one-frame adapter misreads must not reach the log or the G load.
+                    val steeringAngleDeg = steeringFilter.accept(
+                        rawDeg = reading?.steeringAngleDeg,
+                        speedKph = sampleSpeedKph,
+                        atMillis = location.timestampMillis,
+                    )
                     val load = gForces.sample(
-                        speedKph = speedKph ?: reading?.speedKph,
-                        steeringAngleDeg = reading?.steeringAngleDeg,
+                        speedKph = sampleSpeedKph,
+                        steeringAngleDeg = steeringAngleDeg,
                         atMillis = location.timestampMillis,
                     )
                     val sample = DriveSample(
@@ -235,7 +257,7 @@ public class DriveRecorder(
                         throttlePct = reading?.throttlePct,
                         coolantTempC = reading?.coolantTempC,
                         engineLoadPct = reading?.engineLoadPct,
-                        steeringAngleDeg = reading?.steeringAngleDeg,
+                        steeringAngleDeg = steeringAngleDeg,
                         brakePercent = reading?.brakePercent
                             ?: reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 },
                         accelPedalPercent = reading?.accelPedalPercent,

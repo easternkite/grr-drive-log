@@ -23,9 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps a drive recording **and the virtual exhaust** alive while the screen is off.
@@ -73,7 +75,10 @@ class DriveSessionService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 scope.launch {
-                    postFinishedNotification(app.controller.stopRecording())
+                    // The notification's stop action is the last chance to write the session: run the
+                    // close-out uncancellable so a stopSelf() or a cancelled scope cannot cut it short.
+                    val finished = withContext(NonCancellable) { app.controller.stopRecording() }
+                    postFinishedNotification(finished)
                     stopSelf()
                 }
             }
@@ -128,6 +133,14 @@ class DriveSessionService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        // The system can destroy the service while a session is still open (reclaiming the process's
+        // foreground slot, or the task being swiped away). The session is closed on the process scope
+        // and uncancellable, because this service scope is cancelled on the next line.
+        if (::app.isInitialized && app.controller.state.value.recorder.isRecording) {
+            app.appScope.launch {
+                withContext(NonCancellable) { app.controller.stopRecording() }
+            }
+        }
         observer?.cancel()
         scope.cancel()
         super.onDestroy()

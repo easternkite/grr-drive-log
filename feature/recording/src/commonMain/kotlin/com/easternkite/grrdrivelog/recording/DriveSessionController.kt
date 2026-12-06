@@ -18,7 +18,9 @@ import run.thespot.weft.live.LiveActivityPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -268,7 +270,16 @@ public class DriveSessionController(
     /** Ends the active session now. */
     public suspend fun stopRecording(): FinishedSession? = stopRecordingInternal(overrideMessage = null)
 
-    private suspend fun stopRecordingInternal(overrideMessage: String?): FinishedSession? {
+    /**
+     * The stop runs under [NonCancellable]. Every caller is either the screen, the disconnect grace
+     * timer or a service that is about to be destroyed, and the final save must outlive a cancellation
+     * of that caller's scope; the finished state and the adapter hand-back afterwards are part of the
+     * same close-out.
+     */
+    private suspend fun stopRecordingInternal(overrideMessage: String?): FinishedSession? =
+        withContext(NonCancellable) { closeSession(overrideMessage) }
+
+    private suspend fun closeSession(overrideMessage: String?): FinishedSession? {
         cancelPendingStop()
         stopIgnitionMonitor()
         ignitionPolicy.reset()
