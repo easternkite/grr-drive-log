@@ -1005,7 +1005,9 @@ public class DriveSessionController(
             wasConnected = source.status.value.isConnected
             // Polling used to depend on an active recording, so an enabled virtual exhaust went quiet
             // with the screen off even though the link stayed up. It now follows the reactive mode too.
+            var pollStartedAtMillis = -1L
             if ((recorder.isRecording || exhaustReactivePolling) && wasConnected) {
+                pollStartedAtMillis = time.nowMillis()
                 try {
                     source.poll()
                     applyExhaustSound()
@@ -1045,7 +1047,16 @@ public class DriveSessionController(
             } else {
                 IDLE_LINK_MAINTAIN_MILLIS
             }
-            delay(interval)
+            // The round itself is the first part of the period: a fast tick that took 120 ms of a
+            // 100 ms period starts the next one immediately, and one that took 30 ms waits the rest.
+            // Without this the period was a fixed sleep on top of the round, which is what held the
+            // old poller at a round per second.
+            val elapsedMillis = if (pollStartedAtMillis >= 0L) {
+                (time.nowMillis() - pollStartedAtMillis).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            delay((interval - elapsedMillis).coerceAtLeast(0L))
         }
         obdLinkJob = null
     }
@@ -1201,8 +1212,12 @@ public class DriveSessionController(
         /** How long the adapter picker listens before it stops the scan by itself. */
         const val OBD_SCAN_DURATION_MILLIS: Long = 12_000L
 
-        /** A faster round than this would starve the adapter, which needs time between commands. */
-        const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 300L
+        /**
+         * The floor of the fast tick period. Five queries over three header groups reach the adapter
+         * in roughly 150–300 ms on BLE, so a shorter period only means the loop starts the next round
+         * as soon as this one returns.
+         */
+        const val MIN_OBD_POLL_INTERVAL_MILLIS: Long = 50L
 
         /**
          * Pause between reactive rounds. The round itself takes a few hundred milliseconds on BLE,

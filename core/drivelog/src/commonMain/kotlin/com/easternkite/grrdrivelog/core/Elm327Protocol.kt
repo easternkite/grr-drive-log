@@ -24,12 +24,36 @@ public object Elm327Protocol {
         "ATL0",
         "ATS0",
         "ATH0",
+        // Adaptive timing, aggressive: the adapter keeps its own per-request wait margin, so a bus
+        // that answers in 8 ms no longer costs the full configured timeout.
+        "ATAT2",
+        // 100 ms (25 × 4 ms) instead of the 200 ms default: a multi-frame ABS answer still lands,
+        // while a PID the car does not expose stops stalling the round for a fifth of a second.
+        "ATST 19",
         // ISO 15765-4 CAN, 11-bit identifier, 500 kbit/s (the bus a Grandeur IG OBD socket exposes).
         "ATSP6",
     )
 
     /** Protocol fallback: let the adapter detect the bus itself when [initCommands] is rejected. */
     public const val AUTO_PROTOCOL_COMMAND: String = "ATSP0"
+
+    /**
+     * Appends ELM327's one-response count hint to a mode `01` request (`010C` → `010C1`).
+     *
+     * The trailing digit tells the adapter how many answers to collect, so it stops scanning the bus
+     * after the first controller answers instead of waiting out its timeout for a second one. The
+     * decoder is handed the exact string that was sent and matches the `41 <pid>` line regardless of
+     * the suffix. Only mode `01` accepts the hint; a UDS `21`/`22` request must go out unchanged.
+     */
+    public fun withResponseCount(command: String, responses: Int = 1): String = when {
+        responses !in 1..9 -> command
+        command.length < 4 || command.length % 2 != 0 -> command
+        !command.all { it.isHexDigitOrDigit() } -> command
+        command.startsWith("01") -> "$command$responses"
+        else -> command
+    }
+
+    private fun Char.isHexDigitOrDigit(): Boolean = this in '0'..'9' || uppercaseChar() in 'A'..'F'
 
     /**
      * Splits a framed response into the lines that carry an answer, dropping the echoed command and

@@ -49,8 +49,8 @@ public data class RecorderSettings(
     public val selectedObdAdapterName: String? = null,
     /** Poll the selected adapter while recording and store RPM, throttle, coolant and load. */
     public val obdTelemetryEnabled: Boolean = true,
-    /** Delay between two OBD-II polling rounds; the adapter needs time between commands. */
-    public val obdPollIntervalMillis: Long = 700L,
+    /** Period of one OBD-II fast tick (steering, brake, pedal, RPM, speed), in milliseconds. */
+    public val obdPollIntervalMillis: Long = 80L,
     /** Play a virtual exhaust note that follows the live OBD-II RPM. */
     public val exhaustSoundEnabled: Boolean = false,
     /** Engine the virtual exhaust imitates. */

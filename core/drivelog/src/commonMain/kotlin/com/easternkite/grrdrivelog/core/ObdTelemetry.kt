@@ -27,6 +27,12 @@ public enum class ObdPid(
 
     /** Throttle position, 0–100 %. */
     THROTTLE("0111", 0x11),
+
+    /** Fuel level, 0–100 %. Read on the slow tick only; a tank moves slower than a poll round. */
+    FUEL_LEVEL("012F", 0x2F),
+
+    /** Transmission actual gear, 1–10 (`0` is neutral or park). Read on the slow tick only. */
+    GEAR("01A4", 0xA4),
     ;
 
     /**
@@ -34,8 +40,9 @@ public enum class ObdPid(
      * response does not carry enough bytes.
      */
     public fun decode(dataBytes: List<Int>): Double? = when (this) {
-        ENGINE_LOAD, THROTTLE -> dataBytes.firstOrNull()?.let { byte -> byte * 100.0 / 255.0 }
+        ENGINE_LOAD, THROTTLE, FUEL_LEVEL -> dataBytes.firstOrNull()?.let { byte -> byte * 100.0 / 255.0 }
         COOLANT_TEMP -> dataBytes.firstOrNull()?.let { byte -> (byte - 40).toDouble() }
+        GEAR -> dataBytes.firstOrNull()?.toDouble()
         ENGINE_RPM ->
             if (dataBytes.size >= 2) {
                 ((dataBytes[0] * 256) + dataBytes[1]) / 4.0
@@ -67,13 +74,36 @@ public data class ObdTelemetry(
     public val brakePercent: Double? = null,
     public val accelPedalPercent: Double? = null,
     public val brakePressed: Boolean? = null,
+    /** Fuel level, 0–100 %, from the slow tick. */
+    public val fuelLevelPct: Double? = null,
+    /** Transmission actual gear (`0` neutral or park), from the slow tick. */
+    public val gear: Int? = null,
 ) {
     /** True when the adapter answered none of the polled PIDs or UDS readings. */
     public val isEmpty: Boolean
         get() = rpm == null && speedKph == null && throttlePct == null &&
             coolantTempC == null && engineLoadPct == null &&
             steeringAngleDeg == null && brakePercent == null &&
-            accelPedalPercent == null && brakePressed == null
+            accelPedalPercent == null && brakePressed == null &&
+            fuelLevelPct == null && gear == null
+
+    /**
+     * Returns this reading with every value [other] carries, so a poll round that read only some
+     * signals refreshes those and leaves the rest of the last round in place.
+     */
+    public fun merge(other: ObdTelemetry): ObdTelemetry = copy(
+        rpm = other.rpm ?: rpm,
+        speedKph = other.speedKph ?: speedKph,
+        throttlePct = other.throttlePct ?: throttlePct,
+        coolantTempC = other.coolantTempC ?: coolantTempC,
+        engineLoadPct = other.engineLoadPct ?: engineLoadPct,
+        steeringAngleDeg = other.steeringAngleDeg ?: steeringAngleDeg,
+        brakePercent = other.brakePercent ?: brakePercent,
+        accelPedalPercent = other.accelPedalPercent ?: accelPedalPercent,
+        brakePressed = other.brakePressed ?: brakePressed,
+        fuelLevelPct = other.fuelLevelPct ?: fuelLevelPct,
+        gear = other.gear ?: gear,
+    )
 
     /** Returns this reading with [value] stored for [pid], leaving the other parameters as they are. */
     public fun with(pid: ObdPid, value: Double): ObdTelemetry = when (pid) {
@@ -82,5 +112,7 @@ public data class ObdTelemetry(
         ObdPid.ENGINE_RPM -> copy(rpm = value)
         ObdPid.VEHICLE_SPEED -> copy(speedKph = value)
         ObdPid.THROTTLE -> copy(throttlePct = value)
+        ObdPid.FUEL_LEVEL -> copy(fuelLevelPct = value)
+        ObdPid.GEAR -> copy(gear = value.toInt())
     }
 }

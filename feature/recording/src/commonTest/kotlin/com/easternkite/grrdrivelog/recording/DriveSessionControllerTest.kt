@@ -243,6 +243,63 @@ class DriveSessionControllerTest {
     }
 
     @Test
+    fun theFastTickPeriodSetsTheRoundRateInsteadOfAnExtraSleep() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 80L,
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+
+        val callsBefore = obd.pollCalls
+        advanceTimeBy(1_000L)
+        runCurrent()
+        val rounds = obd.pollCalls - callsBefore
+
+        // 1000 ms / 80 ms = 12 rounds; a sleep added on top of the round would cap it far lower.
+        assertTrue(rounds in 10..14, "an 80 ms period must give about twelve rounds a second: $rounds")
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aSlowerPollPeriodGivesFewerRounds() = runTest {
+        val obd = FakeObd()
+        val fixture = Fixture(
+            backgroundScope,
+            recorderSettings = settings.copy(
+                selectedObdAdapterAddress = "66:1E:21:22:09:E0",
+                selectedObdAdapterName = "ELM327 BLE",
+                obdPollIntervalMillis = 400L,
+            ),
+            obd = obd,
+        )
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+
+        val callsBefore = obd.pollCalls
+        advanceTimeBy(1_000L)
+        runCurrent()
+        val rounds = obd.pollCalls - callsBefore
+
+        assertTrue(rounds in 1..3, "a 400 ms period must give two or three rounds a second: $rounds")
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
     fun aSessionPollsTheAdapterAndStopReleasesIt() = runTest {
         val obd = FakeObd()
         val fixture = Fixture(

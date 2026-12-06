@@ -133,10 +133,13 @@ background, foreground and monochrome layers as well as the legacy square and ro
   broadcast can start the session with no screen open.
 - **OBD-II & live UDS telemetry** — an ELM327-style BLE adapter (vendor service `0xFFF0`, notify
   `0xFFF1`, write `0xFFF2`) is reset and configured on connect (`ATZ`, `ATE0`, `ATL0`, `ATS0`,
-  `ATH0`, `ATSP6`, with `ATSP0` as the fallback), then polled for standard PIDs (`010C` RPM, `010D`
-  speed, `0111` throttle, `0104` engine load every round; `0105` coolant every 10 rounds) followed by
-  verified Grandeur IG live UDS chassis queries (`7E0` `014A` accelerator pedal, `7D4` `220101`
-  steering angle, `7A0` `22B008` brake switch). The settings card scans for nearby BLE peripherals —
+  `ATH0`, `ATAT2`, `ATST 19`, `ATSP6`, with `ATSP0` as the fallback), then polled on two ticks. The
+  fast tick repeats every 80 ms and reads the five driver signals — steering (`7D4` `220101`), brake
+  (`7D1` `22C101`), pedal (`7E0` `014A`), RPM (`010C`) and speed (`010D`) — over three controller
+  headers with one `ATSH`/`ATCRA` pair per group and ELM327's one-response hint (`010C1`) on the
+  standard PIDs. Every third second a slow tick swaps in coolant (`0105`), fuel (`012F`), gear
+  (`01A4`), engine load (`0104`) and throttle (`0111`) on the `7DF` broadcast, so a missing
+  housekeeping PID never stalls a driver round. The settings card scans for nearby BLE peripherals —
   every device is listed and the ones advertising the `0xFFF0` service are marked `OBD` — and the
   picked adapter is persisted by address and reconnected automatically (with 5 s / 10 s / 15 s
   backoff) whenever the app is foregrounded, the car is linked, or a session records, unless the user

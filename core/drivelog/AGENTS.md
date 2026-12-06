@@ -6,7 +6,8 @@ This module owns the data contract of a recorded drive and nothing else. It defi
 models (`DriveLog`, `SessionMeta`, `DriveSample`, `DriveStats`, `DriveLogSummary`, `VehicleProfile`,
 `TriggerInfo`, `TriggerKind`), the JSON codec and its validation, the session-id format, the
 `DriveLogStore` interface with an in-memory implementation, the ELM327/OBD-II protocol helpers
-(`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`), the read-only diagnostic probe
+(`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`, `ObdPollPlan`,
+`ObdPollScheduler`), the read-only diagnostic probe
 (`UdsProbePlan`, `UdsProbeProtocol`, `udsProbeSteps`, `UdsProbeReport` and `UdsProbeReportCodec`), and
 the geometry/statistics helpers
 (haversine distance, initial bearing, effective bearing, track distance with a GPS-gap rule, and
@@ -27,9 +28,15 @@ contract between the app and the overlay rather than an internal detail of the U
   independent. `DriveStats.Companion.of(...)` derives the session statistics.
 - `SessionIds.newSessionId(...)` produces ids in the `yyyyMMddTHHmmss-xxxx` form used as file names.
 - `Elm327Protocol` frames the adapter's ASCII stream (`>` prompt, echo, `SEARCHING...`, `NO DATA`,
-  `?`, `7F` negative responses) and decodes the standard PIDs; `Elm327ResponseFramer` buffers the
-  chunks a BLE notification delivers. Both are pure Kotlin so the framing rules are host-tested;
-  the Bluetooth transport lives in `:feature:recording`'s `androidMain`.
+  `?`, `7F` negative responses), decodes the standard PIDs, and appends the one-response count hint
+  to a mode `01` request (`withResponseCount`); `Elm327ResponseFramer` buffers the chunks a BLE
+  notification delivers. Both are pure Kotlin so the framing rules are host-tested; the Bluetooth
+  transport lives in `:feature:recording`'s `androidMain`.
+- `ObdPollPlan` is the live poll plan: `fast` holds the five driver signals over three controller
+  headers, `slow` the housekeeping values on `7DF`, `steps(...)` expands either into the exact
+  command order with `ATSH`/`ATCRA` only on a real address change, and `decode(...)` turns one
+  answer into the telemetry fields it carries. `ObdPollScheduler` picks the plan of each round from
+  wall-clock time, which keeps the slow tick on a fixed 3 s cadence whatever a fast round costs.
 - `UdsProbePlan` is the fixed read-only query walk (46 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then

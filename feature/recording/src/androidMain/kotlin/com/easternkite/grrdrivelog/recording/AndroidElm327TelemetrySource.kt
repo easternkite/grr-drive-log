@@ -8,6 +8,9 @@ import com.easternkite.grrdrivelog.core.Elm327Protocol
 import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
 import com.easternkite.grrdrivelog.core.HyundaiUdsTelemetry
 import com.easternkite.grrdrivelog.core.ObdPid
+import com.easternkite.grrdrivelog.core.ObdPollPlan
+import com.easternkite.grrdrivelog.core.ObdPollScheduler
+import com.easternkite.grrdrivelog.core.ObdPollTick
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeProtocol
@@ -43,9 +46,16 @@ import run.thespot.weft.bluetooth.BluetoothScanFilter
  *
  * The adapter is a serial terminal behind two GATT characteristics: commands are written to
  * `0xFFF2` and answers arrive as notifications on `0xFFF1`, terminated by the `>` prompt. One
- * [connect] resets the adapter, turns its echo and formatting off, selects ISO 15765-4 CAN and falls
- * back to protocol auto-detection if the selected bus is rejected. Each [poll] writes the standard
- * PID queries in turn and merges the answers; a PID the car does not expose is simply absent.
+ * [connect] resets the adapter, turns its echo and formatting off, applies aggressive adaptive
+ * timing and a 100 ms serial timeout, selects ISO 15765-4 CAN and falls back to protocol
+ * auto-detection if the selected bus is rejected.
+ *
+ * Each [poll] runs one tick of [ObdPollPlan]: the fast tick reads steering, brake, pedal, RPM and
+ * speed over three controller headers, and every third second a slow tick swaps in coolant, fuel,
+ * gear, load and throttle. A round only sends `ATSH` when the controller really changes, so three of
+ * the five fast queries share the engine header for the price of one switch. A PID the car does not
+ * expose is simply absent, and the last value of every other signal is carried into the reading so a
+ * short round never blanks the HUD.
  *
  * Every conversation is serialized by [operationMutex] because the transport allows one outstanding
  * GATT operation at a time. Notifications are buffered in [incoming] by [readerJob] so a response can
@@ -66,7 +76,10 @@ public class AndroidElm327TelemetrySource(
     private var readerJob: Job? = null
     private var incoming: Channel<String> = Channel(Channel.UNLIMITED)
     private var currentTxHeader: String? = null
-    private var pollRound: Int = 0
+    private var currentResponder: String? = null
+    private val pollScheduler = ObdPollScheduler()
+    private var lastFuelLevelPct: Double? = null
+    private var lastGear: Int? = null
     private var lastCoolantTempC: Double? = null
     @Volatile
     private var reactiveExhaustPolling: Boolean = false
@@ -132,7 +145,8 @@ public class AndroidElm327TelemetrySource(
             delay(SUBSCRIPTION_SETTLE_MILLIS)
             val identity = initialize()
             currentTxHeader = UdsProbePlan.STANDARD_HEADER
-            pollRound = 0
+            currentResponder = null
+            pollScheduler.reset()
             reactiveRound = 0
             reactiveMaintenanceStep = 0
             reactiveHintRejected = false
@@ -165,7 +179,7 @@ public class AndroidElm327TelemetrySource(
 
     override suspend fun poll(): ObdTelemetry? {
         if (connection == null) return null
-        return if (reactiveExhaustPolling) pollReactiveRound() else pollFullRound()
+        return if (reactiveExhaustPolling) pollReactiveRound() else pollLiveRound()
     }
 
     override fun setReactiveExhaustPolling(enabled: Boolean) {
@@ -333,11 +347,14 @@ public class AndroidElm327TelemetrySource(
         brakePressed = lastBrakePressed,
         brakePercent = lastBrakePercent,
         accelPedalPercent = lastAccelPedalPercent,
+        fuelLevelPct = lastFuelLevelPct,
+        gear = lastGear,
     )
 
     private fun hasCarriedReading(): Boolean = lastSpeedKph != null ||
         lastThrottlePct != null || lastSteeringAngleDeg != null || lastBrakePressed != null ||
-        lastBrakePercent != null || lastAccelPedalPercent != null || lastEngineLoadPct != null
+        lastBrakePercent != null || lastAccelPedalPercent != null || lastEngineLoadPct != null ||
+        lastFuelLevelPct != null || lastGear != null
 
     private fun rememberReading(telemetry: ObdTelemetry) {
         telemetry.speedKph?.let { lastSpeedKph = it }
@@ -348,6 +365,8 @@ public class AndroidElm327TelemetrySource(
         telemetry.brakePressed?.let { lastBrakePressed = it }
         telemetry.brakePercent?.let { lastBrakePercent = it }
         telemetry.accelPedalPercent?.let { lastAccelPedalPercent = it }
+        telemetry.fuelLevelPct?.let { lastFuelLevelPct = it }
+        telemetry.gear?.let { lastGear = it }
     }
 
     private fun clearCarriedReadings() {
@@ -359,16 +378,34 @@ public class AndroidElm327TelemetrySource(
         lastBrakePressed = null
         lastBrakePercent = null
         lastAccelPedalPercent = null
+        lastFuelLevelPct = null
+        lastGear = null
     }
 
-    private suspend fun pollFullRound(): ObdTelemetry? {
-        var reading = ObdTelemetry()
+    private suspend fun pollLiveRound(): ObdTelemetry? {
+        val tick = pollScheduler.tick(System.currentTimeMillis())
+        val requests = when (tick) {
+            ObdPollTick.FAST -> ObdPollPlan.fast
+            ObdPollTick.SLOW -> ObdPollPlan.slow
+        }
+        var fresh = ObdTelemetry()
         var answered = false
 
-        // 1. Standard OBD-II segment: return to functional 7DF only when needed.
         try {
-            ensureHeader(UdsProbePlan.STANDARD_HEADER, responder = null)
-            restoreSerialTimeout()
+            restoreLiveSerialTimeout()
+            for (step in ObdPollPlan.steps(requests, currentTxHeader, currentResponder)) {
+                step.setup.forEach { command ->
+                    request(command, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+                }
+                if (step.setup.isNotEmpty()) {
+                    currentTxHeader = step.request.header
+                    currentResponder = step.request.responder
+                }
+                val response = request(step.request.wireCommand, LIVE_PID_TIMEOUT_MILLIS) ?: continue
+                val value = ObdPollPlan.decode(step.request, response) ?: continue
+                fresh = fresh.merge(value)
+                answered = true
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -376,96 +413,48 @@ public class AndroidElm327TelemetrySource(
             return null
         }
 
-        val pollCoolant = pollRound % COOLANT_POLL_EVERY_N_ROUNDS == 0
-        pollRound += 1
-        val pids = if (pollCoolant) STANDARD_ALL_PIDS else STANDARD_FAST_PIDS
-        for (pid in pids) {
-            val response = try {
-                request(pid.command, Elm327Gatt.PID_TIMEOUT_MILLIS)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                markLinkLost(error)
-                return null
+        if (!answered) {
+            // Nothing answered this round: keep the last reading while it is still fresh, and drop it
+            // only when the adapter never produced a signal at all.
+            if (!hasCarriedReading()) {
+                mutableStatus.update { it.copy(telemetry = null, readingAtMillis = 0L) }
             }
-            val value = response?.let { Elm327Protocol.parsePid(it, pid.command, pid) } ?: continue
-            reading = reading.with(pid, value)
-            if (pid == ObdPid.COOLANT_TEMP) lastCoolantTempC = value
-            answered = true
+            return null
         }
-        if (pollCoolant && reading.coolantTempC == null) {
-            lastCoolantTempC = null
-        }
-
-        // 2. Live UDS segment: pedal (7E0 -> 7E8), steering (7D4 -> 7DC), brake (7A0 -> 7A8).
-        val accelPedalPercent = queryLiveUds(
-            header = HyundaiUdsTelemetry.PEDAL_HEADER,
-            responder = HyundaiUdsTelemetry.PEDAL_RESPONDER,
-            command = HyundaiUdsTelemetry.PEDAL_COMMAND,
-            decode = HyundaiUdsTelemetry::acceleratorPercent,
-        )
-        if (connection == null) return null
-
-        val steeringAngleDeg = queryLiveUds(
-            header = HyundaiUdsTelemetry.STEERING_HEADER,
-            responder = HyundaiUdsTelemetry.STEERING_RESPONDER,
-            command = HyundaiUdsTelemetry.STEERING_COMMAND,
-            decode = HyundaiUdsTelemetry::steeringAngleDeg,
-        )
-        if (connection == null) return null
-
-        val brakeReading = queryLiveUds(
-            header = HyundaiUdsTelemetry.BRAKE_STATUS_HEADER,
-            responder = HyundaiUdsTelemetry.BRAKE_STATUS_RESPONDER,
-            command = HyundaiUdsTelemetry.BRAKE_STATUS_COMMAND,
-            decode = HyundaiUdsTelemetry::brakeReading,
-        )
-        if (connection == null) return null
-
-        if (accelPedalPercent != null || steeringAngleDeg != null || brakeReading != null) {
-            answered = true
-        }
-
-        val result = if (answered) {
-            ObdTelemetry(
-                rpm = reading.rpm,
-                speedKph = reading.speedKph ?: lastSpeedKph,
-                throttlePct = reading.throttlePct ?: lastThrottlePct,
-                coolantTempC = if (pollCoolant) reading.coolantTempC else lastCoolantTempC,
-                engineLoadPct = reading.engineLoadPct ?: lastEngineLoadPct,
-                steeringAngleDeg = steeringAngleDeg ?: lastSteeringAngleDeg,
-                accelPedalPercent = accelPedalPercent ?: lastAccelPedalPercent,
-                brakePressed = brakeReading?.pressed ?: lastBrakePressed,
-                brakePercent = brakeReading?.pressurePercent ?: lastBrakePercent,
-            )
-        } else {
-            null
-        }
-        result?.let(::rememberReading)
+        val result = carriedReading().merge(fresh)
+        rememberReading(result)
         mutableStatus.update {
             it.copy(
                 telemetry = result,
-                readingAtMillis = if (result != null) System.currentTimeMillis() else 0L,
+                readingAtMillis = System.currentTimeMillis(),
             )
         }
         return result
     }
 
+    /**
+     * Addresses the adapter to [header] and its answer address [responder].
+     *
+     * The header and filter are tracked together: a switch of either costs its own command, while a
+     * repeat of both costs nothing. `ATSH` is only sent when the header actually changes, which is
+     * the whole point of grouping a round by controller.
+     */
     private suspend fun ensureHeader(header: String, responder: String?) {
-        if (currentTxHeader == header) return
-        request(UdsProbeProtocol.headerSwitchCommand(header), SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
-        val filterCommand = responder?.let(UdsProbeProtocol::receiveFilterCommand)
-            ?: UdsProbeProtocol.AUTO_RECEIVE_ADDRESS_COMMAND
-        request(filterCommand, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        if (currentTxHeader == header && currentResponder == responder) return
+        if (currentTxHeader != header) {
+            request(UdsProbeProtocol.headerSwitchCommand(header), SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        }
+        request(ObdPollPlan.receiveFilterCommand(responder), SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
         currentTxHeader = header
+        currentResponder = responder
     }
 
     /**
      * Applies the short serial timeout of the virtual-exhaust mode once per connection.
      *
-     * `ATST 14` is 20 × 4 ms = 80 ms instead of the adapter's 200 ms default: long enough for a
-     * multi-frame ABS answer to start, short enough that a missed request no longer stalls the synth
-     * for a fifth of a second. [pollFullRound] restores the default when the mode ends.
+     * `ATST 14` is 20 × 4 ms = 80 ms against the live poller's 100 ms: long enough for a multi-frame
+     * ABS answer to start, short enough that a missed request no longer stalls the synth.
+     * [pollLiveRound] restores the live timeout when the mode ends.
      */
     private suspend fun ensureReactiveAtst() {
         if (reactiveAtstApplied) return
@@ -473,29 +462,11 @@ public class AndroidElm327TelemetrySource(
         reactiveAtstApplied = true
     }
 
-    /** Returns the adapter to its default 200 ms serial timeout after the reactive mode ends. */
-    private suspend fun restoreSerialTimeout() {
+    /** Returns the adapter to the live poll timeout after the reactive mode ends. */
+    private suspend fun restoreLiveSerialTimeout() {
         if (!reactiveAtstApplied) return
         reactiveAtstApplied = false
-        request(DEFAULT_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
-    }
-
-    private suspend fun <T> queryLiveUds(
-        header: String,
-        responder: String,
-        command: String,
-        decode: (String) -> T?,
-    ): T? {
-        val response = try {
-            ensureHeader(header, responder)
-            request(command, LIVE_UDS_TIMEOUT_MILLIS, tolerateTimeout = true)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            markLinkLost(error)
-            return null
-        } ?: return null
-        return runCatching { decode(response) }.getOrNull()
+        request(LIVE_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
     }
 
     override suspend fun probe(
@@ -513,6 +484,8 @@ public class AndroidElm327TelemetrySource(
                 // answer cannot be mistaken for the setup command's.
                 delay(PROBE_SETTLE_MILLIS)
                 discardPendingInput()
+                // The walk deserves the adapter's full ECU wait; live polling runs the short one.
+                requestLocked(PROBE_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
                 udsProbeSteps(queries).forEach { step ->
                     val query = step.query
                     if (query == null) {
@@ -564,6 +537,13 @@ public class AndroidElm327TelemetrySource(
                 }
                 // The probe always runs its restore walk back to 7DF; sync tracked header state.
                 currentTxHeader = if (connection != null && !restoreFailed) UdsProbePlan.STANDARD_HEADER else null
+                currentResponder = null
+                // Hand the adapter back to live polling with the short timeout it runs with.
+                if (!restoreFailed) {
+                    withContext(NonCancellable) {
+                        runCatching { requestLocked(LIVE_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS) }
+                    }
+                }
             }
         }
     }
@@ -718,7 +698,8 @@ public class AndroidElm327TelemetrySource(
         val link = connection
         connection = null
         currentTxHeader = null
-        pollRound = 0
+        currentResponder = null
+        pollScheduler.reset()
         reactiveRound = 0
         reactiveMaintenanceStep = 0
         reactiveAtstApplied = false
@@ -785,21 +766,6 @@ public class AndroidElm327TelemetrySource(
     )
 
     private companion object {
-        val STANDARD_FAST_PIDS: List<ObdPid> = listOf(
-            ObdPid.ENGINE_RPM,
-            ObdPid.VEHICLE_SPEED,
-            ObdPid.THROTTLE,
-            ObdPid.ENGINE_LOAD,
-        )
-
-        val STANDARD_ALL_PIDS: List<ObdPid> = listOf(
-            ObdPid.ENGINE_RPM,
-            ObdPid.VEHICLE_SPEED,
-            ObdPid.THROTTLE,
-            ObdPid.ENGINE_LOAD,
-            ObdPid.COOLANT_TEMP,
-        )
-
         /**
          * Engine signals the virtual exhaust follows, with ELM327's one-response count hint so the
          * adapter stops reading after the engine controller's single answer.
@@ -848,18 +814,25 @@ public class AndroidElm327TelemetrySource(
         /** Millisecond budget for one mode `01` request inside a reactive round. */
         const val REACTIVE_PID_TIMEOUT_MILLIS: Long = 300L
 
+        /** Millisecond budget for one live UDS query in the reactive cadence. */
+        const val LIVE_UDS_TIMEOUT_MILLIS: Long = 400L
+
+        /** Millisecond budget for one query of a live tick; the adapter's own ATST bounds the wait. */
+        const val LIVE_PID_TIMEOUT_MILLIS: Long = 300L
+
         /** Adapter serial timeout for the reactive mode: 20 × 4 ms. */
         const val FAST_SERIAL_TIMEOUT_COMMAND: String = "ATST 14"
 
-        /** Adapter default serial timeout: 50 × 4 ms. */
-        const val DEFAULT_SERIAL_TIMEOUT_COMMAND: String = "ATST 32"
+        /** Adapter serial timeout for live polling: 25 × 4 ms, applied at connect and after a probe. */
+        const val LIVE_SERIAL_TIMEOUT_COMMAND: String = "ATST 19"
+
+        /** Adapter default serial timeout: 50 × 4 ms, which a probe's slow controllers need. */
+        const val PROBE_SERIAL_TIMEOUT_COMMAND: String = "ATST 32"
 
         const val SUPPORTED_PIDS_COMMAND: String = "0100"
         const val SETTLE_MILLIS: Long = 250L
         const val SUBSCRIPTION_SETTLE_MILLIS: Long = 250L
         const val SETUP_TIMEOUT_MILLIS: Long = 1_000L
-        const val LIVE_UDS_TIMEOUT_MILLIS: Long = 400L
-        const val COOLANT_POLL_EVERY_N_ROUNDS: Int = 10
         const val PROBE_SETTLE_MILLIS: Long = 400L
         const val PROTOCOL_SEARCH_TIMEOUT_MILLIS: Long = 3_000L
         const val MAX_11_BIT_CAN_ID: Long = 0x7FFL
