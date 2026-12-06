@@ -122,4 +122,53 @@ class HyundaiUdsTelemetryTest {
         assertEquals(0x00, payload[5])
         assertFalse(ObdTelemetry(brakePressed = false).isEmpty)
     }
+
+    // Real `7D1 22C101` answers captured in the car on 2026-12-06, one per pedal position.
+    private val brakeReleasedCapture =
+        "7D9 10 2A 62 C1 01 FB D7 F7\r7D9 21 80 0C D0 00 00 01 E5\r7D9 22 FF 00 00 00 00 FF 7E\r" +
+            "7D9 23 FF 00 30 F4 00 00 00\r7D9 24 00 FF 80 5F 07 EC 07\r7D9 25 F3 00 00 FF FF FF FF\r" +
+            "7D9 26 00 00 00 00 00 00"
+    private val brakeHardCapture =
+        "7D9 10 2A 62 C1 01 FB D7 F7\r7D9 21 80 0C C4 00 00 01 E5\r7D9 22 FF 00 00 00 00 FF 7E\r" +
+            "7D9 23 FF 00 34 F4 00 00 00\r7D9 24 00 FF 80 5F 07 EF 07\r7D9 25 F2 2D 2B FF FF FF FF\r" +
+            "7D9 26 FF 00 00 00 00 00 00"
+    private val brakeLightCapture =
+        "7D9 10 2A 62 C1 01 FB D7 F7\r7D9 21 80 0C 94 00 00 01 E4\r7D9 22 FF 00 00 00 00 FF 7F\r" +
+            "7D9 23 FF 00 34 F0 00 00 00\r7D9 24 00 FF 80 5F 07 F1 07\r7D9 25 F4 05 02 FF FF FF FF\r" +
+            "7D9 26 FF 00 00 00 00 00 00"
+    private val brakeMediumCapture =
+        "7D9 10 2A 62 C1 01 FB D7 F7\r7D9 21 80 0C 80 00 00 02 E4\r7D9 22 FF 00 00 00 00 FF 7E\r" +
+            "7D9 23 FF 00 34 F4 00 00 00\r7D9 24 00 FF 80 5F 07 F1 07\r7D9 25 F5 21 1F FF FF FF FF\r" +
+            "7D9 26 FF 00 00 00 00 00 00"
+
+    @Test
+    fun decodesTheAnalogBrakePressureFromThe20261206Captures() {
+        val released = assertNotNull(HyundaiUdsTelemetry.brakeReading(brakeReleasedCapture))
+        assertFalse(released.pressed)
+        assertEquals(0, released.pressureRaw)
+        assertEquals(0.0, released.pressurePercent, absoluteTolerance = 1e-6)
+
+        val light = assertNotNull(HyundaiUdsTelemetry.brakeReading(brakeLightCapture))
+        assertTrue(light.pressed)
+        assertEquals(5, light.pressureRaw)
+        assertEquals(5.0 * 100.0 / 45.0, light.pressurePercent, absoluteTolerance = 1e-6)
+
+        val medium = assertNotNull(HyundaiUdsTelemetry.brakeReading(brakeMediumCapture))
+        assertTrue(medium.pressed)
+        assertEquals(33, medium.pressureRaw)
+
+        val hard = assertNotNull(HyundaiUdsTelemetry.brakeReading(brakeHardCapture))
+        assertTrue(hard.pressed)
+        assertEquals(45, hard.pressureRaw)
+        assertEquals(100.0, hard.pressurePercent, absoluteTolerance = 1e-6)
+    }
+
+    @Test
+    fun brakeReadingRejectsNegativeAndShortAnswers() {
+        assertNull(HyundaiUdsTelemetry.brakeReading("7D9 03 7F 22 31"))
+        assertNull(HyundaiUdsTelemetry.brakeReading("NO DATA"))
+        assertNull(HyundaiUdsTelemetry.brakeReading("7D9 05 62 C1 01 25 00"))
+        assertNull(HyundaiUdsTelemetry.brakeSwitchPressed("7D9 03 7F 22 31"))
+        assertNull(HyundaiUdsTelemetry.brakePressurePercent("NO DATA"))
+    }
 }

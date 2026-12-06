@@ -205,6 +205,9 @@ public object OverlayHudDefaults {
     /** Default side length of [MiniRouteMap]. */
     public val MiniRouteMapSize: Dp = 320.dp
 
+    /** Default side length of the [GForceGauge] plot. */
+    public val GForceGaugeSize: Dp = 96.dp
+
     /** Outer safe-margin padding around the full-frame [DriveHudOverlay] root. */
     public val FramePadding: Dp = 48.dp
 

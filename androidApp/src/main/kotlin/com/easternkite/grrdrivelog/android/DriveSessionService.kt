@@ -7,13 +7,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.easternkite.grrdrivelog.home.formatDistance
 import com.easternkite.grrdrivelog.home.formatDuration
+import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.DiscardReason
 import com.easternkite.grrdrivelog.recording.FinishedSession
 import kotlinx.coroutines.CoroutineScope
@@ -25,11 +28,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps a drive recording while the screen is off.
+ * Keeps a drive recording **and the virtual exhaust** alive while the screen is off.
  *
- * The service owns no recording logic: [GrrApplication.controller] does. The service exists to hold
- * the `location` foreground-service type Android requires for background GPS, to show the ongoing
- * notification with a stop action, and to shut down when the controller reports the session ended.
+ * The service owns no recording or audio logic: [GrrApplication.controller] drives the recorder and
+ * `AndroidExhaustSynth`. The service exists to hold the foreground types Android requires for a
+ * background workload — `location` for GPS, `mediaPlayback` while the exhaust note plays so the audio
+ * thread is not frozen with the app in the background, and `connectedDevice` while it was started
+ * from the car link — to show the ongoing notification with a stop action, and to shut down when
+ * neither a session nor the exhaust needs it.
  */
 class DriveSessionService : Service() {
     private val scope = CoroutineScope(
@@ -40,19 +46,25 @@ class DriveSessionService : Service() {
     private lateinit var app: GrrApplication
     private var observer: Job? = null
     private var wasRecording = false
+    private var startedFromCarLink = false
+    /** The current foreground notification already carries the `mediaPlayback` type. */
+    private var mediaTypeApplied = false
 
     override fun onCreate() {
         super.onCreate()
         app = application as GrrApplication
+        isRunning = true
         createChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Android refuses a `location` foreground service started from the background when the app
-        // has no "always" location grant (SecurityException) or when the start is not allowed
-        // (ForegroundServiceStartNotAllowedException, an IllegalStateException). Crashing here would
-        // kill a process that only woke up for a Bluetooth broadcast, so the service gives up
-        // quietly and tells the driver what to change instead.
+        // Android refuses a foreground service started from the background when the app has no
+        // "always" location grant (SecurityException), when the start is not allowed
+        // (ForegroundServiceStartNotAllowedException) or when a declared foreground type's
+        // precondition is missing. Crashing here would kill a process that only woke up for a
+        // Bluetooth broadcast or a device-presence callback, so the service gives up quietly and
+        // tells the driver what to change instead.
+        startedFromCarLink = intent?.action == ACTION_CAR_LINK
         if (!startForegroundSafely()) {
             postAutomaticRecordingBlockedNotice()
             stopSelf()
@@ -72,12 +84,37 @@ class DriveSessionService : Service() {
         return START_STICKY
     }
 
-    /** Returns false when the platform refused the foreground start; the caller then stops the service. */
-    private fun startForegroundSafely(): Boolean = try {
-        startForeground(NOTIFICATION_ID, buildNotification())
+    /**
+     * Starts the foreground notification with the types this start needs, falling back to `location`
+     * alone when the platform refuses the wider mask.
+     *
+     * Returns false when every attempt was refused; the caller then stops the service.
+     */
+    private fun startForegroundSafely(): Boolean {
+        val notification = buildNotification()
+        val exhaustPlaying = app.controller.state.value.exhaust.playing || mediaTypeApplied
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (exhaustPlaying) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (startedFromCarLink) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (tryStartForeground(notification, types)) {
+                mediaTypeApplied = mediaTypeApplied || exhaustPlaying
+                return true
+            }
+            Log.w(TAG, "foreground types $types refused; retrying with location only")
+        }
+        return tryStartForeground(notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+    }
+
+    private fun tryStartForeground(notification: Notification, types: Int): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, types)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
         true
     } catch (error: SecurityException) {
-        Log.w(TAG, "foreground start refused: location permission", error)
+        Log.w(TAG, "foreground start refused: missing permission or type precondition", error)
         false
     } catch (error: IllegalStateException) {
         Log.w(TAG, "foreground start not allowed", error)
@@ -90,6 +127,7 @@ class DriveSessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         observer?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -98,14 +136,10 @@ class DriveSessionService : Service() {
     private fun observeSession() {
         if (observer != null) return
         observer = scope.launch {
-            launch {
-                // A broadcast can start the service when the automatic trigger is off, or when the
-                // car link event never becomes a session. Do not linger as a foreground service.
-                kotlinx.coroutines.delay(20_000L)
-                if (!app.controller.state.value.recorder.isRecording) stopSelf()
-            }
+            launch { stopWhenIdle() }
             app.controller.state.collect { state ->
                 val recording = state.recorder.isRecording
+                val exhaustPlaying = state.exhaust.playing
                 if (recording) {
                     wasRecording = true
                     val session = state.recorder.session
@@ -127,8 +161,45 @@ class DriveSessionService : Service() {
                     }
                 } else if (wasRecording) {
                     postFinishedNotification(state.lastFinished)
-                    stopSelf()
+                    wasRecording = false
+                    if (!exhaustPlaying) stopSelf()
+                } else if (exhaustPlaying) {
+                    // The exhaust started after the service did (the recording ended, or the user
+                    // turned the sound on): re-announce the foreground with the mediaPlayback type so
+                    // the audio thread is not frozen with the app in the background.
+                    if (!mediaTypeApplied) startForegroundSafely()
+                    // Keep the audio thread out of the cached-app freezer while the note plays.
+                    runCatching {
+                        getSystemService(NotificationManager::class.java)?.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(
+                                title = "가상 배기음 재생 중",
+                                text = "화면이 꺼져도 RPM을 따라 계속 재생합니다",
+                            ),
+                        )
+                    }
                 }
+            }
+        }
+    }
+
+    /**
+     * Shuts the service down once nothing needs it: no session and no exhaust note for 20 s.
+     *
+     * The virtual exhaust keeps the service up while it is enabled and the car is linked, because
+     * that is exactly the screen-off case where Android would otherwise freeze the audio thread.
+     */
+    private suspend fun stopWhenIdle() {
+        var idleChecks = 0
+        while (true) {
+            kotlinx.coroutines.delay(IDLE_CHECK_MILLIS)
+            val state = app.controller.state.value
+            val needed = state.recorder.isRecording || state.exhaust.playing ||
+                (state.exhaust.enabled && state.carLink.status == CarLinkStatus.CONNECTED)
+            idleChecks = if (needed) 0 else idleChecks + 1
+            if (idleChecks >= IDLE_CHECKS_BEFORE_STOP) {
+                stopSelf()
+                return
             }
         }
     }
@@ -216,6 +287,7 @@ class DriveSessionService : Service() {
         private const val RESULT_NOTIFICATION_ID = 4022
         private const val ACTION_STOP = "com.easternkite.grrdrivelog.STOP"
         private const val ACTION_TOGGLE = "com.easternkite.grrdrivelog.TOGGLE"
+        private const val ACTION_START = "com.easternkite.grrdrivelog.START"
         private const val ACTION_CAR_LINK = "com.easternkite.grrdrivelog.CAR_LINK"
         private const val ACTION_CAR_UNLINK = "com.easternkite.grrdrivelog.CAR_UNLINK"
 
@@ -243,12 +315,23 @@ class DriveSessionService : Service() {
             manager.createNotificationChannel(result)
         }
 
-        /** Starts the service from the shared app shell (button press). */
+        /** True while the service holds a foreground notification. */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /** 5 s steps of the idle shutdown check. */
+        private const val IDLE_CHECK_MILLIS: Long = 5_000L
+
+        /** Four idle steps (~20 s) without a session or an exhaust note end the service. */
+        private const val IDLE_CHECKS_BEFORE_STOP: Int = 4
+
+        /** Starts the service from the shared app shell (button press or the exhaust toggle). */
         fun start(context: Context) {
             val started = runCatching {
                 ContextCompat.startForegroundService(
                     context,
-                    Intent(context, DriveSessionService::class.java).setAction(ACTION_CAR_LINK),
+                    Intent(context, DriveSessionService::class.java).setAction(ACTION_START),
                 )
             }
             if (started.isFailure) {

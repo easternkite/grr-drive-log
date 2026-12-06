@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import com.easternkite.grrdrivelog.recording.exhaust.ExhaustBandMixer
@@ -27,8 +28,11 @@ import kotlin.math.roundToInt
  * dedicated `grr-exhaust` audio thread.
  *
  * Each rendered block of 512 frames:
- * 1. Smooths the latest OBD-II target RPM with a 40 ms exponential time constant (starting from
- *    [ExhaustBandMixer.IDLE_RPM]), or drives a 4.0 s `1,500 → 5,500` RPM ramp during test sweep mode.
+ * 1. Smooths the latest OBD-II target RPM with an asymmetric exponential time constant — 6 ms while
+ *    the target climbs, 50 ms while it falls — starting from [ExhaustBandMixer.IDLE_RPM], or drives
+ *    a 4.0 s `1,500 → 5,500` RPM ramp during test sweep mode. [updateTarget] leads a rising target by
+ *    10 % of the step (at most 400 rpm) so the note moves on the same block the pedal reading
+ *    arrives instead of a poll behind it.
  * 2. Resolves the adjacent loop bands, crossfade weight and clamped pitch ratios via
  *    [ExhaustBandMixer.mix].
  * 3. Advances each active band's `Double` read cursor by its pitch ratio and linearly interpolates
@@ -53,6 +57,9 @@ public class AndroidExhaustSynth(
     @Volatile
     private var latestThrottle: Double? = null
 
+    /** Target of the previous [updateTarget], so a rising step can be led instead of followed. */
+    private var previousTargetRpm: Double = ExhaustBandMixer.IDLE_RPM
+
     private var activeRun: PlaybackRun? = null
     private var fadingRun: PlaybackRun? = null
     private var activePreset: ExhaustPreset? = null
@@ -62,7 +69,18 @@ public class AndroidExhaustSynth(
         val current = synchronized(stateLock) { activeRun }
         if (current?.isSweep == true) return
         if (rpm != null && rpm.isFinite()) {
-            targetRpm = rpm.coerceAtLeast(0.0)
+            val next = rpm.coerceAtLeast(0.0)
+            val step = next - previousTargetRpm
+            // Lead compensation: a rising pedal moves the target ahead of the reading the adapter
+            // delivered, so the synth starts climbing while the engine is still pulling. A fall is
+            // passed through untouched and the render loop's slower release smooths it.
+            val lead = if (step > LEAD_DEADBAND_RPM) {
+                (step * LEAD_FRACTION).coerceAtMost(LEAD_MAX_RPM)
+            } else {
+                0.0
+            }
+            targetRpm = next + lead
+            previousTargetRpm = next
         }
         latestThrottle = throttlePct
     }
@@ -251,7 +269,8 @@ public class AndroidExhaustSynth(
             val block = FloatArray(BLOCK_FRAMES)
             val positions = DoubleArray(bank.bands.size)
             val blockSeconds = BLOCK_FRAMES.toDouble() / sampleRate.toDouble()
-            val smoothingAlpha = 1.0 - exp(-blockSeconds / RPM_SMOOTHING_SECONDS)
+            val riseAlpha = 1.0 - exp(-blockSeconds / RPM_RISE_SMOOTHING_SECONDS)
+            val fallAlpha = 1.0 - exp(-blockSeconds / RPM_FALL_SMOOTHING_SECONDS)
             val fadeInStep = 1f / (sampleRate * FADE_SECONDS)
             val fadeOutStep = 1f / (sampleRate * FADE_SECONDS)
             val sweepFrames = (SWEEP_DURATION_SECONDS * sampleRate).roundToInt().coerceAtLeast(1)
@@ -274,7 +293,8 @@ public class AndroidExhaustSynth(
                     fadingOut = stopRequested || sweepElapsedFrames >= sweepFrames
                     activeFadeOutStep = if (stopRequested) fadeOutStep else sweepFadeOutStep
                 } else {
-                    smoothedRpm += (targetRpm - smoothedRpm) * smoothingAlpha
+                    val alpha = if (targetRpm > smoothedRpm) riseAlpha else fallAlpha
+                    smoothedRpm += (targetRpm - smoothedRpm) * alpha
                     currentRpm = smoothedRpm
                     throttle = latestThrottle
                     fadingOut = stopRequested
@@ -354,11 +374,12 @@ public class AndroidExhaustSynth(
             AudioFormat.ENCODING_PCM_FLOAT,
         ).coerceAtLeast(0)
         // Whole 512-frame blocks so a write never leaves a partial block, and never under the
-        // platform minimum: ~35 ms of audio instead of the old ~185 ms.
+        // platform minimum: one block (~12 ms at 44.1 kHz) instead of the old ~185 ms, so a new
+        // target reaches the speaker on the next block.
         val blockBytes = BLOCK_FRAMES * Float.SIZE_BYTES
         val targetBytes = maxOf(minBytes, MIN_BUFFER_FRAMES * Float.SIZE_BYTES)
         val bufferBytes = ((targetBytes + blockBytes - 1) / blockBytes) * blockBytes
-        AudioTrack.Builder()
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -374,7 +395,11 @@ public class AndroidExhaustSynth(
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(bufferBytes)
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // The fast audio path of the platform mixer, which is what a pedal-following note needs.
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        builder.build()
             .also { it.play() }
     }.onFailure { error ->
         Log.w(TAG, "Failed to start AudioTrack for virtual exhaust", error)
@@ -400,8 +425,20 @@ public class AndroidExhaustSynth(
         const val TAG: String = "AndroidExhaustSynth"
         const val THREAD_NAME: String = "grr-exhaust"
         const val BLOCK_FRAMES: Int = 512
-        const val MIN_BUFFER_FRAMES: Int = 1_536
-        const val RPM_SMOOTHING_SECONDS: Double = 0.04
+        const val MIN_BUFFER_FRAMES: Int = 512
+
+        /** Time constant while the pedal opens: one block of release, so the note jumps with it. */
+        const val RPM_RISE_SMOOTHING_SECONDS: Double = 0.006
+
+        /** Time constant while the pedal closes, where a slow decay sounds like a real engine. */
+        const val RPM_FALL_SMOOTHING_SECONDS: Double = 0.05
+
+        /** A rise smaller than this is noise from the RPM PID and gets no lead. */
+        const val LEAD_DEADBAND_RPM: Double = 40.0
+
+        /** Share of a rising step the target runs ahead by. */
+        const val LEAD_FRACTION: Double = 0.10
+        const val LEAD_MAX_RPM: Double = 400.0
         const val FADE_SECONDS: Float = 0.12f
         const val MASTER_GAIN: Float = 0.8f
         const val SWEEP_DURATION_SECONDS: Double = 4.0

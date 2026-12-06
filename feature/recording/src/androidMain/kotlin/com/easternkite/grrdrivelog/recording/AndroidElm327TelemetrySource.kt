@@ -80,7 +80,10 @@ public class AndroidElm327TelemetrySource(
     private var lastEngineLoadPct: Double? = null
     private var lastSteeringAngleDeg: Double? = null
     private var lastBrakePressed: Boolean? = null
+    private var lastBrakePercent: Double? = null
     private var lastAccelPedalPercent: Double? = null
+    /** The adapter is in the short ATST of the virtual-exhaust mode. */
+    private var reactiveAtstApplied: Boolean = false
 
     override fun canScan(): Boolean = hasScanPermission() && hasConnectPermission()
 
@@ -177,13 +180,16 @@ public class AndroidElm327TelemetrySource(
     /**
      * One low-latency round for the virtual exhaust.
      *
-     * The adapter stays pinned to the engine controller (`7E0`, answered from `7E8`) and only RPM and
-     * throttle are read, so following the pedal no longer pays two header switches per signal. The
-     * trailing digit of `010C1`/`01111` is ELM327's one-response count hint; the decoder is handed
-     * the exact string that was sent, so [Elm327Protocol.parsePid] matches the `41 <pid>` answer as
-     * usual. Every [REACTIVE_MAINTENANCE_EVERY_ROUNDS] rounds a single maintenance signal (speed,
-     * steering, pedal, brake, load) is read in turn, and every field this round did not read repeats
-     * the last value, so a 1 Hz drive sample keeps steering, brake and speed.
+     * The adapter stays pinned to the engine controller (`7E0`, answered from `7E8`) and reads RPM
+     * every round with the throttle only every [REACTIVE_THROTTLE_EVERY_ROUNDS] rounds, so following
+     * the pedal pays one short request instead of two. The trailing digit of `010C1`/`01111` is
+     * ELM327's one-response count hint; the decoder is handed the exact string that was sent, so
+     * [Elm327Protocol.parsePid] matches the `41 <pid>` answer as usual. Every
+     * [REACTIVE_MAINTENANCE_EVERY_ROUNDS] rounds a single maintenance signal (speed, steering, pedal,
+     * brake, load) is read in turn, and every field this round did not read repeats the last value, so
+     * a 1 Hz drive sample keeps steering, brake and speed. While this mode is on, the adapter answers
+     * with an 80 ms serial timeout instead of the 200 ms default, which trims the pause after every
+     * missed request to the synth.
      */
     private suspend fun pollReactiveRound(): ObdTelemetry? {
         val maintenanceStep = if (reactiveRound % REACTIVE_MAINTENANCE_EVERY_ROUNDS == 0) {
@@ -191,14 +197,21 @@ public class AndroidElm327TelemetrySource(
         } else {
             NO_MAINTENANCE_STEP
         }
+        val includeThrottle = reactiveRound % REACTIVE_THROTTLE_EVERY_ROUNDS == 0
         reactiveRound = (reactiveRound + 1) % REACTIVE_ROUND_WRAP
         if (maintenanceStep != NO_MAINTENANCE_STEP) reactiveMaintenanceStep += 1
 
         var reading = ObdTelemetry()
         var answered = false
         try {
+            ensureReactiveAtst()
             ensureHeader(HyundaiUdsTelemetry.PEDAL_HEADER, HyundaiUdsTelemetry.PEDAL_RESPONDER)
-            val engineQueries = if (reactiveHintRejected) REACTIVE_ENGINE_QUERIES_PLAIN else REACTIVE_ENGINE_QUERIES
+            val engineQueries = when {
+                reactiveHintRejected && includeThrottle -> REACTIVE_ENGINE_QUERIES_PLAIN
+                reactiveHintRejected -> REACTIVE_ENGINE_RPM_PLAIN
+                includeThrottle -> REACTIVE_ENGINE_QUERIES
+                else -> REACTIVE_ENGINE_RPM_ONLY
+            }
             for (query in engineQueries) {
                 val value = readPid(command = query.command, pid = query.pid) ?: continue
                 reading = reading.with(query.pid, value)
@@ -241,10 +254,14 @@ public class AndroidElm327TelemetrySource(
                 }
 
                 MAINTENANCE_BRAKE -> {
-                    ensureHeader(HyundaiUdsTelemetry.BRAKE_HEADER, HyundaiUdsTelemetry.BRAKE_RESPONDER)
-                    readUds(HyundaiUdsTelemetry.BRAKE_COMMAND, HyundaiUdsTelemetry::brakePressed)
-                        ?.let { value ->
-                            lastBrakePressed = value
+                    ensureHeader(
+                        HyundaiUdsTelemetry.BRAKE_STATUS_HEADER,
+                        HyundaiUdsTelemetry.BRAKE_STATUS_RESPONDER,
+                    )
+                    readUds(HyundaiUdsTelemetry.BRAKE_STATUS_COMMAND, HyundaiUdsTelemetry::brakeReading)
+                        ?.let { brake ->
+                            lastBrakePressed = brake.pressed
+                            lastBrakePercent = brake.pressurePercent
                             answered = true
                         }
                 }
@@ -281,6 +298,7 @@ public class AndroidElm327TelemetrySource(
             steeringAngleDeg = lastSteeringAngleDeg,
             accelPedalPercent = lastAccelPedalPercent,
             brakePressed = lastBrakePressed,
+            brakePercent = lastBrakePercent,
         )
         rememberReading(result)
         mutableStatus.update {
@@ -313,12 +331,13 @@ public class AndroidElm327TelemetrySource(
         engineLoadPct = lastEngineLoadPct,
         steeringAngleDeg = lastSteeringAngleDeg,
         brakePressed = lastBrakePressed,
+        brakePercent = lastBrakePercent,
         accelPedalPercent = lastAccelPedalPercent,
     )
 
     private fun hasCarriedReading(): Boolean = lastSpeedKph != null ||
         lastThrottlePct != null || lastSteeringAngleDeg != null || lastBrakePressed != null ||
-        lastAccelPedalPercent != null || lastEngineLoadPct != null
+        lastBrakePercent != null || lastAccelPedalPercent != null || lastEngineLoadPct != null
 
     private fun rememberReading(telemetry: ObdTelemetry) {
         telemetry.speedKph?.let { lastSpeedKph = it }
@@ -327,6 +346,7 @@ public class AndroidElm327TelemetrySource(
         telemetry.engineLoadPct?.let { lastEngineLoadPct = it }
         telemetry.steeringAngleDeg?.let { lastSteeringAngleDeg = it }
         telemetry.brakePressed?.let { lastBrakePressed = it }
+        telemetry.brakePercent?.let { lastBrakePercent = it }
         telemetry.accelPedalPercent?.let { lastAccelPedalPercent = it }
     }
 
@@ -337,6 +357,7 @@ public class AndroidElm327TelemetrySource(
         lastEngineLoadPct = null
         lastSteeringAngleDeg = null
         lastBrakePressed = null
+        lastBrakePercent = null
         lastAccelPedalPercent = null
     }
 
@@ -347,6 +368,7 @@ public class AndroidElm327TelemetrySource(
         // 1. Standard OBD-II segment: return to functional 7DF only when needed.
         try {
             ensureHeader(UdsProbePlan.STANDARD_HEADER, responder = null)
+            restoreSerialTimeout()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -392,15 +414,15 @@ public class AndroidElm327TelemetrySource(
         )
         if (connection == null) return null
 
-        val brakePressed = queryLiveUds(
-            header = HyundaiUdsTelemetry.BRAKE_HEADER,
-            responder = HyundaiUdsTelemetry.BRAKE_RESPONDER,
-            command = HyundaiUdsTelemetry.BRAKE_COMMAND,
-            decode = HyundaiUdsTelemetry::brakePressed,
+        val brakeReading = queryLiveUds(
+            header = HyundaiUdsTelemetry.BRAKE_STATUS_HEADER,
+            responder = HyundaiUdsTelemetry.BRAKE_STATUS_RESPONDER,
+            command = HyundaiUdsTelemetry.BRAKE_STATUS_COMMAND,
+            decode = HyundaiUdsTelemetry::brakeReading,
         )
         if (connection == null) return null
 
-        if (accelPedalPercent != null || steeringAngleDeg != null || brakePressed != null) {
+        if (accelPedalPercent != null || steeringAngleDeg != null || brakeReading != null) {
             answered = true
         }
 
@@ -413,7 +435,8 @@ public class AndroidElm327TelemetrySource(
                 engineLoadPct = reading.engineLoadPct ?: lastEngineLoadPct,
                 steeringAngleDeg = steeringAngleDeg ?: lastSteeringAngleDeg,
                 accelPedalPercent = accelPedalPercent ?: lastAccelPedalPercent,
-                brakePressed = brakePressed ?: lastBrakePressed,
+                brakePressed = brakeReading?.pressed ?: lastBrakePressed,
+                brakePercent = brakeReading?.pressurePercent ?: lastBrakePercent,
             )
         } else {
             null
@@ -435,6 +458,26 @@ public class AndroidElm327TelemetrySource(
             ?: UdsProbeProtocol.AUTO_RECEIVE_ADDRESS_COMMAND
         request(filterCommand, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
         currentTxHeader = header
+    }
+
+    /**
+     * Applies the short serial timeout of the virtual-exhaust mode once per connection.
+     *
+     * `ATST 14` is 20 × 4 ms = 80 ms instead of the adapter's 200 ms default: long enough for a
+     * multi-frame ABS answer to start, short enough that a missed request no longer stalls the synth
+     * for a fifth of a second. [pollFullRound] restores the default when the mode ends.
+     */
+    private suspend fun ensureReactiveAtst() {
+        if (reactiveAtstApplied) return
+        request(FAST_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
+        reactiveAtstApplied = true
+    }
+
+    /** Returns the adapter to its default 200 ms serial timeout after the reactive mode ends. */
+    private suspend fun restoreSerialTimeout() {
+        if (!reactiveAtstApplied) return
+        reactiveAtstApplied = false
+        request(DEFAULT_SERIAL_TIMEOUT_COMMAND, SETUP_TIMEOUT_MILLIS, tolerateTimeout = true)
     }
 
     private suspend fun <T> queryLiveUds(
@@ -678,6 +721,7 @@ public class AndroidElm327TelemetrySource(
         pollRound = 0
         reactiveRound = 0
         reactiveMaintenanceStep = 0
+        reactiveAtstApplied = false
         clearCarriedReadings()
         readerJob?.cancel()
         readerJob = null
@@ -771,6 +815,16 @@ public class AndroidElm327TelemetrySource(
             ReactivePid(ObdPid.THROTTLE.command, ObdPid.THROTTLE),
         )
 
+        /** RPM alone, the fastest round the adapter can give the synth. */
+        val REACTIVE_ENGINE_RPM_ONLY: List<ReactivePid> = listOf(
+            ReactivePid("010C1", ObdPid.ENGINE_RPM),
+        )
+
+        /** RPM alone without the count hint. */
+        val REACTIVE_ENGINE_RPM_PLAIN: List<ReactivePid> = listOf(
+            ReactivePid(ObdPid.ENGINE_RPM.command, ObdPid.ENGINE_RPM),
+        )
+
         const val HINT_MISS_LIMIT: Int = 3
 
         const val NO_MAINTENANCE_STEP: Int = -1
@@ -782,14 +836,23 @@ public class AndroidElm327TelemetrySource(
         const val REACTIVE_MAINTENANCE_STEPS: Int = 5
 
         /**
-         * One maintenance signal rides along every other reactive round, so RPM is refreshed at
-         * least every ~360 ms while steering, brake, pedal, speed and load each refresh within ~3 s.
+         * One maintenance signal rides along every fourth reactive round, so RPM is refreshed at
+         * least every ~120 ms while steering, brake, pedal, speed and load each refresh within ~2 s.
          */
-        const val REACTIVE_MAINTENANCE_EVERY_ROUNDS: Int = 2
+        const val REACTIVE_MAINTENANCE_EVERY_ROUNDS: Int = 4
         const val REACTIVE_ROUND_WRAP: Int = 100_000
+
+        /** Throttle is only the synth's gain input, so it rides every third RPM round. */
+        const val REACTIVE_THROTTLE_EVERY_ROUNDS: Int = 3
 
         /** Millisecond budget for one mode `01` request inside a reactive round. */
         const val REACTIVE_PID_TIMEOUT_MILLIS: Long = 300L
+
+        /** Adapter serial timeout for the reactive mode: 20 × 4 ms. */
+        const val FAST_SERIAL_TIMEOUT_COMMAND: String = "ATST 14"
+
+        /** Adapter default serial timeout: 50 × 4 ms. */
+        const val DEFAULT_SERIAL_TIMEOUT_COMMAND: String = "ATST 32"
 
         const val SUPPORTED_PIDS_COMMAND: String = "0100"
         const val SETTLE_MILLIS: Long = 250L

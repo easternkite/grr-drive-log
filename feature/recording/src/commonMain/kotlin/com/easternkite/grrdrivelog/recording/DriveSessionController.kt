@@ -39,6 +39,8 @@ public data class ControllerState(
     public val initialized: Boolean = false,
     public val carBluetoothDevices: List<BondedBluetoothDevice> = emptyList(),
     public val carBluetoothPermissionGranted: Boolean = true,
+    /** Whether the OS can wake the app when the chosen car Bluetooth device appears. */
+    public val carDevicePresence: CarDevicePresenceState = CarDevicePresenceState(),
     public val obd: ObdStatus = ObdStatus(),
     public val obdDevices: List<ObdAdapterDevice> = emptyList(),
     public val obdScanning: Boolean = false,
@@ -49,6 +51,22 @@ public data class ControllerState(
     public val exhaust: ExhaustSoundState = ExhaustSoundState(),
     /** The session the last [DriveSessionController.stopRecording] ended, for the end notification. */
     public val lastFinished: FinishedSession? = null,
+)
+
+/**
+ * State of the OS-level device-presence subscription that wakes the app in the background.
+ *
+ * Android 14 restricts a manifest Bluetooth receiver and a background foreground-service start, so
+ * the reliable path is a CompanionDeviceManager association: the system itself calls the app's
+ * `CompanionDeviceService` when the associated car appears or disappears. [supported] is false below
+ * API 31 (or when the platform refuses the manager), where only the Bluetooth broadcasts remain.
+ */
+public data class CarDevicePresenceState(
+    public val supported: Boolean = false,
+    /** The selected car device is associated with the app, so the OS will observe it. */
+    public val associated: Boolean = false,
+    /** The association prompt or the observation request failed; [message] says why. */
+    public val message: String? = null,
 )
 
 /** What the home screen shows about the virtual exhaust. */
@@ -257,9 +275,11 @@ public class DriveSessionController(
         stopObdLink()
         val finished = recorder.stop()
         if (finished != null) livePresenter.onFinished(finished)
-        // Disconnecting hands the adapter back to other diagnostic apps on the phone.
+        // Disconnecting hands the adapter back to other diagnostic apps on the phone, but the virtual
+        // exhaust still needs live RPM with the screen off, so the link is re-evaluated afterwards.
         obd?.let { source -> runCatching { source.disconnect() } }
         applyExhaustSound()
+        ensureObdLink()
         refreshSessions()
         if (finished != null) {
             mutableState.update {
@@ -471,6 +491,26 @@ public class DriveSessionController(
     /** Re-reads whether the app may scan for BLE peripherals. */
     public fun refreshObdPermission() {
         mutableState.update { it.copy(obdPermissionGranted = obd?.canScan() == true) }
+    }
+
+    /**
+     * Publishes the CompanionDeviceManager state the Android host read, so the car section can ask
+     * for the one-time device access that keeps automatic start/stop working in the background.
+     */
+    public fun updateCarDevicePresence(
+        supported: Boolean,
+        associated: Boolean,
+        message: String? = null,
+    ) {
+        mutableState.update {
+            it.copy(
+                carDevicePresence = CarDevicePresenceState(
+                    supported = supported,
+                    associated = associated,
+                    message = message,
+                ),
+            )
+        }
     }
 
     /**
@@ -948,7 +988,9 @@ public class DriveSessionController(
                 }
             }
             wasConnected = source.status.value.isConnected
-            if (recorder.isRecording && wasConnected) {
+            // Polling used to depend on an active recording, so an enabled virtual exhaust went quiet
+            // with the screen off even though the link stayed up. It now follows the reactive mode too.
+            if ((recorder.isRecording || exhaustReactivePolling) && wasConnected) {
                 try {
                     source.poll()
                     applyExhaustSound()
@@ -978,7 +1020,7 @@ public class DriveSessionController(
                     continue
                 }
             }
-            val interval = if (recorder.isRecording) {
+            val interval = if (recorder.isRecording || exhaustReactivePolling) {
                 if (exhaustReactivePolling) {
                     REACTIVE_EXHAUST_POLL_INTERVAL_MILLIS
                 } else {

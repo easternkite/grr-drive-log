@@ -117,6 +117,12 @@ public object DriveLogCodec {
         sample.accelPedalPercent?.let { accelPedal ->
             requireTelemetry(index, "accel pedal", accelPedal, 0.0, MAX_PERCENT)
         }
+        sample.lateralG?.let { lateral ->
+            requireTelemetry(index, "lateral g", lateral, -MAX_G, MAX_G)
+        }
+        sample.longitudinalG?.let { longitudinal ->
+            requireTelemetry(index, "longitudinal g", longitudinal, -MAX_G, MAX_G)
+        }
     }
 
     private fun requireTelemetry(index: Int, name: String, value: Double, minimum: Double, maximum: Double) {
@@ -135,4 +141,7 @@ public object DriveLogCodec {
     private const val MIN_STEERING_DEG: Double = -720.0
     private const val MAX_STEERING_DEG: Double = 720.0
     private const val MAX_PERCENT: Double = 100.0
+
+    /** The estimator clamps at this value; anything larger in a file is corruption. */
+    private const val MAX_G: Double = 2.0
 }

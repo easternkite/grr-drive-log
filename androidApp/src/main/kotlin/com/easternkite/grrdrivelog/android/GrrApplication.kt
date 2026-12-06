@@ -42,6 +42,11 @@ class GrrApplication : Application() {
     lateinit var store: DriveLogStore
         private set
 
+    /** True while an activity is visible, which is when a foreground service may be started freely. */
+    @Volatile
+    var appVisible: Boolean = false
+        private set
+
     override fun onCreate() {
         super.onCreate()
         initializeWeftGps(this)
@@ -64,10 +69,50 @@ class GrrApplication : Application() {
         appScope.launch {
             controller.state.collect { state ->
                 if (state.initialized) settings.update(state.settings)
+                syncDriveService(state)
             }
         }
         carLinkSource.start()
         controller.start()
+    }
+
+    /** Records whether a screen is visible; the app may start its foreground service only then. */
+    fun onAppVisibilityChanged(visible: Boolean) {
+        appVisible = visible
+        syncDriveService(controller.state.value)
+    }
+
+    /**
+     * Starts the drive service when the exhaust or a session needs the process kept alive.
+     *
+     * The exhaust note used to live inside the activity: with the screen off the OBD loop stopped
+     * polling and Android eventually froze the process, so the sound died. The service now holds the
+     * `mediaPlayback` foreground type for it, which needs a start from a visible app on Android 12+.
+     */
+    private fun syncDriveService(state: com.easternkite.grrdrivelog.recording.ControllerState) {
+        if (!appVisible) return
+        val carLinked = state.carLink.status == CarLinkStatus.CONNECTED
+        val wanted = state.recorder.isRecording || (state.exhaust.enabled && (carLinked || state.exhaust.playing))
+        if (wanted && !DriveSessionService.isRunning) {
+            DriveSessionService.start(this)
+        }
+    }
+
+    /**
+     * Called by the CompanionDeviceManager service when the associated car appears.
+     *
+     * This is the path that still wakes the app on Android 14+, where an implicit Bluetooth
+     * broadcast no longer reaches a manifest receiver reliably and a background foreground-service
+     * start is refused.
+     */
+    fun onCompanionDeviceAppeared(deviceAddress: String?) {
+        onSystemCarEvent(connected = true, deviceName = null, deviceAddress = deviceAddress)
+        DriveSessionService.startFromCarLink(this)
+    }
+
+    /** Called by the CompanionDeviceManager service when the associated car disappears. */
+    fun onCompanionDeviceDisappeared(deviceAddress: String?) {
+        onSystemCarEvent(connected = false, deviceName = null, deviceAddress = deviceAddress)
     }
 
     /** Called by the manifest-declared [CarLinkReceiver] before any screen exists. */

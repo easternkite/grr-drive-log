@@ -77,6 +77,8 @@ public object UdsProbePlan {
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
+        UdsProbeQuery("7E1", "22C101", "transmission identifier C101"),
+        UdsProbeQuery("7E1", "22E001", "transmission identifier E001"),
         UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
         UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )
@@ -94,10 +96,12 @@ public object UdsProbePlan {
  * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, the engine at `7E0`, and the
  * transmission at `730`. Two passes of this list fit in a couple of seconds each.
  *
- * The `7D1` and `7E0` block identifiers are the analog brake-pressure candidates: the `7A0 22B008`
- * switch only says pressed or released and `7D1 220104` is rejected with `7F 22 31` on this car, so a
- * comparison scan against a hard brake press shows which of `22C102`, `22C103`, `22E013`, `22E001`
- * and `22E002` actually carries the hydraulic pressure byte.
+ * `7D1 22C101` turned out to carry the analog brake pressure (payload byte 34, with the pedal switch
+ * in bit `0x04` of byte 21), so the live poller reads the brake from that one answer and no longer
+ * asks `7A0 22B008`. The scan keeps the old switch, the `7D1`/`7E0` block identifiers and the
+ * `22C102`, `22C103`, `22E013`, `22E001`, `22E002` candidates so a later comparison can still map
+ * whatever else moves under a pedal press. The `7E1` transmission identifiers `22C101` and `22E001`
+ * were added for the PRND hunt, because `22F010` held `F0 10 FE 00 00 00` through P/R/N/D.
  */
 public object UdsDiffProbePlan {
     /** Every query in the exact order the scan sends it, grouped by transmit header. */
@@ -123,6 +127,8 @@ public object UdsDiffProbePlan {
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
+        UdsProbeQuery("7E1", "22C101", "transmission identifier C101"),
+        UdsProbeQuery("7E1", "22E001", "transmission identifier E001"),
         UdsProbeQuery("7E1", "221101", "transmission identifier 1101"),
         UdsProbeQuery("7E1", "22F010", "transmission identifier F010"),
     )

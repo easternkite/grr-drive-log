@@ -13,14 +13,38 @@ package com.easternkite.grrdrivelog.core
  *     `0x0002` = `+0.2°`.
  *   - Left 1/4-turn capture: `01 01 8D 93 E9 FD 18 FF 70 31 00 00 00 10 10 0E 01 00 00` →
  *     `0xFDE9` = `-53.5°`.
- * - **Brake switch** (`7A0` BCM → `7A8`, command `22B008`): bit `0x10` of byte `[8]` (other bits
- *   carry unrelated body signals).
+ * - **Brake switch and analog brake pressure** (`7D1` ABS → `7D9`, command `22C101`): bit `0x04`
+ *   of byte `[21]` is the pedal switch, and bytes `[34]`/`[35]` carry the hydraulic pressure, the
+ *   primary channel followed one count behind by the secondary. Verified against four in-car
+ *   comparison scans on 2026-12-06:
+ *   - Released: `… FF 00 30 F4 00 00 00 00 FF 80 5F 07 EC 07 F3 00 00 FF …` → switch off, `00 00`.
+ *     (The pressured pass of that same scan already had the switch at `0x34` while the pressure bytes
+ *     were still `00 00`; the switch tells the pedal is touched, the pressure how hard.)
+ *   - Light press: `… 34 F0 … 07 F1 07 F4 05 02 FF …` → switch on, `05 02` (5).
+ *   - Medium press: `… 34 F4 … 07 F1 07 F5 21 1F FF …` → switch on, `21 1F` (33).
+ *   - Hard press: `… 34 F4 … 07 EF 07 F2 2D 2B FF …` → switch on, `2D 2B` (45).
+ *   One query therefore yields both the switch and a 0–100 % pressure, which removed the
+ *   `7A0 22B008` brake poll and the header switch it cost every round.
+ * - **Brake switch, body controller** (`7A0` BCM → `7A8`, command `22B008`): bit `0x10` of byte `[8]`
+ *   (other bits carry unrelated body signals). No longer polled live; kept for probe reports.
  *   - Released capture: `B0 08 04 11 0C 40 00 88 00 00 AA AA` → `false`.
  *   - Pressed capture: `B0 08 04 11 0C 40 00 88 10 00 AA AA` → `true`.
  * - **Accelerator pedal** (`7E0` engine ECU → `7E8`, command `014A`): byte `[1]` (`[0]` is the
  *   echoed `0x4A` PID byte). Idle reads `0x25` (14.5%), pressed reads `0x2E` (18.0%), normalized
  *   over `[0x25, 0xFF]` into `0.0..100.0 %`.
  */
+/**
+ * One `7D1 22C101` brake answer: the pedal switch plus the analog hydraulic pressure.
+ *
+ * [pressureRaw] is the raw byte the ABS controller reports (45 at the hardest captured press) and
+ * [pressurePercent] is that value normalized to `0..100 %`.
+ */
+public data class BrakeReading(
+    public val pressed: Boolean,
+    public val pressureRaw: Int,
+    public val pressurePercent: Double,
+)
+
 public object HyundaiUdsTelemetry {
     public const val STEERING_HEADER: String = "7D4" // MDPS
     public const val STEERING_RESPONDER: String = "7DC"
@@ -29,6 +53,11 @@ public object HyundaiUdsTelemetry {
     public const val BRAKE_HEADER: String = "7A0" // BCM
     public const val BRAKE_RESPONDER: String = "7A8"
     public const val BRAKE_COMMAND: String = "22B008"
+
+    /** ABS block that answers the pedal switch and the analog brake line in one response. */
+    public const val BRAKE_STATUS_HEADER: String = "7D1"
+    public const val BRAKE_STATUS_RESPONDER: String = "7D9"
+    public const val BRAKE_STATUS_COMMAND: String = "22C101"
 
     public const val PEDAL_HEADER: String = "7E0" // engine ECU
     public const val PEDAL_RESPONDER: String = "7E8"
@@ -57,6 +86,32 @@ public object HyundaiUdsTelemetry {
     }
 
     /**
+     * Decodes the pedal switch and the analog brake pressure from a `7D1 22C101` response.
+     *
+     * The switch is bit `0x04` of payload index [BRAKE_SWITCH_BYTE_INDEX]; the pressure is
+     * [BRAKE_PRESSURE_BYTE_INDEX] normalized against [BRAKE_PRESSURE_FULL_SCALE_RAW] (45, the
+     * hardest press captured on the reference car) into `0.0..100.0 %`. The byte after it is the
+     * same channel one sample behind, so reading it too would only add a count of lag. Returns
+     * `null` for a negative response or a payload too short to hold the pressure byte.
+     */
+    public fun brakeReading(rawResponse: String): BrakeReading? {
+        val payload = UdsProbeProtocol.payloadBytes(rawResponse, BRAKE_STATUS_COMMAND) ?: return null
+        val switchByte = payload.getOrNull(BRAKE_SWITCH_BYTE_INDEX) ?: return null
+        val primary = payload.getOrNull(BRAKE_PRESSURE_BYTE_INDEX) ?: return null
+        return BrakeReading(
+            pressed = (switchByte and BRAKE_SWITCH_BIT_MASK) != 0,
+            pressureRaw = primary,
+            pressurePercent = (primary * 100.0 / BRAKE_PRESSURE_FULL_SCALE_RAW).coerceIn(0.0, 100.0),
+        )
+    }
+
+    /** Just the pedal switch from a `7D1 22C101` response, or `null` when it does not parse. */
+    public fun brakeSwitchPressed(rawResponse: String): Boolean? = brakeReading(rawResponse)?.pressed
+
+    /** Just the analog brake pressure (`0.0..100.0 %`) from a `7D1 22C101` response. */
+    public fun brakePressurePercent(rawResponse: String): Double? = brakeReading(rawResponse)?.pressurePercent
+
+    /**
      * Decodes the raw accelerator pedal byte from a `014A` response (payload index 1, after the
      * echoed `0x4A` PID byte), or `null` if the response is negative or too short.
      */
@@ -83,6 +138,13 @@ public object HyundaiUdsTelemetry {
 
     private const val BRAKE_FLAGS_BYTE_INDEX: Int = 8
     private const val BRAKE_PRESSED_BIT_MASK: Int = 0x10
+
+    private const val BRAKE_SWITCH_BYTE_INDEX: Int = 21
+    private const val BRAKE_SWITCH_BIT_MASK: Int = 0x04
+    private const val BRAKE_PRESSURE_BYTE_INDEX: Int = 34
+
+    /** Raw count of the hardest brake press captured on 2026-12-06 (`2D 2B` ⇒ 45). */
+    private const val BRAKE_PRESSURE_FULL_SCALE_RAW: Double = 45.0
 
     private const val PEDAL_RAW_BYTE_INDEX: Int = 1
     private const val PEDAL_IDLE_RAW: Int = 0x25

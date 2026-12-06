@@ -107,6 +107,8 @@ public data class GrrActions(
     public val onToggleAutoStop: (Boolean) -> Unit = {},
     public val onSelectCarBluetooth: (BondedBluetoothDevice?) -> Unit = {},
     public val onRefreshCarBluetooth: () -> Unit = {},
+    public val onRequestCarDeviceAccess: () -> Unit = {},
+    public val onOpenBatteryOptimization: () -> Unit = {},
     public val onRequestBluetoothPermission: () -> Unit = {},
     public val onToggleObdTelemetry: (Boolean) -> Unit = {},
     public val onRefreshObdAdapters: () -> Unit = {},
@@ -522,7 +524,11 @@ private fun SettingsCard(
         shape = theme.shapes.large,
     ) {
         Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.sm)) {
-            CarBluetoothSection(state = state, onOpenPicker = onOpenCarBluetoothPicker)
+            CarBluetoothSection(
+                state = state,
+                onOpenPicker = onOpenCarBluetoothPicker,
+                actions = actions,
+            )
             WeftDivider()
             ObdAdapterSection(
                 state = state,
@@ -581,6 +587,7 @@ private fun SettingsCard(
 private fun CarBluetoothSection(
     state: ControllerState,
     onOpenPicker: () -> Unit,
+    actions: GrrActions,
 ) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
@@ -628,6 +635,32 @@ private fun CarBluetoothSection(
                 label = "기기 선택",
                 onClick = onOpenPicker,
             )
+        }
+        if (hasSelection && state.carDevicePresence.supported) {
+            Spacer(Modifier.height(theme.spacing.xxs))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeftText(
+                    if (state.carDevicePresence.associated) {
+                        "화면이 꺼져 있어도 자동으로 기록을 시작·종료합니다"
+                    } else {
+                        "백그라운드 자동 기록을 위해 기기 연결을 허용하세요"
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = WeftTextRole.Caption,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(theme.spacing.sm))
+                InlineTextAction(
+                    label = if (state.carDevicePresence.associated) "연결됨" else "연결 허용",
+                    onClick = {
+                        if (state.carDevicePresence.associated) {
+                            actions.onOpenBatteryOptimization()
+                        } else {
+                            actions.onRequestCarDeviceAccess()
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -1129,7 +1162,7 @@ private fun ExhaustSection(
     val theme = LocalWeftTheme.current
     val caption = if (exhaust.playing) {
         buildString {
-            append("재생 중 · ")
+            append("재생 중 · 화면이 꺼져도 계속 · ")
             append(exhaust.preset.label)
             exhaust.rpm?.let { rpm ->
                 append(" · ")
@@ -2156,6 +2189,7 @@ private fun CarBluetoothSectionSelectedPreview() {
                                 ),
                             ),
                             onOpenPicker = {},
+                            actions = previewActions,
                         )
                     }
                 }

@@ -13,6 +13,12 @@ public interface GrrHostActions {
     public fun requestBluetoothPermission()
     public fun shareSession(sessionId: String)
     public fun shareProbe(fileName: String, json: String)
+
+    /** Associates the selected car with the OS so Android can wake the app in the background. */
+    public fun requestCarDeviceAccess()
+
+    /** Opens the system battery-optimization list so the driver can exempt this app. */
+    public fun openBatteryOptimizationSettings()
 }
 
 /** Host actions for previews and other contexts without Android behavior. */
@@ -24,6 +30,10 @@ public object NoOpGrrHostActions : GrrHostActions {
     override fun shareSession(sessionId: String): Unit = Unit
 
     override fun shareProbe(fileName: String, json: String): Unit = Unit
+
+    override fun requestCarDeviceAccess(): Unit = Unit
+
+    override fun openBatteryOptimizationSettings(): Unit = Unit
 }
 
 /** Host-specific actions available to the feature screens. */

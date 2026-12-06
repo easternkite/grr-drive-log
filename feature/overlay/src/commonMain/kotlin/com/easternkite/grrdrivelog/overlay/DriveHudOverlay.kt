@@ -112,6 +112,10 @@ public fun DriveHudOverlay(
                     SteeringWheelGauge(
                         steeringAngleDeg = frame.steeringAngleDeg,
                     )
+                    GForceGauge(
+                        lateralG = frame.lateralG,
+                        longitudinalG = frame.longitudinalG,
+                    )
                 }
 
                 MiniRouteMap(
@@ -168,6 +172,10 @@ public fun DriveHudOverlay(
                     SteeringWheelGauge(
                         steeringAngleDeg = frame.steeringAngleDeg,
                     )
+                    GForceGauge(
+                        lateralG = frame.lateralG,
+                        longitudinalG = frame.longitudinalG,
+                    )
                     MiniRouteMap(
                         samples = route,
                         progress = frame.progress,
@@ -190,6 +198,8 @@ private val samplePreviewFrame: InterpolatedTelemetryFrame = InterpolatedTelemet
     steeringAngleDeg = -18.0,
     brakePercent = 0.0,
     accelPedalPercent = 42.0,
+    lateralG = 0.42,
+    longitudinalG = -0.18,
     coolantTempC = 86.0,
     distanceMeters = 1_240.0,
     progress = 0.65f,

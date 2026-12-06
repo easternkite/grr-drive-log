@@ -229,6 +229,38 @@ class DriveLogCodecTest {
     }
 
     @Test
+    fun loadTransferFieldsRoundTripAndStayOptional() {
+        val withG = DriveSample(
+            offsetMillis = 500,
+            lat = 37.5,
+            lon = 127.0,
+            speedKph = 62.0,
+            lateralG = 0.42,
+            longitudinalG = -0.31,
+        )
+        val text = DriveLogCodec.encode(log(withG))
+        assertTrue(text.contains("\"glat\":0.42"))
+        assertTrue(text.contains("\"glon\":-0.31"))
+        assertEquals(withG, DriveLogCodec.decode(text).samples.single())
+
+        // A sample without the pair encodes exactly as it did before, so old logs stay readable.
+        val plain = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0)))
+        assertTrue(!plain.contains("glat"))
+        assertTrue(!plain.contains("glon"))
+
+        assertThrowsFormatError { DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, lateralG = 3.0))) }
+    }
+
+    private fun assertThrowsFormatError(block: () -> Unit) {
+        try {
+            block()
+            error("expected DriveLogFormatException")
+        } catch (error: DriveLogFormatException) {
+            assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, error.reason)
+        }
+    }
+
+    @Test
     fun storeListsNewestFirstAndDeletes() = kotlinx.coroutines.test.runTest {
         val store = InMemoryDriveLogStore()
         val older = log(sample(0)).let { it.copy(session = it.session.copy(id = "old", startedAtMillis = 1_000L)) }

@@ -4,6 +4,7 @@ import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.DriveStats
+import com.easternkite.grrdrivelog.core.GForceEstimator
 import com.easternkite.grrdrivelog.core.SessionMeta
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
@@ -98,6 +99,7 @@ public class DriveRecorder(
     private var checkpointJob: Job? = null
     private var distanceMeters: Double = 0.0
     private var gpsSampleFilter: GpsSampleFilter? = null
+    private val gForces: GForceEstimator = GForceEstimator()
     private val lock = RecorderLock()
 
     /** Set under [lock] at the start of [stop] so no fix can enter a log that is already being written. */
@@ -124,6 +126,7 @@ public class DriveRecorder(
         )
         samples.clear()
         distanceMeters = 0.0
+        gForces.reset()
         stopping = false
         mutableSnapshot.value = RecorderSnapshot(
             session = ActiveSession(
@@ -186,6 +189,7 @@ public class DriveRecorder(
             distanceMeters = 0.0
             gpsSampleFilter?.reset()
             gpsSampleFilter = null
+            gForces.reset()
             stopping = false
         }
         mutableSnapshot.value = RecorderSnapshot.Idle.copy(
@@ -213,6 +217,11 @@ public class DriveRecorder(
                     val reading = obdTelemetry()?.takeIf { timed ->
                         time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
                     }?.telemetry
+                    val load = gForces.sample(
+                        speedKph = speedKph ?: reading?.speedKph,
+                        steeringAngleDeg = reading?.steeringAngleDeg,
+                        atMillis = location.timestampMillis,
+                    )
                     val sample = DriveSample(
                         offsetMillis = offset,
                         lat = location.latitude,
@@ -227,9 +236,11 @@ public class DriveRecorder(
                         coolantTempC = reading?.coolantTempC,
                         engineLoadPct = reading?.engineLoadPct,
                         steeringAngleDeg = reading?.steeringAngleDeg,
-                        brakePercent = reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 }
-                            ?: reading?.brakePercent,
+                        brakePercent = reading?.brakePercent
+                            ?: reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 },
                         accelPedalPercent = reading?.accelPedalPercent,
+                        lateralG = load.lateralG,
+                        longitudinalG = load.longitudinalG,
                     )
                     val filter = gpsSampleFilter ?: return@withLock
                     when (filter.decide(sample, last)) {

@@ -4,6 +4,7 @@ import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.InterpolatedTelemetryFrame
 import com.easternkite.grrdrivelog.core.haversineMeters
 import com.easternkite.grrdrivelog.core.initialBearingDegrees
+import com.easternkite.grrdrivelog.core.lateralGFromSteering
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -157,12 +158,27 @@ public object SimulatorDrive {
             steeringAngleDeg = telemetry.steeringAngleDeg,
             brakePercent = telemetry.brakePercent,
             accelPedalPercent = telemetry.throttlePercent,
+            lateralG = lateralGFromSteering(telemetry.speedKph, telemetry.steeringAngleDeg),
+            longitudinalG = longitudinalG(telemetry),
             coolantTempC = DEMO_COOLANT_TEMP_C,
             distanceMeters = telemetry.distanceMeters.coerceAtLeast(0.0),
             progress = clampedProgress,
             index = lowerIndex,
             held = false,
         )
+    }
+
+    /**
+     * Longitudinal load of the scripted drive: the slope of the speed waveform in km/h per loop
+     * phase, converted to g through the loop length.
+     */
+    private fun longitudinalG(telemetry: SimulatorTelemetry): Double {
+        val phaseFraction = telemetry.progress.toDouble()
+        val phase = phaseFraction * 2.0 * PI
+        val speedSlope = 0.38 * sin(phase) + 0.28 * cos(2.0 * phase) + 0.24 * sin(3.0 * phase)
+        val radiansPerSecond = 2.0 * PI / (loopMillis / 1_000.0)
+        val metersPerSecondSquared = speedSlope * MAX_SPEED_KPH * radiansPerSecond / 3.6
+        return (metersPerSecondSquared / 9.80665).coerceIn(-1.5, 1.5)
     }
 
     private fun interpolateDistance(progress: Float): Double {

@@ -53,7 +53,9 @@ public data class SessionMeta(
  * The OBD-II fields and the three UDS-only readings — [steeringAngleDeg] (steering wheel angle in
  * degrees clockwise), [brakePercent] (brake pedal, 0–100 %), and [accelPedalPercent] (accelerator
  * pedal, 0–100 %) — are additive within schema v1: they are absent when no adapter was connected,
- * and the UDS readings stay absent on a car whose adapter does not answer the UDS queries yet. A
+ * and the UDS readings stay absent on a car whose adapter does not answer the UDS queries yet. The
+ * load-transfer pair [lateralG] and [longitudinalG] is additive the same way: it is derived from the
+ * speed and the steering angle, so a log recorded without those readings simply has no g values. A
  * log recorded without them stays byte-identical, and a reader that does not know them ignores them
  * (`ignoreUnknownKeys`). Because appending optional keys breaks no reader, the schema version does
  * not change and logs recorded by earlier versions stay loadable.
@@ -75,6 +77,10 @@ public data class DriveSample(
     @SerialName("str") public val steeringAngleDeg: Double? = null,
     @SerialName("brk") public val brakePercent: Double? = null,
     @SerialName("apd") public val accelPedalPercent: Double? = null,
+    /** Lateral (cornering) load transfer in g, positive in a right-hand turn. */
+    @SerialName("glat") public val lateralG: Double? = null,
+    /** Longitudinal load transfer in g, positive while accelerating and negative while braking. */
+    @SerialName("glon") public val longitudinalG: Double? = null,
 )
 
 /** A complete drive log file: the header plus the ordered location samples. */
