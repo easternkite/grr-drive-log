@@ -50,9 +50,8 @@ class RouteProjectionTest {
 
     @Test
     fun latitudeIsPlacedByMercatorSoTheCardMatchesTheMap() {
-        // At 60 degrees north, 2 deg of longitude is one "equatorial degree" wide while 1 deg of
-        // latitude spans two in Mercator — the stretch a Web Mercator basemap draws, so the track
-        // and the roads under it agree.
+        // At 60 degrees north, 2 deg of longitude covers the same ground as 1 deg of latitude, and
+        // Web Mercator draws exactly that as a square: the track and the roads under it agree.
         val inset = 0.10f
         val samples = listOf(
             sample(0L, 59.5, 10.0),
@@ -63,8 +62,12 @@ class RouteProjectionTest {
         val spanX = points[1].x - points[0].x
         val spanY = points[0].y - points[1].y
         assertClose(1f - 2f * inset, spanY, tolerance = 1e-3f)
-        // spanX / spanY == cos(60) / (Mercator span of one degree at 60 N) == 0.5
-        assertClose((1f - 2f * inset) * 0.5f, spanX, tolerance = 1e-3f)
+        assertClose(1f - 2f * inset, spanX, tolerance = 1e-3f)
+
+        // A north-south span of the same Mercator height halves the ground width, so the card
+        // stretches latitude rather than the longitude.
+        val tall = normalizeRoute(listOf(sample(0L, 59.5, 10.0), sample(1_000L, 60.5, 10.0)), inset)
+        assertClose(0f, tall[1].x - tall[0].x, tolerance = 1e-6f)
     }
 
     @Test

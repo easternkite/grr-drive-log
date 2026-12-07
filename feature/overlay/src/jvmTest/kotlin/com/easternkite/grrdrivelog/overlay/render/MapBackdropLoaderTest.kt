@@ -330,11 +330,10 @@ class MapBackdropLoaderTest {
         assertTrue(box.maxLat >= routeBox.maxLat)
         // The box is what the card stretches over the whole image, so both axes fill the card and
         // their Mercator spans are equal (the image is Web Mercator).
-        val meanLat = (box.minLat + box.maxLat) / 2.0 * Math.PI / 180.0
         val mercatorSpan = mercatorY(box.maxLat) - mercatorY(box.minLat)
         assertEquals(
             mercatorSpan,
-            box.lonSpan * Math.PI / 180.0 * kotlin.math.cos(meanLat),
+            box.lonSpan * Math.PI / 180.0,
             absoluteTolerance = mercatorSpan * 0.001,
         )
 

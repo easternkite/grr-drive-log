@@ -12,7 +12,6 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 private const val DEGENERATE_SPAN_EPSILON: Double = 1e-12
-private const val MIN_COS_LAT: Double = 1e-6
 
 /** A standstill still needs a frame: roughly 200 m of latitude and longitude. */
 private const val MIN_FRAME_SPAN_DEG: Double = 0.002
@@ -60,8 +59,8 @@ internal fun mercatorLatitude(y: Double): Double = (2.0 * atan(exp(y)) - PI / 2.
 
 /**
  * The one projection a route card uses for both the track and its map backdrop: [box] is fitted
- * into the unit square with a single scale for both axes (`cos(meanLatitude)` on longitude), the
- * shorter axis centred and [inset] left free on the longer one.
+ * into the unit square with one Web Mercator scale for both axes, the shorter axis centred and
+ * [inset] left free on the longer one.
  *
  * A backdrop image has to be produced from [backdropBox] — the geographic area that [box] leaves
  * uncovered once it is stretched over the whole card — so the map under the line and the line
@@ -77,7 +76,6 @@ internal fun mercatorLatitude(y: Double): Double = (2.0 * atan(exp(y)) - PI / 2.
 public class RouteProjection internal constructor(
     public val box: GeoBox,
     public val inset: Double,
-    public val lonScale: Double,
     public val scale: Double,
     public val offsetX: Double,
     public val offsetY: Double,
@@ -86,15 +84,15 @@ public class RouteProjection internal constructor(
     public val mercatorMaxY: Double,
     public val isDegenerate: Boolean,
 ) {
-    /** Longitude span in Mercator x (radians) at [box]'s mean latitude. */
-    public val spanX: Double get() = box.lonSpan * DEGREE_IN_RADIANS * lonScale
+    /** Longitude span in Mercator x (radians). */
+    public val spanX: Double get() = box.lonSpan * DEGREE_IN_RADIANS
 
     /** Latitude span in Mercator y (radians) — what the map image itself spans vertically. */
     public val spanY: Double get() = mercatorMaxY - mercatorMinY
 
     /** Projects a fix into the unit square the card draws. */
     public fun project(lat: Double, lon: Double): RoutePoint = RoutePoint(
-        x = (offsetX + (lon - box.minLon) * DEGREE_IN_RADIANS * lonScale * scale).toFloat(),
+        x = (offsetX + (lon - box.minLon) * DEGREE_IN_RADIANS * scale).toFloat(),
         y = (offsetY + (mercatorMaxY - mercatorY(lat)) * scale).toFloat(),
     )
 
@@ -104,7 +102,7 @@ public class RouteProjection internal constructor(
      * puts every fix exactly where [project] draws it.
      */
     public fun backdropBox(): GeoBox {
-        val lonPad = offsetX / (lonScale * DEGREE_IN_RADIANS * scale)
+        val lonPad = offsetX / (DEGREE_IN_RADIANS * scale)
         // The padding is a Mercator distance, so it converts back to a latitude through the
         // projection's own inverse rather than by degrees.
         val latPad = offsetY / scale
@@ -119,9 +117,9 @@ public class RouteProjection internal constructor(
 }
 
 /**
- * Fits [samples] into `[0, 1] x `[0, 1]`, preserving the geographic shape (equal metres per axis
- * via `cos(meanLatitude)` longitude scaling) with a small [inset] so the stroke is not clipped, and
- * flipping latitude so north is up (`y = inset` at the northernmost point).
+ * Fits [samples] into `[0, 1] x `[0, 1]` with one scale for both axes — Web Mercator's, so a route
+ * keeps the shape the basemap draws — a small [inset] so the stroke is not clipped, and latitude
+ * flipped so north is up (`y = inset` at the northernmost point).
  *
  * An empty list returns an empty list; a single point or a degenerate (zero-span) route returns one
  * centered point `(0.5f, 0.5f)`. Otherwise the longer axis fills `1 - 2 * inset` and the shorter
@@ -181,11 +179,9 @@ public fun routeProjection(
         lonSpan = MIN_FRAME_SPAN_DEG
     }
 
-    val meanLatRad = ((minLat + maxLat) / 2.0) * PI / 180.0
-    val lonScale = cos(meanLatRad).coerceAtLeast(MIN_COS_LAT)
     val mercatorMinY = mercatorY(minLat)
     val mercatorMaxY = mercatorY(maxLat)
-    val spanX = lonSpan * DEGREE_IN_RADIANS * lonScale
+    val spanX = lonSpan * DEGREE_IN_RADIANS
     val spanY = mercatorMaxY - mercatorMinY
     val maxSpan = maxOf(spanX, spanY)
     if (!maxSpan.isFinite() || maxSpan <= DEGENERATE_SPAN_EPSILON) return null
@@ -196,7 +192,6 @@ public fun routeProjection(
     return RouteProjection(
         box = GeoBox(minLat = minLat, maxLat = maxLat, minLon = minLon, maxLon = maxLon),
         inset = clampedInset,
-        lonScale = lonScale,
         scale = scale,
         offsetX = (1.0 - spanX * scale) / 2.0,
         offsetY = (1.0 - spanY * scale) / 2.0,
