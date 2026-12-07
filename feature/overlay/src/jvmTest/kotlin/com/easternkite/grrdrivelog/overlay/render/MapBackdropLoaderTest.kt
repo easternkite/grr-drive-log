@@ -189,9 +189,11 @@ class MapBackdropLoaderTest {
         assertNull(tileRange(box, 15))
 
         val logs = mutableListOf<String>()
+        var color = 0
         val loader = CartoMapBackdropLoader(
             config = config(supersample = 2),
-            fetcher = { solidPng(512, Color(70, 90, 110)) },
+            // Distinct tiles, so only the zoom path is under test here.
+            fetcher = { color += 1; solidPng(512, Color(70 + color, 90, 110)) },
             logger = { logs += it },
         )
         val loaded = assertNotNull(loader.prepare(wideRoute(), 320, 320))
@@ -207,6 +209,7 @@ class MapBackdropLoaderTest {
             fetcher = { solidPng(512, Color(70, 90, 110)) },
             logger = { logs += it },
         )
+        // (An all-identical fetch would be rejected as a placeholder; this path never fetches.)
 
         assertNull(loader.prepare(wideRoute(), 320, 320))
         assertTrue(logs.any { it.contains("grid fallback") }, "logs: $logs")
@@ -335,9 +338,10 @@ class MapBackdropLoaderTest {
         assertTrue(box.lonSpan > 0.0)
         assertTrue(box.latSpan > 0.0)
 
+        var color = 0
         val loader = CartoMapBackdropLoader(
             config = config(),
-            fetcher = { solidPng(512, Color(50, 60, 70)) },
+            fetcher = { color += 1; solidPng(512, Color(50 + color, 60, 70)) },
             logger = {},
         )
         assertNotNull(loader.prepare(parked, 200, 204))
