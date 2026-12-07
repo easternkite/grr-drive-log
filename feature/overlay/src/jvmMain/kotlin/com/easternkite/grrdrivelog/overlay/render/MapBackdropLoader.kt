@@ -251,19 +251,6 @@ private fun prepareCarto(
             coordinates += tx to ty
         }
     }
-    val placeholders = placeholderTileIndices(tiles)
-    if (placeholders.isNotEmpty()) {
-        // A provider placeholder (or a cached one) must not be stitched and must not stay on disk:
-        // it would poison every later run that does carry a working key.
-        placeholders.forEach { index ->
-            if (fromCache[index]) {
-                val (tx, ty) = coordinates[index]
-                runCatching { Files.deleteIfExists(tileCacheFile(config, zoom, tx, ty)) }
-            }
-        }
-        logger("map: provider returned placeholder tiles (API key required) -> grid fallback")
-        return null
-    }
     tiles.forEachIndexed { index, bytes ->
         if (!fromCache[index]) {
             val (tx, ty) = coordinates[index]
@@ -478,7 +465,14 @@ public fun decodeMapBitmap(pngBytes: ByteArray): ImageBitmap? = runCatching {
 private fun decodeImage(bytes: ByteArray): BufferedImage? =
     runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
 
-/** A provider tile is a 512 px square; anything else is an error page, not map imagery. */
+/**
+ * A provider tile is a 512 px square (`@2x`); anything else is not map imagery.
+ *
+ * This is also how the provider's placeholder is recognised: CARTO answers a key-less raster request
+ * with one 256×256 PNG (a dark panel reading `API KEY REQUIRED`, ~2.5 KB) that decodes fine, and a
+ * real tile is never that size. Identifying it by size instead of by repetition keeps a route that
+ * happens to cross two identical valid tiles — plain water, for example — from losing its map.
+ */
 private fun isDecodableTile(bytes: ByteArray): Boolean {
     val image = decodeImage(bytes) ?: return false
     return image.width == MAP_TILE_PX && image.height == MAP_TILE_PX
@@ -517,21 +511,22 @@ internal const val MAX_ZOOM: Int = 17
 internal const val MAX_TILES: Int = 16
 internal const val MAPBOX_IMAGE_PX: Int = 640
 internal const val MAX_MAPBOX_IMAGE_PX: Int = 1280
-internal const val PLACEHOLDER_MAX_BYTES: Int = 4_096
 internal const val MAP_KEY_ENV: String = "GRR_MAP_KEY"
 
 /**
- * Integer zoom at which the box fills [cardPx] pixels of a 256 px tile grid, using the longer of the
- * box's two spans (longitude scaled by `cos(meanLatitude)`) so a north-south drive fits as well as
- * an east-west one.
+ * Integer zoom at which the box covers [cardPx] pixels of the provider's 512 px tile grid, measured
+ * in Web Mercator on both axes so a north-south drive fits as well as an east-west one.
+ *
+ * At zoom 0 the world is one 512 px tile, so a box spanning `span` pixels there spans
+ * `span * 2^zoom` at any other zoom.
  */
 internal fun fitZoom(bounds: GeoBox, cardPx: Int): Int {
     if (cardPx <= 0) return MIN_ZOOM
-    val meanLat = bounds.meanLat * PI / 180.0
-    val lonSpanDeg = bounds.lonSpan * cos(meanLat).coerceAtLeast(1e-6)
-    val spanDeg = max(lonSpanDeg, bounds.latSpan)
-    if (!spanDeg.isFinite() || spanDeg <= 0.0) return MIN_ZOOM
-    val zoom = log2(360.0 * cardPx / (256.0 * spanDeg))
+    val spanX = lonToWorldPixel(bounds.maxLon, 0) - lonToWorldPixel(bounds.minLon, 0)
+    val spanY = latToWorldPixel(bounds.minLat, 0) - latToWorldPixel(bounds.maxLat, 0)
+    val span = max(spanX, spanY)
+    if (!span.isFinite() || span <= 0.0) return MIN_ZOOM
+    val zoom = log2(cardPx / span)
     if (!zoom.isFinite()) return MIN_ZOOM
     return zoom.roundToInt().coerceIn(MIN_ZOOM, MAX_ZOOM)
 }
@@ -564,44 +559,6 @@ internal fun latToWorldPixel(lat: Double, zoom: Int): Double {
     val radians = clamped * PI / 180.0
     val mercator = ln(kotlin.math.tan(radians) + 1.0 / cos(radians))
     return (1.0 - mercator / PI) / 2.0 * world
-}
-
-/**
- * True when every tile is byte-identical and tiny: CARTO answers a key-less raster request with the
- * same `API KEY REQUIRED` PNG (about 2.5 KB) for every coordinate, which decodes fine and would
- * otherwise be stitched into the card as a solid watermark.
- */
-internal fun isPlaceholderTileSet(tiles: List<ByteArray>): Boolean {
-    if (tiles.isEmpty()) return true
-    val first = tiles.first()
-    if (first.size > PLACEHOLDER_MAX_BYTES) return false
-    return tiles.all { it.contentEquals(first) }
-}
-
-/**
- * Indices of provider placeholder tiles in [tiles], whether they came from the network or from an
- * earlier cache write.
- *
- * A prior render can cache real tiles and a later one receive placeholders for other coordinates;
- * those tiles are not all identical, so [isPlaceholderTileSet] would pass them. Any tiny payload
- * that repeats in the set is the watermark (real imagery for two different coordinates is never
- * byte-identical), and the caller rejects the whole preparation and drops the cached copies.
- */
-internal fun placeholderTileIndices(tiles: List<ByteArray>): Set<Int> {
-    if (tiles.isEmpty()) return emptySet()
-    if (isPlaceholderTileSet(tiles)) return tiles.indices.toSet()
-    val indices = mutableSetOf<Int>()
-    for (index in tiles.indices) {
-        val tile = tiles[index]
-        if (tile.size > PLACEHOLDER_MAX_BYTES) continue
-        for (other in tiles.indices) {
-            if (other != index && tiles[other].contentEquals(tile)) {
-                indices += index
-                break
-            }
-        }
-    }
-    return indices
 }
 
 internal fun stitch(

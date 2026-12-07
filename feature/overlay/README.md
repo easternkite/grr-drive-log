@@ -49,7 +49,7 @@ automatic zoom steps one level down before the grid fallback.
   -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods-mapbox.png --preview-time 58 --layout pods --map-backdrop mapbox"
 ```
 
-The route card's live-position marker is a top-down Grandeur IG (`src/jvmMain/resources/grr/poi/grandeur-ig-marker.png`,
+The route card's live-position marker is a top-down Grandeur IG (`src/commonMain/resources/grr/poi/grandeur-ig-marker.png`,
 white backdrop removed with a border-connected flood fill), rotated clockwise by the frame's bearing
 with north up; a log without a heading falls back to the bearing of the segment under the marker, and
 a missing image falls back to the plain dot.

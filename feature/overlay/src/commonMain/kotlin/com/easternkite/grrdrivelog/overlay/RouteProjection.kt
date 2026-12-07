@@ -3,9 +3,13 @@ package com.easternkite.grrdrivelog.overlay
 import androidx.compose.runtime.Immutable
 import com.easternkite.grrdrivelog.core.DriveSample
 import kotlin.math.PI
+import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.sin
+import kotlin.math.tan
 
 private const val DEGENERATE_SPAN_EPSILON: Double = 1e-12
 private const val MIN_COS_LAT: Double = 1e-6
@@ -15,6 +19,8 @@ private const val MIN_FRAME_SPAN_DEG: Double = 0.002
 
 /** Web Mercator's latitude limit; a backdrop box never reaches past it. */
 public const val MERCATOR_MAX_LAT: Double = 85.05112878
+
+private const val DEGREE_IN_RADIANS: Double = 0.017453292519943295
 
 /** Default inset of the route stroke inside the card, shared by the route and its backdrop. */
 public const val DEFAULT_ROUTE_INSET: Float = 0.06f
@@ -40,6 +46,19 @@ public data class GeoBox(
 }
 
 /**
+ * Mercator y for [lat], in radians — the vertical unit every raster basemap (CARTO, Mapbox) uses.
+ * Clamped at the projection's limit.
+ */
+internal fun mercatorY(lat: Double): Double {
+    val clamped = lat.coerceIn(-MERCATOR_MAX_LAT, MERCATOR_MAX_LAT)
+    val radians = clamped * PI / 180.0
+    return ln(tan(radians) + 1.0 / cos(radians))
+}
+
+/** The latitude of a Mercator y in radians: the inverse of [mercatorY]. */
+internal fun mercatorLatitude(y: Double): Double = (2.0 * atan(exp(y)) - PI / 2.0) * 180.0 / PI
+
+/**
  * The one projection a route card uses for both the track and its map backdrop: [box] is fitted
  * into the unit square with a single scale for both axes (`cos(meanLatitude)` on longitude), the
  * shorter axis centred and [inset] left free on the longer one.
@@ -49,6 +68,10 @@ public data class GeoBox(
  * itself use exactly the same transform. Building the image from anything else (for example by
  * stretching each axis' bounding box to the card independently) makes the track drift off the roads
  * on any card that is not the same aspect as the route.
+ *
+ * Latitude is placed by its Mercator y, not linearly: the backdrop is a Web Mercator image, so a
+ * linear latitude would land a fix at a different height than the road it belongs to — a ~6 px
+ * offset at 50° over an 11° span, and growing with the latitude span of the route.
  */
 @Immutable
 public class RouteProjection internal constructor(
@@ -58,18 +81,21 @@ public class RouteProjection internal constructor(
     public val scale: Double,
     public val offsetX: Double,
     public val offsetY: Double,
+    /** Mercator y (radians) of [box]'s southern and northern edges. */
+    public val mercatorMinY: Double,
+    public val mercatorMaxY: Double,
     public val isDegenerate: Boolean,
 ) {
-    /** Longitude span in degree-equivalents at [box]'s mean latitude. */
-    public val spanX: Double get() = box.lonSpan * lonScale
+    /** Longitude span in Mercator x (radians) at [box]'s mean latitude. */
+    public val spanX: Double get() = box.lonSpan * DEGREE_IN_RADIANS * lonScale
 
-    /** Latitude span in degrees. */
-    public val spanY: Double get() = box.latSpan
+    /** Latitude span in Mercator y (radians) — what the map image itself spans vertically. */
+    public val spanY: Double get() = mercatorMaxY - mercatorMinY
 
     /** Projects a fix into the unit square the card draws. */
     public fun project(lat: Double, lon: Double): RoutePoint = RoutePoint(
-        x = (offsetX + (lon - box.minLon) * lonScale * scale).toFloat(),
-        y = (offsetY + (box.maxLat - lat) * scale).toFloat(),
+        x = (offsetX + (lon - box.minLon) * DEGREE_IN_RADIANS * lonScale * scale).toFloat(),
+        y = (offsetY + (mercatorMaxY - mercatorY(lat)) * scale).toFloat(),
     )
 
     /**
@@ -78,11 +104,14 @@ public class RouteProjection internal constructor(
      * puts every fix exactly where [project] draws it.
      */
     public fun backdropBox(): GeoBox {
-        val lonPad = offsetX / (lonScale * scale)
+        val lonPad = offsetX / (lonScale * DEGREE_IN_RADIANS * scale)
+        // The padding is a Mercator distance, so it converts back to a latitude through the
+        // projection's own inverse rather than by degrees.
         val latPad = offsetY / scale
+        val limitY = mercatorY(MERCATOR_MAX_LAT)
         return GeoBox(
-            minLat = (box.minLat - latPad).coerceAtLeast(-MERCATOR_MAX_LAT),
-            maxLat = (box.maxLat + latPad).coerceAtMost(MERCATOR_MAX_LAT),
+            minLat = mercatorLatitude((mercatorMinY - latPad).coerceAtLeast(-limitY)),
+            maxLat = mercatorLatitude((mercatorMaxY + latPad).coerceAtMost(limitY)),
             minLon = box.minLon - lonPad,
             maxLon = box.maxLon + lonPad,
         )
@@ -154,8 +183,10 @@ public fun routeProjection(
 
     val meanLatRad = ((minLat + maxLat) / 2.0) * PI / 180.0
     val lonScale = cos(meanLatRad).coerceAtLeast(MIN_COS_LAT)
-    val spanX = lonSpan * lonScale
-    val spanY = latSpan
+    val mercatorMinY = mercatorY(minLat)
+    val mercatorMaxY = mercatorY(maxLat)
+    val spanX = lonSpan * DEGREE_IN_RADIANS * lonScale
+    val spanY = mercatorMaxY - mercatorMinY
     val maxSpan = maxOf(spanX, spanY)
     if (!maxSpan.isFinite() || maxSpan <= DEGENERATE_SPAN_EPSILON) return null
 
@@ -169,6 +200,8 @@ public fun routeProjection(
         scale = scale,
         offsetX = (1.0 - spanX * scale) / 2.0,
         offsetY = (1.0 - spanY * scale) / 2.0,
+        mercatorMinY = mercatorMinY,
+        mercatorMaxY = mercatorMaxY,
         isDegenerate = degenerate,
     )
 }

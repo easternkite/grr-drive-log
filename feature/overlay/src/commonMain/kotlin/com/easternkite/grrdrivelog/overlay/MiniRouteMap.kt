@@ -265,8 +265,14 @@ private fun DrawScope.drawPoiMarker(
     }
 }
 
-/** Marker height as a share of the card's short side: ~28 dp on a 200 dp card. */
-private const val POI_MARKER_HEIGHT_FRACTION: Float = 0.14f
+/**
+ * Marker height as a share of the card's short side: ~22 dp on a 200 dp card.
+ *
+ * It has to fit inside [DEFAULT_ROUTE_INSET] (6 % per side), because the marker is centred on the
+ * fix: at the route's last point the car's nose would otherwise be clipped by the card's edge. Half
+ * of 11 % is under the 6 % inset with a pixel to spare.
+ */
+internal const val POI_MARKER_HEIGHT_FRACTION: Float = 0.11f
 
 internal val samplePreviewRoute: List<DriveSample> = listOf(
     DriveSample(offsetMillis = 0L, lat = 37.5150, lon = 126.9150, speedKph = 24.0),

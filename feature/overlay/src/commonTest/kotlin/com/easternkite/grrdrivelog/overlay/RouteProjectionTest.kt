@@ -43,13 +43,16 @@ class RouteProjectionTest {
         assertEquals(3, points.size)
         points.forEach { assertClose(0.5f, it.x) }
         assertClose(1f - inset, points[0].y)
-        assertClose(0.5f, points[1].y)
+        // Mercator puts the 37.5 midpoint a hair above the centre of a 37..38 span.
+        assertClose(0.5015f, points[1].y, tolerance = 1e-3f)
         assertClose(inset, points[2].y)
     }
 
     @Test
-    fun latitudeScalingPreservesMetricAspectRatio() {
-        // At 60 degrees north, cos(60 deg) == 0.5, so 2 deg of longitude equals 1 deg of latitude.
+    fun latitudeIsPlacedByMercatorSoTheCardMatchesTheMap() {
+        // At 60 degrees north, 2 deg of longitude is one "equatorial degree" wide while 1 deg of
+        // latitude spans two in Mercator — the stretch a Web Mercator basemap draws, so the track
+        // and the roads under it agree.
         val inset = 0.10f
         val samples = listOf(
             sample(0L, 59.5, 10.0),
@@ -59,8 +62,9 @@ class RouteProjectionTest {
         assertEquals(2, points.size)
         val spanX = points[1].x - points[0].x
         val spanY = points[0].y - points[1].y
-        assertClose(1f - 2f * inset, spanX, tolerance = 1e-3f)
         assertClose(1f - 2f * inset, spanY, tolerance = 1e-3f)
+        // spanX / spanY == cos(60) / (Mercator span of one degree at 60 N) == 0.5
+        assertClose((1f - 2f * inset) * 0.5f, spanX, tolerance = 1e-3f)
     }
 
     @Test
@@ -173,6 +177,16 @@ class RouteProjectionTest {
     }
 
     @Test
+    fun thePoiMarkerFitsInsideTheRouteInset() {
+        // The marker is centred on the fix, so half of it has to fit in the inset the route leaves
+        // at its endpoints — otherwise the car's nose is clipped at the end of a northbound drive.
+        assertTrue(
+            POI_MARKER_HEIGHT_FRACTION / 2f < DEFAULT_ROUTE_INSET,
+            "marker ${POI_MARKER_HEIGHT_FRACTION} does not fit the ${DEFAULT_ROUTE_INSET} inset",
+        )
+    }
+
+    @Test
     fun ringLabelsFollowTheRange() {
         assertEquals("1.0", ringLabelText(1.0))
         assertEquals("0.5", ringLabelText(0.5))
@@ -184,10 +198,11 @@ class RouteProjectionTest {
     private fun normalizeProjection(samples: List<DriveSample>): RouteProjection =
         requireNotNull(routeProjection(samples))
 
-    /** Where the backdrop image of [box] puts a fix, in unit coordinates. */
+    /** Where the backdrop image of [box] puts a fix, in unit coordinates (Mercator, like the image). */
     private fun imagePosition(lat: Double, lon: Double, box: GeoBox): RoutePoint = RoutePoint(
         x = ((lon - box.minLon) / box.lonSpan).toFloat(),
-        y = ((box.maxLat - lat) / box.latSpan).toFloat(),
+        y = ((mercatorY(box.maxLat) - mercatorY(lat)) / (mercatorY(box.maxLat) - mercatorY(box.minLat)))
+            .toFloat(),
     )
 
     private fun assertClose(expected: Float, actual: Float, tolerance: Float = 1e-4f) {

@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.overlay.render
 
 import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.overlay.GeoBox
+import com.easternkite.grrdrivelog.overlay.mercatorY
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -96,8 +97,9 @@ class MapBackdropLoaderTest {
     }
 
     @Test
-    fun identicalSmallPlaceholderTilesAreRejected() {
-        val watermark = solidPng(512, Color(20, 20, 20))
+    fun theProviderWatermarkIsRejectedAndNeverCached() {
+        // CARTO answers a key-less request with one 256×256 panel reading "API KEY REQUIRED".
+        val watermark = solidPng(256, Color(38, 38, 38))
         val logs = mutableListOf<String>()
         val loader = CartoMapBackdropLoader(
             config = config(),
@@ -106,7 +108,7 @@ class MapBackdropLoaderTest {
         )
 
         assertNull(loader.prepare(route(), 200, 204))
-        assertTrue(logs.any { it.contains("placeholder") }, "logs: $logs")
+        assertTrue(logs.any { it.contains("unavailable") }, "logs: $logs")
 
         // A provider placeholder must never reach the tile cache, where it would poison a later run
         // that does carry a working key.
@@ -114,7 +116,7 @@ class MapBackdropLoaderTest {
     }
 
     @Test
-    fun placeholdersAreRejectedInAMixedCachedAndFetchedTileSet() {
+    fun aWatermarkInAMixedCachedAndFetchedSetIsRejected() {
         // First run: every tile is real and distinct, so all of them reach the tile cache.
         var color = 0
         val seed = CartoMapBackdropLoader(
@@ -126,10 +128,9 @@ class MapBackdropLoaderTest {
         val cachedTiles = tileFiles()
         assertTrue(cachedTiles.size >= 4, "expected a multi-tile route, got $cachedTiles")
 
-        // A later render drops two cached tiles and the provider answers those with its watermark;
-        // the set is no longer all-identical, so the old check would have passed it.
+        // A later render drops two cached tiles and the provider answers those with its watermark.
         cachedTiles.take(2).forEach { Files.delete(it) }
-        val watermark = solidPng(512, Color(240, 240, 240))
+        val watermark = solidPng(256, Color(38, 38, 38))
         val logs = mutableListOf<String>()
         val loader = CartoMapBackdropLoader(
             config = config(),
@@ -140,11 +141,23 @@ class MapBackdropLoaderTest {
         // A different card size keeps the same tiles but asks for a new composite, so the run goes
         // through the tile path instead of the seed's cached image.
         assertNull(loader.prepare(route(), 200, 206))
-        assertTrue(logs.any { it.contains("placeholder") }, "logs: $logs")
+        assertTrue(logs.any { it.contains("unavailable") }, "logs: $logs")
         // The watermark never became a cache entry, and the real cached tiles stay usable.
         assertEquals(cachedTiles.size - 2, tileFiles().size)
         assertTrue(tileFiles().none { Files.readAllBytes(it).contentEquals(watermark) })
         assertEquals(1, compositeFiles().size, "a rejected preparation must not cache a composite")
+    }
+
+    @Test
+    fun twoIdenticalValidTilesDoNotCostTheRouteItsMap() {
+        // Plain water renders to the same bytes for two neighbouring tiles; that is not a watermark.
+        val loader = CartoMapBackdropLoader(
+            config = config(),
+            fetcher = { solidPng(512, Color(11, 22, 38)) },
+            logger = {},
+        )
+
+        assertNotNull(loader.prepare(route(), 200, 204))
     }
 
     @Test
@@ -183,10 +196,12 @@ class MapBackdropLoaderTest {
 
     @Test
     fun automaticZoomDropsALevelBeforeTheGridFallback() {
-        // z14 fits the card in 9 tiles; the default supersample would ask for z15, which needs 25.
+        // A 1200 px card (4× the route card) makes the fit zoom and its supersampled step straddle
+        // the tile budget: the fit needs 9 tiles, one step up needs 30.
         val box = routeBox(wideRoute())
-        assertEquals(9, tileRange(box, 14)?.count)
-        assertNull(tileRange(box, 15))
+        val fit = fitZoom(box, 1200)
+        assertEquals(9, tileRange(box, fit)?.count, "fit zoom $fit")
+        assertNull(tileRange(box, fit + 1))
 
         val logs = mutableListOf<String>()
         var color = 0
@@ -196,8 +211,8 @@ class MapBackdropLoaderTest {
             fetcher = { color += 1; solidPng(512, Color(70 + color, 90, 110)) },
             logger = { logs += it },
         )
-        val loaded = assertNotNull(loader.prepare(wideRoute(), 320, 320))
-        assertEquals(14, loaded.zoom, "auto zoom should have stepped down to z14, logs: $logs")
+        val loaded = assertNotNull(loader.prepare(wideRoute(), 1200, 1200))
+        assertEquals(fit, loaded.zoom, "auto zoom should have stepped down to z$fit, logs: $logs")
         assertTrue(loaded.tileCount <= MAX_TILES, "tiles=${loaded.tileCount}")
     }
 
@@ -209,8 +224,7 @@ class MapBackdropLoaderTest {
             fetcher = { solidPng(512, Color(70, 90, 110)) },
             logger = { logs += it },
         )
-        // (An all-identical fetch would be rejected as a placeholder; this path never fetches.)
-
+        assertNull(tileRange(routeBox(wideRoute()), 15))
         assertNull(loader.prepare(wideRoute(), 320, 320))
         assertTrue(logs.any { it.contains("grid fallback") }, "logs: $logs")
     }
@@ -315,12 +329,13 @@ class MapBackdropLoaderTest {
         assertTrue(box.minLat <= routeBox.minLat)
         assertTrue(box.maxLat >= routeBox.maxLat)
         // The box is what the card stretches over the whole image, so both axes fill the card and
-        // the metres per axis are equal.
+        // their Mercator spans are equal (the image is Web Mercator).
         val meanLat = (box.minLat + box.maxLat) / 2.0 * Math.PI / 180.0
+        val mercatorSpan = mercatorY(box.maxLat) - mercatorY(box.minLat)
         assertEquals(
-            box.latSpan,
-            box.lonSpan * kotlin.math.cos(meanLat),
-            absoluteTolerance = box.latSpan * 0.001,
+            mercatorSpan,
+            box.lonSpan * Math.PI / 180.0 * kotlin.math.cos(meanLat),
+            absoluteTolerance = mercatorSpan * 0.001,
         )
 
         val zoom = fitZoom(box, cardPx = 204)
