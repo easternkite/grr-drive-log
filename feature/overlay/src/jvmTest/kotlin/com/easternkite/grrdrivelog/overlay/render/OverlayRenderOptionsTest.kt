@@ -221,6 +221,40 @@ class OverlayRenderOptionsTest {
     }
 
     @Test
+    fun theRouteCardCameraDefaultsToFollowAndCanBeFittedOrWidened() {
+        val defaults = parseOverlayRenderOptions(
+            arrayOf("--session", "drive.json", "--preview-png", "frame.png"),
+        )
+        assertEquals(RouteCardCamera.Follow, defaults.mapCamera)
+        assertEquals(400.0, defaults.mapViewMeters)
+
+        val fitted = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--preview-png", "frame.png",
+                "--map-backdrop", "mapbox",
+                "--map-camera", "fit",
+                "--map-view", "650",
+            ),
+            environment = emptyMap(),
+        )
+        assertEquals(RouteCardCamera.Fit, fitted.mapCamera)
+        assertEquals(650.0, fitted.mapViewMeters)
+
+        val error = assertFailsWith<IllegalArgumentException> {
+            parseOverlayRenderOptions(
+                arrayOf(
+                    "--session", "drive.json",
+                    "--preview-png", "frame.png",
+                    "--map-view", "5",
+                ),
+                environment = emptyMap(),
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("--map-view"))
+    }
+
+    @Test
     fun mapImageImpliesTheFileBackdropAndNeedsAFile() {
         val options = parseOverlayRenderOptions(
             arrayOf(

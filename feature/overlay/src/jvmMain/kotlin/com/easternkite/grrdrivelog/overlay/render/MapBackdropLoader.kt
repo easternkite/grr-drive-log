@@ -419,7 +419,7 @@ private fun compositeCacheFile(
 }
 
 /** Provider, style and a short key fingerprint, so switching either never reuses another's images. */
-private fun keySegment(config: MapBackdropConfig): String {
+internal fun keySegment(config: MapBackdropConfig): String {
     val key = config.apiKey.orEmpty()
     val fingerprint = if (key.isBlank()) "nokey" else Integer.toHexString(key.hashCode())
     val style = config.resolvedStyle.replace('/', '_').replace('\\', '_')
@@ -440,7 +440,7 @@ private fun readComposite(target: Path, widthPx: Int, heightPx: Int): ByteArray?
 }
 
 /** Writes through a temporary file and an atomic move, so a partial file is never a cache entry. */
-private fun writeCache(target: Path, bytes: ByteArray) {
+internal fun writeCache(target: Path, bytes: ByteArray) {
     runCatching {
         Files.createDirectories(target.parent)
         val temp = Files.createTempFile(target.parent, target.fileName.toString(), ".part")

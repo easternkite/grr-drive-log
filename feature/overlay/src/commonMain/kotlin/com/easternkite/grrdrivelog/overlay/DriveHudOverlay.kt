@@ -50,8 +50,10 @@ public enum class OverlayHudLayout {
  * over camera or map surfaces.
  *
  * [gForceTrail] and [peakGForce] feed the friction circle's fading trail and session peak;
- * [mapBackdrop] is a prepared map image drawn under the route; [mapCredit] is the attribution line
- * the map provider's licence requires.
+ * [mapBackdrop] is a prepared whole-route image drawn under the track, [mapTiles] a per-frame
+ * follow-camera tile source (the video HUD's default: the tile under the car is cropped to the card
+ * and only the road ahead is drawn), [mapViewMeters] the ground width that card shows, and
+ * [mapCredit] is the attribution line the map provider's licence requires.
  *
  * [showBrand] draws the `GRR DRIVE LOG` wordmark and its elapsed/distance line in the legacy
  * [OverlayHudLayout.Corner] and [OverlayHudLayout.BottomStrip] layouts only. The
@@ -70,6 +72,8 @@ public fun DriveHudOverlay(
     peakGForce: GForcePoint? = null,
     mapBackdrop: ImageBitmap? = null,
     mapCredit: String? = null,
+    mapTiles: MapTileSource? = null,
+    mapViewMeters: Double = FollowMapDefaults.VIEW_WIDTH_METERS,
 ) {
     when (layout) {
         OverlayHudLayout.Pods -> PodsHudOverlay(
@@ -80,6 +84,8 @@ public fun DriveHudOverlay(
             peakGForce = peakGForce,
             mapBackdrop = mapBackdrop,
             mapCredit = mapCredit,
+            mapTiles = mapTiles,
+            mapViewMeters = mapViewMeters,
         )
 
         OverlayHudLayout.Corner, OverlayHudLayout.BottomStrip -> ClusteredHudOverlay(
@@ -92,6 +98,8 @@ public fun DriveHudOverlay(
             peakGForce = peakGForce,
             mapBackdrop = mapBackdrop,
             mapCredit = mapCredit,
+            mapTiles = mapTiles,
+            mapViewMeters = mapViewMeters,
         )
     }
 }
@@ -109,6 +117,8 @@ private fun ClusteredHudOverlay(
     peakGForce: GForcePoint?,
     mapBackdrop: ImageBitmap?,
     mapCredit: String?,
+    mapTiles: MapTileSource?,
+    mapViewMeters: Double,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
@@ -154,6 +164,9 @@ private fun ClusteredHudOverlay(
                 background = mapBackdrop,
                 headingDegrees = frame.headingDegrees?.toFloat(),
                 credit = mapCredit,
+                fix = frame.routeFix(),
+                mapTiles = mapTiles,
+                viewWidthMeters = mapViewMeters,
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
         } else {
@@ -177,6 +190,9 @@ private fun ClusteredHudOverlay(
                     background = mapBackdrop,
                     headingDegrees = frame.headingDegrees?.toFloat(),
                     credit = mapCredit,
+                    fix = frame.routeFix(),
+                    mapTiles = mapTiles,
+                    viewWidthMeters = mapViewMeters,
                 )
             }
         }
@@ -293,6 +309,8 @@ private fun PodsHudOverlay(
     peakGForce: GForcePoint?,
     mapBackdrop: ImageBitmap?,
     mapCredit: String?,
+    mapTiles: MapTileSource?,
+    mapViewMeters: Double,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
@@ -397,6 +415,9 @@ private fun PodsHudOverlay(
                 height = OverlayHudDefaults.RouteCardHeight,
                 background = mapBackdrop,
                 credit = mapCredit,
+                fix = frame.routeFix(),
+                mapTiles = mapTiles,
+                viewWidthMeters = mapViewMeters,
                 modifier = Modifier.offset(
                     x = HudPodsGeometry.RouteCard.left - HudPodsGeometry.RightPod.left,
                     y = HudPodsGeometry.RouteCard.top - HudPodsGeometry.RightPod.top,
@@ -405,6 +426,10 @@ private fun PodsHudOverlay(
         }
     }
 }
+
+/** The frame's position in the route card's follow-camera frame, or `null` for an empty log. */
+private fun InterpolatedTelemetryFrame.routeFix(): RouteFix? =
+    if (index >= 0 && lat.isFinite() && lon.isFinite()) RouteFix(lat = lat, lon = lon, index = index) else null
 
 private val samplePreviewFrame: InterpolatedTelemetryFrame = InterpolatedTelemetryFrame(
     tMs = 15_000L,

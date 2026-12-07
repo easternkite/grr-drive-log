@@ -1,11 +1,25 @@
 package com.easternkite.grrdrivelog.overlay.render
 
+import com.easternkite.grrdrivelog.overlay.FollowMapDefaults
 import com.easternkite.grrdrivelog.overlay.OverlayHudLayout
 import java.nio.file.Path
 import kotlin.math.roundToLong
 
 private const val MIN_FPS: Int = 1
 private const val MAX_FPS: Int = 240
+private const val MIN_MAP_VIEW_METERS: Double = 50.0
+private const val MAX_MAP_VIEW_METERS: Double = 5_000.0
+
+/**
+ * How the route card frames the drive.
+ */
+public enum class RouteCardCamera {
+    /** High-zoom chase camera: cached tiles, the car centred, only the road ahead drawn. */
+    Follow,
+
+    /** One image of the whole route fitted into the card (the pre-follow-camera card). */
+    Fit,
+}
 
 /**
  * Parsed command-line options for the headless JVM HUD overlay renderer.
@@ -33,6 +47,8 @@ public data class OverlayRenderOptions(
     public val mapZoom: Int? = null,
     public val mapCacheDirectory: Path = MapBackdropConfig.defaultCacheDirectory(),
     public val mapSupersample: Int = 2,
+    public val mapCamera: RouteCardCamera = RouteCardCamera.Follow,
+    public val mapViewMeters: Double = FollowMapDefaults.VIEW_WIDTH_METERS,
 ) {
     /** Attribution line the map licence requires; `null` when there is no backdrop. */
     public val mapCredit: String?
@@ -75,6 +91,10 @@ Options:
   --map-zoom <auto|int>         Tile zoom, or auto to fit the route box (default: auto)
   --map-cache <dir>             Tile/composite cache (default: ~/Library/Caches/GRR/hud-map)
   --map-supersample <1|2>       Extra zoom levels beyond the fit zoom (default: 2)
+  --map-camera follow|fit       follow (default): a high-zoom chase camera that tracks the car on
+                                cached Mapbox tiles and draws only the road ahead;
+                                fit: one image of the whole route fitted into the card
+  --map-view <metres>           Ground width the follow camera shows across the card (default: 400)
   --verify-pixels               Run headless RGBA/alpha pixel-format self-check and exit
   --help                        Print this usage text and exit 0
 
@@ -114,6 +134,8 @@ public fun parseOverlayRenderOptions(
     var mapZoom: Int? = null
     var mapCacheDirectory = MapBackdropConfig.defaultCacheDirectory()
     var mapSupersample = 2
+    var mapCamera = RouteCardCamera.Follow
+    var mapViewMeters = FollowMapDefaults.VIEW_WIDTH_METERS
 
     var index = 0
     while (index < args.size) {
@@ -215,6 +237,25 @@ public fun parseOverlayRenderOptions(
                 if (parsed !in 1..2) badArg("--map-supersample must be 1 or 2, got $parsed")
                 mapSupersample = parsed
             }
+            "--map-camera" -> {
+                val raw = nextValue()
+                mapCamera = when (raw) {
+                    "follow", "chase" -> RouteCardCamera.Follow
+                    "fit", "route" -> RouteCardCamera.Fit
+                    else -> badArg("Unknown --map-camera value '$raw' (expected follow or fit)")
+                }
+            }
+            "--map-view" -> {
+                val raw = nextValue()
+                val parsed = raw.toDoubleOrNull()
+                if (parsed == null || !parsed.isFinite() || parsed !in MIN_MAP_VIEW_METERS..MAX_MAP_VIEW_METERS) {
+                    badArg(
+                        "--map-view must be ${MIN_MAP_VIEW_METERS.toInt()}..${MAX_MAP_VIEW_METERS.toInt()} " +
+                            "metres, got '$raw'",
+                    )
+                }
+                mapViewMeters = parsed
+            }
             "--ffmpeg" -> {
                 val raw = nextValue()
                 if (raw.isBlank()) badArg("--ffmpeg must not be blank")
@@ -263,6 +304,8 @@ public fun parseOverlayRenderOptions(
         mapZoom = mapZoom,
         mapCacheDirectory = mapCacheDirectory,
         mapSupersample = mapSupersample,
+        mapCamera = mapCamera,
+        mapViewMeters = mapViewMeters,
     )
 }
 

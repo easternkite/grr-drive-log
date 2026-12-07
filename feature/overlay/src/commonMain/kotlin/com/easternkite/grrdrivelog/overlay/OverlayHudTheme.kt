@@ -46,6 +46,8 @@ public data class OverlayHudColors(
     public val brake: Color,
     /** Untravelled route line (`DESIGN.md` `on-surface-variant` dimmed). */
     public val routeDim: Color,
+    /** Road still ahead of the car on the chase camera — bright cyan, the HUD's one guiding line. */
+    public val routeAhead: Color,
     /** Mini-map reference grid (`DESIGN.md` `outline` subtle). */
     public val grid: Color,
     /** Gauge tracks and pedal bar tracks (`DESIGN.md` `outline`). */
@@ -143,8 +145,11 @@ public object OverlayHudDefaults {
             acceleratorHigh = Color(0xFF22C55E),
             // DESIGN.md `error`: brake bar fill and tachometer redline zone.
             brake = Color(0xFFEF4444),
-            // DESIGN.md `on-surface-variant` (dimmed): untravelled route path.
+            // DESIGN.md `on-surface-variant` (dimmed): untravelled route path on the inset card.
             routeDim = Color(0x42F4F5F7),
+            // The chase camera's remaining road: the launcher's gauge cyan, bright enough to lead
+            // the eye on dark-v11 without outshining the readouts.
+            routeAhead = Color(0xFF22E1FF),
             // DESIGN.md `outline` (subtle): 3x3 reference grid on the mini route map.
             grid = Color(0x14FFFFFF),
             // DESIGN.md `outline`: gauge rim, tachometer track and pedal bar tracks.

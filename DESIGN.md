@@ -367,7 +367,8 @@ reads only tokens, exactly as the screens do.
 | `acceleratorLow` | `#38BDF8` | `primary` | accelerator bar gradient, bottom |
 | `acceleratorHigh` | `#22C55E` | `success` | accelerator bar gradient, top; route start dot |
 | `brake` | `#EF4444` | `error` | brake bar, tachometer redline zone |
-| `routeDim` | `#42F4F5F7` | `on-surface-variant` at 26% | untravelled route |
+| `routeDim` | `#42F4F5F7` | `on-surface-variant` at 26% | untravelled route on the fitted inset card |
+| `routeAhead` | `#22E1FF` | `primary` (bright cyan) | road still ahead of the car on the chase camera |
 | `grid` | `#14FFFFFF` | `outline` | mini-map reference grid |
 | `tube` | `#24FFFFFF` | `outline` | arc track, wheel rim, pedal-bar tracks |
 
@@ -392,11 +393,17 @@ no Pretendard travels with a headless render, and every numeric role sets `fontF
   angle, clamped to ±540°, with a fixed 12 o'clock index outside the rotating rim and an `accent`
   marker on it. The degree readout (`+124°`) sits under the wheel with `STEER` beneath it. A missing
   angle rests the wheel at 0° in track colours.
-- **`MiniRouteMap`** — a `surface` card with a `surfaceStroke` edge and a faint `grid`: the whole
-  route in `routeDim`, the travelled part in `accent` with a translucent halo, a `success` start dot
-  and the current-position dot (accent halo, `text` core) at the travelled end. Route points are
-  fitted into the card by `normalizeRoute`, which keeps the shape (longitude scaled by
-  `cos(meanLatitude)`) and north up.
+- **`MiniRouteMap`** — a `surface` card with a `surfaceStroke` edge. Two modes:
+  - **Chase camera (default in the video HUD)**: the high-zoom Mapbox tile under the car is cropped
+    to the card, the car sits dead centre at 34 % of the card's short side, and only the road still
+    ahead is drawn in `routeAhead` over a `surface` casing — the travelled road, the whole-route tail
+    and the start dot are erased, not dimmed. The card is always north up; only the car image turns
+    with the bearing.
+  - **Fitted inset** (no tile source: `--map-backdrop none`, `file`, `carto`, or `--map-camera fit`):
+    the whole route in `routeDim`, the travelled part in `accent` with a translucent halo, a `success`
+    start dot and the marker at 11 % of the card at the travelled end, on the `grid` when no backdrop
+    image exists. Route points are fitted by `normalizeRoute`, which keeps the shape (Mercator, north
+    up).
 - **`DriveHudOverlay`** — composes all four on a transparent root. `Corner` puts the speed cluster
   bottom-left, the pedals and wheel beside it and the map bottom-right, with a `GRR DRIVE LOG`
   wordmark and elapsed time top-left; `BottomStrip` lays brand, arc, pedals, wheel and map in one

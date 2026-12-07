@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -33,15 +34,22 @@ import com.easternkite.grrdrivelog.core.DriveSample
 import kotlin.math.roundToInt
 
 /**
- * Compact north-up route card showing the full drive track, the travelled portion up to
- * [progress] (`0f..1f`), a start dot, and the live position marker — the top-down Grandeur IG
- * ([poiMarkerImage]) turned to the fix's bearing, or a plain dot when the image is unavailable.
+ * Compact north-up route card.
  *
- * When [background] is supplied it is drawn under the track as the map backdrop; the image is
- * expected to cover exactly the route bounding box plus the same [RoutePoint] inset, which is what
- * `:feature:overlay`'s map loader produces. Without a backdrop the card keeps its 3×3 reference grid
- * so a missing key, an offline run or a failed tile fetch degrades to the previous look instead of
- * an empty card. [credit] prints the required map attribution, [showNorth] the north-up tick.
+ * In its follow mode (a [fix] and a [mapTiles] source) the card is a high-zoom chase camera: the
+ * basemap tile under the car is cropped to the card, the car sits dead centre, and only the road
+ * still ahead of it is drawn — in bright cyan. The travelled road is erased rather than dimmed, and
+ * only the car turns as the heading changes; the map itself always stays north up. That is the mode
+ * the video HUD uses, because street and district names need a scale a whole-drive inset map cannot
+ * reach.
+ *
+ * Without a tile source it keeps the older whole-route inset: the full track in `routeDim`, the
+ * travelled part up to [progress] in `accent`, a start dot, and the live marker at the tip. A
+ * missing key, an offline run or a failed tile fetch therefore degrades to a readable card instead
+ * of an empty one. [credit] prints the map attribution and [showNorth] the north-up tick.
+ *
+ * [background] is a prepared whole-route backdrop image, drawn under the track; in follow mode the
+ * tiles replace it.
  */
 @Composable
 public fun MiniRouteMap(
@@ -55,13 +63,24 @@ public fun MiniRouteMap(
     credit: String? = null,
     showNorth: Boolean = true,
     headingDegrees: Float? = null,
+    fix: RouteFix? = null,
+    mapTiles: MapTileSource? = null,
+    viewWidthMeters: Double = FollowMapDefaults.VIEW_WIDTH_METERS,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
     val cardShape = theme.shapes.large
     val normalized = remember(samples) { normalizeRoute(samples) }
     val marker = remember { poiMarkerImage() }
-    val heading = headingDegrees ?: remember(samples, progress) { routeHeadingDegrees(samples, progress) }
+    val follow = fix != null && mapTiles != null
+    val heading = headingDegrees ?: remember(samples, progress, fix) {
+        val at = if (fix != null && samples.size > 1) {
+            fix.index.coerceIn(0, samples.lastIndex).toFloat() / samples.lastIndex
+        } else {
+            progress
+        }
+        routeHeadingDegrees(samples, at)
+    }
 
     Box(
         modifier = modifier
@@ -71,19 +90,32 @@ public fun MiniRouteMap(
             .border(OverlayHudDefaults.SurfaceStrokeWidth, colors.surfaceStroke, cardShape),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (background != null) {
-                drawMapBackdrop(background)
-                // A faint scrim keeps the route line readable over bright map labels.
-                drawRect(color = colors.surface.copy(alpha = 0.22f))
+            if (follow) {
+                drawFollowRouteMap(
+                    samples = samples,
+                    fix = fix,
+                    tileAt = mapTiles!!,
+                    viewWidthMeters = viewWidthMeters,
+                    colors = colors,
+                    marker = marker,
+                    headingDegrees = heading,
+                )
+            } else {
+                if (background != null) {
+                    drawMapBackdrop(background)
+                    // A faint scrim keeps the route line readable over bright map labels.
+                    drawRect(color = colors.surface.copy(alpha = 0.22f))
+                }
+                drawMiniRouteMap(
+                    points = normalized,
+                    progress = progress,
+                    showGrid = showGrid && background == null,
+                    colors = colors,
+                    marker = marker,
+                    headingDegrees = heading,
+                    markerHeightFraction = POI_MARKER_HEIGHT_FRACTION,
+                )
             }
-            drawMiniRouteMap(
-                points = normalized,
-                progress = progress,
-                showGrid = showGrid && background == null,
-                colors = colors,
-                marker = marker,
-                headingDegrees = heading,
-            )
         }
 
         if (showNorth) {
@@ -119,6 +151,110 @@ private fun DrawScope.drawMapBackdrop(image: ImageBitmap) {
     )
 }
 
+/**
+ * Draws one basemap tile of [tile]'s geographic box into the card's [view] box, cropped by the card
+ * clip. The tile keeps its Mercator projection, so the roads under the cyan track are exactly the
+ * roads the projection puts the track on; a tile that does not reach the card edge (a corner of the
+ * prepared set) leaves the card fill showing instead of stretching.
+ */
+private fun DrawScope.drawMapTile(tile: MapTileImage, view: GeoBox) {
+    if (size.width <= 0f || size.height <= 0f) return
+    val lonSpan = view.lonSpan
+    val viewTop = mercatorY(view.maxLat)
+    val viewSpan = viewTop - mercatorY(view.minLat)
+    if (lonSpan <= 0.0 || viewSpan <= 0.0) return
+    val left = ((tile.box.minLon - view.minLon) / lonSpan * size.width).toFloat()
+    val right = ((tile.box.maxLon - view.minLon) / lonSpan * size.width).toFloat()
+    val top = ((viewTop - mercatorY(tile.box.maxLat)) / viewSpan * size.height).toFloat()
+    val bottom = ((viewTop - mercatorY(tile.box.minLat)) / viewSpan * size.height).toFloat()
+    val width = (right - left).roundToInt()
+    val height = (bottom - top).roundToInt()
+    if (width <= 0 || height <= 0) return
+    drawImage(
+        image = tile.image,
+        srcOffset = IntOffset.Zero,
+        srcSize = IntSize(tile.image.width, tile.image.height),
+        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+        dstSize = IntSize(width, height),
+    )
+}
+
+/**
+ * The chase-camera card: the basemap under the car, the road ahead in `routeAhead`, and the car
+ * image at the centre turned to its heading. Nothing behind the car is drawn.
+ */
+private fun DrawScope.drawFollowRouteMap(
+    samples: List<DriveSample>,
+    fix: RouteFix,
+    tileAt: MapTileSource,
+    viewWidthMeters: Double,
+    colors: OverlayHudColors,
+    marker: ImageBitmap?,
+    headingDegrees: Float?,
+) {
+    if (size.width <= 0f || size.height <= 0f) return
+    val view = followViewBox(
+        centerLat = fix.lat,
+        centerLon = fix.lon,
+        widthMeters = viewWidthMeters,
+        aspect = size.width.toDouble() / size.height.toDouble(),
+    )
+    val tile = tileAt.tileAt(view)
+
+    clipRect {
+        if (tile != null) {
+            drawMapTile(tile, view)
+        }
+
+        val ahead = remainingRoute(samples, fix.index)
+        val center = Offset(size.width / 2f, size.height / 2f)
+        // The path starts at the car itself (the fix can sit between two samples) and then follows
+        // every sample still ahead, so the cyan line leaves the car instead of a stale fix point.
+        val points = ArrayList<Offset>(ahead.size)
+        points += center
+        for (index in 1 until ahead.size) {
+            val sample = ahead[index]
+            val point = projectIntoBox(view, sample.lat, sample.lon)
+            points += Offset(point.x * size.width, point.y * size.height)
+        }
+        val routeStroke = (size.minDimension * 0.022f).coerceAtLeast(2f)
+
+        if (points.size > 1) {
+            val path = Path().apply {
+                points.forEachIndexed { index, point ->
+                    if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+                }
+            }
+            // Dark casing first, so the bright line keeps its contrast on a light map block.
+            drawPath(
+                path = path,
+                color = colors.surface.copy(alpha = 0.55f),
+                style = Stroke(width = routeStroke * 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            drawPath(
+                path = path,
+                color = colors.routeAhead,
+                style = Stroke(width = routeStroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+
+        // The fix is the centre of the camera by construction.
+        if (marker != null) {
+            drawPoiMarker(
+                marker = marker,
+                center = center,
+                headingDegrees = headingDegrees,
+                colors = colors,
+                heightFraction = FOLLOW_POI_MARKER_HEIGHT_FRACTION,
+            )
+        } else {
+            drawCircle(color = colors.routeAhead.copy(alpha = 0.30f), radius = routeStroke * 2.8f, center = center)
+            drawCircle(color = colors.routeAhead, radius = routeStroke * 1.65f, center = center)
+            drawCircle(color = colors.text, radius = routeStroke * 0.85f, center = center)
+        }
+    }
+}
+
 private fun DrawScope.drawMiniRouteMap(
     points: List<RoutePoint>,
     progress: Float,
@@ -126,6 +262,7 @@ private fun DrawScope.drawMiniRouteMap(
     colors: OverlayHudColors,
     marker: ImageBitmap?,
     headingDegrees: Float?,
+    markerHeightFraction: Float,
 ) {
     if (size.width <= 0f || size.height <= 0f) return
 
@@ -205,7 +342,7 @@ private fun DrawScope.drawMiniRouteMap(
         )
 
         if (marker != null) {
-            drawPoiMarker(marker, currentOffset, headingDegrees, colors)
+            drawPoiMarker(marker, currentOffset, headingDegrees, colors, markerHeightFraction)
         } else {
             // Fallback position dot: translucent accent halo ring + accent ring + bright core.
             drawCircle(
@@ -230,7 +367,7 @@ private fun DrawScope.drawMiniRouteMap(
 /**
  * The live-position marker: the top-down car image, centred on [center] and turned clockwise by
  * [headingDegrees] (0 = north, so a north-up card needs no adjustment). The image already points up,
- * which is why the rotation can be passed straight to the canvas.
+ * which is why the rotation can be passed straight to the canvas — the map behind it never turns.
  *
  * A dark soft shadow under the car keeps a black body readable over the dark basemap and over the
  * accent-coloured travelled line.
@@ -240,9 +377,10 @@ private fun DrawScope.drawPoiMarker(
     center: Offset,
     headingDegrees: Float?,
     colors: OverlayHudColors,
+    heightFraction: Float,
 ) {
     if (size.width <= 0f || size.height <= 0f) return
-    val markerHeight = size.minDimension * POI_MARKER_HEIGHT_FRACTION
+    val markerHeight = size.minDimension * heightFraction
     val markerWidth = markerHeight * marker.width / marker.height
     val rotation = headingDegrees?.takeIf { it.isFinite() } ?: 0f
 
@@ -252,6 +390,19 @@ private fun DrawScope.drawPoiMarker(
         center = center,
     )
     rotate(degrees = rotation, pivot = center) {
+        // A cyan silhouette one step larger than the car: the body is black and the basemap is
+        // dark, so without it a large marker reads as a shadow blob instead of a vehicle.
+        drawImage(
+            image = marker,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(marker.width, marker.height),
+            dstOffset = IntOffset(
+                x = (center.x - markerWidth * 0.55f).roundToInt(),
+                y = (center.y - markerHeight * 0.55f).roundToInt(),
+            ),
+            dstSize = IntSize((markerWidth * 1.1f).roundToInt(), (markerHeight * 1.1f).roundToInt()),
+            colorFilter = ColorFilter.tint(colors.routeAhead.copy(alpha = 0.55f)),
+        )
         drawImage(
             image = marker,
             srcOffset = IntOffset.Zero,
@@ -273,6 +424,13 @@ private fun DrawScope.drawPoiMarker(
  * of 11 % is under the 6 % inset with a pixel to spare.
  */
 internal const val POI_MARKER_HEIGHT_FRACTION: Float = 0.11f
+
+/**
+ * Marker height on the chase camera: 34 % of the card's short side, about 68 dp on the 200 dp pod
+ * card. The car is centred there, so it can fill that much of the frame without touching an edge,
+ * and it reads as the vehicle exploring the map rather than as a dot on a line.
+ */
+internal const val FOLLOW_POI_MARKER_HEIGHT_FRACTION: Float = 0.34f
 
 internal val samplePreviewRoute: List<DriveSample> = listOf(
     DriveSample(offsetMillis = 0L, lat = 37.5150, lon = 126.9150, speedKph = 24.0),

@@ -14,6 +14,8 @@ import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.GForcePoint
 import com.easternkite.grrdrivelog.core.OverlayTimelineSampler
 import com.easternkite.grrdrivelog.overlay.DriveHudOverlay
+import com.easternkite.grrdrivelog.overlay.FollowMapDefaults
+import com.easternkite.grrdrivelog.overlay.MapTileSource
 import com.easternkite.grrdrivelog.overlay.OverlayHudLayout
 import com.easternkite.grrdrivelog.overlay.ProvideOverlayHudTheme
 import org.jetbrains.skia.ColorAlphaType
@@ -39,6 +41,8 @@ public class OverlayFrameRenderer(
     endMs: Long = Long.MAX_VALUE,
     private val mapBackdrop: ImageBitmap? = null,
     private val mapCredit: String? = null,
+    private val mapTiles: MapTileSource? = null,
+    private val mapViewMeters: Double = FollowMapDefaults.VIEW_WIDTH_METERS,
 ) : AutoCloseable {
     init {
         require(width > 0) { "width must be positive, got $width" }
@@ -73,6 +77,8 @@ public class OverlayFrameRenderer(
                 peakGForce = peakGForce,
                 mapBackdrop = mapBackdrop,
                 mapCredit = mapCredit,
+                mapTiles = mapTiles,
+                mapViewMeters = mapViewMeters,
             )
         }
     }

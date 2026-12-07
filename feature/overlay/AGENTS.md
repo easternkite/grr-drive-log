@@ -30,6 +30,9 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
 - `RoutePoint` and `normalizeRoute(samples, inset)` (`RouteProjection.kt`) — north-up,
   `cos(meanLatitude)`-scaled route projection into `[0, 1] x [0, 1]`.
+- `FollowMapDefaults`, `RouteFix`, `MapTileImage`, `MapTileSource`, `followViewBox`,
+  `projectIntoBox`, `remainingRoute` (`FollowCamera.kt`) — the chase camera: a north-up Mercator
+  view centred on the car, the road still ahead, and the tile lookup the card draws from.
 - `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `MiniRouteMap`, `GForceGauge`,
   `OverlayHudLayout`, and `DriveHudOverlay` — stateless Compose Canvas / `BasicText` gauges consuming
   `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
@@ -47,6 +50,9 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   a headless RGBA/alpha self-check.
 - `ProResPipeEncoder` (`jvmMain/.../overlay/render/ProResPipeEncoder.kt`) — raw-RGBA pipe into
   `ffmpeg` (`prores_ks`, profile `4444`, `yuva444p10le`).
+- `prepareFollowMapBackdrop`, `FollowMapBackdrop`, `cellOf`/`cellBox`, `maxFollowZoom`
+  (`jvmMain/.../overlay/render/FollowMapBackdrop.kt`) — fetches the chase camera's Mapbox static
+  tiles once per camera cell into the disk cache and decodes only the tile in view.
 - `main(args)` (`jvmMain/.../overlay/render/OverlayRenderMain.kt`) — headless CLI invoked through
   the `:feature:overlay:renderOverlay` Gradle task.
 

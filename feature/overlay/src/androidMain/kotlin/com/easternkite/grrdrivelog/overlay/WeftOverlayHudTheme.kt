@@ -22,6 +22,7 @@ public fun OverlayHudTheme.Companion.fromWeft(theme: WeftTheme): OverlayHudTheme
         acceleratorHigh = theme.colors.success,
         brake = theme.colors.error,
         routeDim = theme.colors.onSurfaceVariant,
+        routeAhead = theme.colors.primary,
         grid = theme.colors.outline,
         tube = theme.colors.outline,
     ),
