@@ -48,6 +48,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Publish Weft Gradle plugin to Maven Local
+        working-directory: weft
+        run: ./gradlew :weft-gradle-plugin:publishToMavenLocal
+
       - name: Build Debug APK
         working-directory: grr-drive-log
         run: ./gradlew :androidApp:assembleDebug
