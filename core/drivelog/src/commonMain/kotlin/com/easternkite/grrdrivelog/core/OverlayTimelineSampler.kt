@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.core
 
 import kotlin.math.pow
+import kotlin.math.roundToLong
 
 /** One interpolated picture of the car at a frame time. */
 public data class InterpolatedTelemetryFrame(
@@ -150,7 +151,12 @@ public class OverlayTimelineSampler(
         var smoothedLongitudinal: Double? = null
         val points = ArrayList<GForcePoint>(steps)
         for (step in 0 until steps) {
-            val frame = sampleAt(clamped - windowMs + stepMillis * step)
+            // Each timestamp is a fraction of the whole window, so the last point is exactly [clamped]
+            // (integer division of the step would stop a sample short) and a single point samples the
+            // clamped current time instead of the window start.
+            val fraction = if (steps == 1) 1.0 else step / (steps - 1).toDouble()
+            val timeMs = clamped - windowMs + (windowMs * fraction).roundToLong()
+            val frame = sampleAt(timeMs)
             val lateral = frame.lateralG?.takeIf { it.isFinite() }
             val longitudinal = frame.longitudinalG?.takeIf { it.isFinite() }
             if (lateral == null || longitudinal == null) {

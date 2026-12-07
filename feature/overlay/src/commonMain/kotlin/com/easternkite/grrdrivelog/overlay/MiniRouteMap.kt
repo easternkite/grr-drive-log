@@ -23,16 +23,19 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.easternkite.grrdrivelog.core.DriveSample
+import kotlin.math.roundToInt
 
 /**
  * Compact north-up route card showing the full drive track, the travelled portion up to
- * [progress] (`0f..1f`), a start dot, and the live position marker.
+ * [progress] (`0f..1f`), a start dot, and the live position marker — the top-down Grandeur IG
+ * ([poiMarkerImage]) turned to the fix's bearing, or a plain dot when the image is unavailable.
  *
  * When [background] is supplied it is drawn under the track as the map backdrop; the image is
  * expected to cover exactly the route bounding box plus the same [RoutePoint] inset, which is what
@@ -51,11 +54,14 @@ public fun MiniRouteMap(
     background: ImageBitmap? = null,
     credit: String? = null,
     showNorth: Boolean = true,
+    headingDegrees: Float? = null,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
     val cardShape = theme.shapes.large
     val normalized = remember(samples) { normalizeRoute(samples) }
+    val marker = remember { poiMarkerImage() }
+    val heading = headingDegrees ?: remember(samples, progress) { routeHeadingDegrees(samples, progress) }
 
     Box(
         modifier = modifier
@@ -75,6 +81,8 @@ public fun MiniRouteMap(
                 progress = progress,
                 showGrid = showGrid && background == null,
                 colors = colors,
+                marker = marker,
+                headingDegrees = heading,
             )
         }
 
@@ -116,6 +124,8 @@ private fun DrawScope.drawMiniRouteMap(
     progress: Float,
     showGrid: Boolean,
     colors: OverlayHudColors,
+    marker: ImageBitmap?,
+    headingDegrees: Float?,
 ) {
     if (size.width <= 0f || size.height <= 0f) return
 
@@ -194,24 +204,75 @@ private fun DrawScope.drawMiniRouteMap(
             center = pixelPoints.first(),
         )
 
-        // Current-position dot: translucent accent halo ring + accent ring + bright text core.
-        drawCircle(
-            color = colors.accent.copy(alpha = 0.30f),
-            radius = routeStroke * 2.8f,
-            center = currentOffset,
-        )
-        drawCircle(
-            color = colors.accent,
-            radius = routeStroke * 1.65f,
-            center = currentOffset,
-        )
-        drawCircle(
-            color = colors.text,
-            radius = routeStroke * 0.85f,
-            center = currentOffset,
+        if (marker != null) {
+            drawPoiMarker(marker, currentOffset, headingDegrees, colors)
+        } else {
+            // Fallback position dot: translucent accent halo ring + accent ring + bright core.
+            drawCircle(
+                color = colors.accent.copy(alpha = 0.30f),
+                radius = routeStroke * 2.8f,
+                center = currentOffset,
+            )
+            drawCircle(
+                color = colors.accent,
+                radius = routeStroke * 1.65f,
+                center = currentOffset,
+            )
+            drawCircle(
+                color = colors.text,
+                radius = routeStroke * 0.85f,
+                center = currentOffset,
+            )
+        }
+    }
+}
+
+/**
+ * The live-position marker: the top-down car image, centred on [center] and turned clockwise by
+ * [headingDegrees] (0 = north, so a north-up card needs no adjustment). The image already points up,
+ * which is why the rotation can be passed straight to the canvas.
+ *
+ * A dark soft shadow under the car keeps a black body readable over the dark basemap and over the
+ * accent-coloured travelled line.
+ */
+private fun DrawScope.drawPoiMarker(
+    marker: ImageBitmap,
+    center: Offset,
+    headingDegrees: Float?,
+    colors: OverlayHudColors,
+) {
+    if (size.width <= 0f || size.height <= 0f) return
+    val markerHeight = size.minDimension * POI_MARKER_HEIGHT_FRACTION
+    val markerWidth = markerHeight * marker.width / marker.height
+    val rotation = headingDegrees?.takeIf { it.isFinite() } ?: 0f
+
+    drawCircle(
+        color = colors.surface.copy(alpha = 0.45f),
+        radius = markerHeight * 0.42f,
+        center = center,
+    )
+    rotate(degrees = rotation, pivot = center) {
+        drawImage(
+            image = marker,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(marker.width, marker.height),
+            dstOffset = IntOffset(
+                x = (center.x - markerWidth / 2f).roundToInt(),
+                y = (center.y - markerHeight / 2f).roundToInt(),
+            ),
+            dstSize = IntSize(markerWidth.roundToInt(), markerHeight.roundToInt()),
         )
     }
 }
+
+/**
+ * Marker height as a share of the card's short side: ~22 dp on a 200 dp card.
+ *
+ * It has to fit inside [DEFAULT_ROUTE_INSET] (6 % per side), because the marker is centred on the
+ * fix: at the route's last point the car's nose would otherwise be clipped by the card's edge. Half
+ * of 11 % is under the 6 % inset with a pixel to spare.
+ */
+internal const val POI_MARKER_HEIGHT_FRACTION: Float = 0.11f
 
 internal val samplePreviewRoute: List<DriveSample> = listOf(
     DriveSample(offsetMillis = 0L, lat = 37.5150, lon = 126.9150, speedKph = 24.0),

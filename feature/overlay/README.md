@@ -27,23 +27,36 @@ Route-card map backdrops (`--map-backdrop`):
 |---|---|
 | `none` (default) | Keeps the 3×3 reference grid; no network at all. |
 | `file` | Draws a local PNG (`--map-image <file.png>`) under the route. |
-| `carto` | Fetches CARTO raster tiles for the session's bounding box, stitches them into a card-sized PNG, and caches tiles + composite under `--map-cache` (default `~/Library/Caches/GRR/hud-map`). |
+| `carto` | Fetches CARTO raster tiles for the card's projected box, stitches them into a card-sized PNG, and caches tiles + composite under `--map-cache` (default `~/Library/Caches/GRR/hud-map`). |
+| `mapbox` | Asks the Mapbox Static Images API for one image of the same box (`dark-v11` by default) and caches it under `--map-cache`. |
 
-CARTO needs an API key: `--map-key <key>` or the `GRR_MAP_KEY` environment variable. `--map-style`
-defaults to `dark_all`; `--map-zoom auto|<12..17>` and `--map-supersample 1|2` control resolution.
-Without a key, on a request failure, or when the provider answers with its `API KEY REQUIRED`
-placeholder, the loader logs one line and the card falls back to the grid — a render never fails
-because of the map.
+Both providers need an API key: `--map-key <key>` or the `GRR_MAP_KEY` environment variable.
+`--map-style` defaults to `dark_all` for CARTO and `dark-v11` for Mapbox (`owner/style` also works);
+`--map-zoom auto|<12..17>` and `--map-supersample 1|2` control CARTO resolution. Without a key, on a
+request failure, or when the provider answers with its `API KEY REQUIRED` placeholder, the loader
+logs one line and the card falls back to the grid — a render never fails because of the map.
+
+The image is fetched for the box `RouteProjection` stretches over the card (`backdropBox()`), so the
+track and the roads under it use one transform; a box that would need more than 16 tiles at an
+automatic zoom steps one level down before the grid fallback.
 
 ```bash
 ./gradlew --no-daemon :feature:overlay:renderOverlay \
   -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods.png --preview-time 58 --layout pods"
 ./gradlew --no-daemon :feature:overlay:renderOverlay \
   -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods-map.png --preview-time 58 --layout pods --map-backdrop carto"
+./gradlew --no-daemon :feature:overlay:renderOverlay \
+  -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods-mapbox.png --preview-time 58 --layout pods --map-backdrop mapbox"
 ```
 
+The route card's live-position marker is a top-down Grandeur IG (`src/commonMain/resources/grr/poi/grandeur-ig-marker.png`,
+white backdrop removed with a border-connected flood fill), rotated clockwise by the frame's bearing
+with north up; a log without a heading falls back to the bearing of the segment under the marker, and
+a missing image falls back to the plain dot.
+
 The sample log carries `glat`/`glon` (derived load transfer) so the G widget shows a real trail:
-`node overlay/tools/make-sample-log.mjs` regenerates the JS overlay sample, and
+`node overlay/tools/make-sample-log.mjs --out overlay/samples/sample-drive.json` regenerates the JS
+overlay sample (the generator resolves its default path against the working directory), and
 `node overlay/tools/add-g-load.mjs --in feature/overlay/samples/sample-drive.json` fills the keys
 into an existing log in place.
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.easternkite.grrdrivelog.core.GForcePoint
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val G_RING_STEPS: Int = 4
@@ -48,16 +49,20 @@ private const val G_PEAK_RING_FRACTION: Float = 10f / 204f
 private const val G_RING_STROKE: Float = 2f
 private const val G_CROSSHAIR_STROKE: Float = 2f
 private const val G_RING_LABEL_INSET: Float = 3f
+private const val G_SATURATION_DISTANCE_FRACTION: Float = 1.12f
+private const val G_SATURATION_DOT_FRACTION: Float = 0.02f
 
 /**
- * Friction-circle load-transfer meter: a ±[rangeG] g-g plot with 0.25/0.50/0.75/1.00 g rings, a
- * fading 1.5 s trail of smoothed load points ([trail]), the session peak ([peak]) and a bright
- * current point.
+ * Friction-circle load-transfer meter: a ±[rangeG] g-g plot whose four rings and their labels follow
+ * [rangeG] (1.0 g ⇒ 0.25/0.50/0.75/1.00 g), a fading 1.5 s trail of smoothed load points ([trail]),
+ * the session peak ([peak]) and a bright current point.
  *
  * The dot is placed from [lateralG] (right) and [longitudinalG] (up = accelerating) and clamped to
- * the outer ring; a raw value beyond the range keeps the dot on the ring and paints a saturation dot
- * just outside it, so a 1.1 g corner is not silently drawn as 1.0 g. When either reading is unknown
- * the point is omitted and the rings stay readable, matching the other gauges' en-dash convention.
+ * the dial circle by the reading's magnitude, so a diagonal 1.1 g reading lands on the ring rather
+ * than in the corner of the square. A raw value beyond the range paints a saturation dot outside the
+ * rim in the reading's direction — clear of the live point — so a 1.1 g corner is not silently drawn
+ * as 1.0 g. When either reading is unknown the point is omitted and the rings stay readable,
+ * matching the other gauges' en-dash convention.
  *
  * [showAxisBars] adds the 160×8 lateral bar under the circle and the 8×136 longitudinal bar to its
  * left for stand-alone use; inside the twin pod those bars are replaced by the numeric column.
@@ -78,7 +83,7 @@ public fun GForceGauge(
     val lateral = lateralG?.takeIf { it.isFinite() }
     val longitudinal = longitudinalG?.takeIf { it.isFinite() }
     val safeRange = if (rangeG.isFinite() && rangeG > 0.0) rangeG else 1.0
-    val ringLabels = rememberGForceRingLabels(size)
+    val ringLabels = rememberGForceRingLabels(size, safeRange)
 
     if (!showAxisBars) {
         Box(modifier = modifier.size(size)) {
@@ -117,9 +122,10 @@ public fun GForceGauge(
 }
 
 /**
- * The two ring labels (`0.5`, `1.0`), measured once and only when the dial is large enough for them
- * to stay apart — at the 96 dp cluster size they would collide with each other and with the dot, so
- * the rings alone carry the scale there.
+ * The two ring labels (`0.5` and `1.0` at the default range), measured once and only when the dial is
+ * large enough for them to stay apart — at the 96 dp cluster size they would collide with each other
+ * and with the dot, so the rings alone carry the scale there. The labels follow [rangeG]: a 0.5 g
+ * dial reads `0.25` / `0.5`, not a misleading `0.5` / `1.0`.
  */
 private data class GForceRingLabels(
     val half: TextLayoutResult,
@@ -129,19 +135,33 @@ private data class GForceRingLabels(
 // WEFT_MISSING_COMPOSE_PREVIEW: measurement helper for the dial, covered by GForceGaugePreview.
 @Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
 @Composable
-private fun rememberGForceRingLabels(size: Dp): GForceRingLabels? {
+private fun rememberGForceRingLabels(size: Dp, rangeG: Double): GForceRingLabels? {
     val theme = LocalOverlayHudTheme.current
     val measurer = rememberTextMeasurer()
     val style = theme.typography.micro.copy(color = theme.colors.textDim.copy(alpha = 0.5f))
-    return remember(measurer, style, size) {
+    return remember(measurer, style, size, rangeG) {
         if (size < OverlayHudDefaults.GForceRingLabelMinSize) {
             null
         } else {
             GForceRingLabels(
-                half = measurer.measure(AnnotatedString("0.5"), style),
-                full = measurer.measure(AnnotatedString("1.0"), style),
+                half = measurer.measure(AnnotatedString(ringLabelText(rangeG / 2.0)), style),
+                full = measurer.measure(AnnotatedString(ringLabelText(rangeG)), style),
             )
         }
+    }
+}
+
+/** `1.0`, `0.5`, `0.25`: one decimal for a g or more, two below 0.1. */
+internal fun ringLabelText(g: Double): String {
+    if (!g.isFinite() || g <= 0.0) return "0.0"
+    val hundredths = (g * 100.0).roundToInt()
+    val whole = hundredths / 100
+    val fraction = hundredths % 100
+    return when {
+        fraction == 0 -> "$whole.0"
+        fraction % 10 == 0 -> "$whole.${fraction / 10}"
+        fraction < 10 -> "$whole.0$fraction"
+        else -> "$whole.$fraction"
     }
 }
 
@@ -228,21 +248,19 @@ private fun GForceCircleCanvas(
             )
         }
 
-        // Saturation marker when a raw value exceeds the ring.
-        if (lateral != null && longitudinal != null &&
-            (abs(lateral) > rangeG || abs(longitudinal) > rangeG)
-        ) {
+        // Saturation marker when the reading's magnitude exceeds the range: a dot outside the rim,
+        // in the same direction as the live point, so the point's own clamp cannot cover it.
+        if (lateral != null && longitudinal != null && hypot(lateral, longitudinal) > rangeG) {
+            val magnitude = hypot(lateral, longitudinal)
+            val directionX = (lateral / magnitude).toFloat()
+            val directionY = (longitudinal / magnitude).toFloat()
+            val distance = outer * G_SATURATION_DISTANCE_FRACTION
             drawCircle(
-                color = colors.text.copy(alpha = 0.8f),
-                radius = this.size.minDimension * 0.02f,
-                center = gOffset(
-                    GForcePoint(
-                        lateral = lateral.coerceIn(-rangeG, rangeG) * 1.16,
-                        longitudinal = longitudinal.coerceIn(-rangeG, rangeG) * 1.16,
-                    ),
-                    dialCenter,
-                    outer * 0.9f,
-                    rangeG,
+                color = colors.text.copy(alpha = 0.85f),
+                radius = this.size.minDimension * G_SATURATION_DOT_FRACTION,
+                center = Offset(
+                    dialCenter.x + directionX * distance,
+                    dialCenter.y - directionY * distance,
                 ),
             )
         }
@@ -275,10 +293,24 @@ private fun DrawScope.drawRingLabel(label: TextLayoutResult, center: Offset, rad
     drawText(label, topLeft = Offset(x, y))
 }
 
+/**
+ * The point on the dial for [point], clamped to the circle (not to the square around it): an
+ * over-range reading is scaled down by its own magnitude, so `(0.8, 0.8)` g at a 1.0 g range lands
+ * on the rim at 45° instead of 1.13 × the radius in the corner.
+ */
 private fun gOffset(point: GForcePoint, center: Offset, outer: Float, rangeG: Double): Offset {
-    val x = center.x + ((point.lateral / rangeG).coerceIn(-1.0, 1.0) * outer).toFloat()
-    val y = center.y - ((point.longitudinal / rangeG).coerceIn(-1.0, 1.0) * outer).toFloat()
-    return Offset(x, y)
+    var x = point.lateral / rangeG
+    var y = point.longitudinal / rangeG
+    val magnitude = hypot(x, y)
+    if (!magnitude.isFinite()) return center
+    if (magnitude > 1.0) {
+        x /= magnitude
+        y /= magnitude
+    }
+    return Offset(
+        x = center.x + (x * outer).toFloat(),
+        y = center.y - (y * outer).toFloat(),
+    )
 }
 
 private fun DrawScope.drawLateralBar(value: Double?, rangeG: Double, colors: OverlayHudColors) {

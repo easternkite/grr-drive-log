@@ -60,6 +60,27 @@ test('deriveLoadTransfer adds keys only where they can be derived', () => {
   assert.equal(samples[1].glat, undefined);
 });
 
+test('deriveLoadTransfer keeps the G values a log already recorded', () => {
+  // The recorder prefers GPS speed over `okph`, so its own axes can differ from this helper's.
+  // `add-g-load` writes the result back over the log, so a present axis must stay untouched.
+  const samples = [
+    { t: 0, kph: 50, okph: 40, str: 20, brg: 0, glat: 0.111, glon: -0.004 },
+    { t: 1000, kph: 50, okph: 40, str: 20, brg: 0, glat: 0.111 },
+    { t: 2000, kph: 50, okph: 40, str: 20, brg: 0, glon: 0.004 },
+  ];
+  const derived = deriveLoadTransfer(samples);
+
+  assert.equal(derived[0].glat, 0.111);
+  assert.equal(derived[0].glon, -0.004);
+  // The missing axis is still derived while the present one is kept.
+  assert.equal(derived[1].glat, 0.111);
+  assert.equal(derived[1].glon, 0);
+  assert.equal(derived[2].glat, Number(lateralGFromSteering(40, 20).toFixed(3)));
+  assert.equal(derived[2].glon, 0.004);
+  // The inputs are not mutated.
+  assert.equal(samples[1].glon, undefined);
+});
+
 test('the steering channel wins over the course when both exist', () => {
   const samples = [
     { t: 0, kph: 50, brg: 0, str: 0 },

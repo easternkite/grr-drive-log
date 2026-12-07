@@ -143,7 +143,7 @@ class OverlayRenderOptionsTest {
         assertEquals(MapBackdropMode.None, options.mapBackdrop)
         assertNull(options.mapImagePath)
         assertNull(options.mapApiKey)
-        assertEquals(MapBackdropConfig.DEFAULT_STYLE, options.mapStyle)
+        assertNull(options.mapStyle)
         assertNull(options.mapZoom)
         assertEquals(2, options.mapSupersample)
         assertNull(options.mapCredit)
@@ -185,6 +185,39 @@ class OverlayRenderOptionsTest {
         assertEquals("flag-key", flagged.mapApiKey)
         assertNull(flagged.mapZoom)
         assertEquals("GRR_MAP_KEY", MAP_KEY_ENV)
+    }
+
+    @Test
+    fun parsesTheMapboxBackdropAndItsCredit() {
+        val options = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--preview-png", "frame.png",
+                "--layout", "pods",
+                "--map-backdrop", "mapbox",
+            ),
+            environment = mapOf(MAP_KEY_ENV to "pk.env"),
+        )
+        assertEquals(MapBackdropMode.Mapbox, options.mapBackdrop)
+        assertEquals("pk.env", options.mapApiKey)
+        // Blank style keeps the provider's own default (`dark-v11`).
+        assertNull(options.mapStyle)
+        assertEquals("\u00a9 Mapbox \u00a9 OpenStreetMap", options.mapCredit)
+        assertEquals(
+            "dark-v11",
+            MapBackdropConfig(provider = MapBackdropProvider.Mapbox).resolvedStyle,
+        )
+
+        val styled = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--preview-png", "frame.png",
+                "--map-backdrop", "mapbox",
+                "--map-style", "mapbox/satellite-streets-v12",
+            ),
+            environment = emptyMap(),
+        )
+        assertEquals("mapbox/satellite-streets-v12", styled.mapStyle)
     }
 
     @Test

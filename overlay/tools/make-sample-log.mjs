@@ -121,11 +121,14 @@ function buildSamples() {
     const nearStop = stopCenters.some((center) => Math.abs(seconds - center) < 22);
     const targetKph = nearStop ? 0 : 58 + 18 * Math.sin(seconds / 45);
     const targetMps = targetKph / 3.6;
-    const accel = targetMps > speedMps ? 1.35 : -2.6;
+    const accelerating = targetMps > speedMps;
+    const accel = accelerating ? 1.35 : -2.6;
     speedMps = Math.max(0, speedMps + accel);
-    // Only trim acceleration overshoot; capping against a lower target would snap the car from
-    // cruising speed to a standstill in one sample (a ~1.5 g wall-stop the G trail would show).
-    if (targetMps > speedMps) speedMps = Math.min(speedMps, targetMps + 0.4);
+    // Only trim acceleration overshoot, and decide from the pre-update comparison: after the
+    // update speedMps is already past the target, so a post-update check can never cap it. Capping
+    // against a lower target would snap the car from cruising speed to a standstill in one sample
+    // (a ~1.5 g wall-stop the G trail would show).
+    if (accelerating) speedMps = Math.min(speedMps, targetMps + 0.4);
 
     const position = pointAtDistance(path, distance);
     const lat = path.origin.lat - position.y / path.metersPerDegLat + (random() - 0.5) * 0.000014;

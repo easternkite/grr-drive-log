@@ -66,6 +66,23 @@ class HudPodsGeometryTest {
     }
 
     @Test
+    fun pedalReadoutsStayClearOfTheSteeringWheelAtFullScale() {
+        // Two `100` readouts at 24 sp monospace are ~43 dp each, separated by the 8 dp spacing: the
+        // reserved group has to hold both and still finish before the steering wheel starts.
+        val readoutWidth = 43.dp
+        val groupWidth = readoutWidth * 2 + 8.dp
+        assertTrue(
+            HudPodsGeometry.PedalBars.width >= groupWidth,
+            "PedalBars reserves ${HudPodsGeometry.PedalBars.width}, needs $groupWidth",
+        )
+        assertTrue(
+            HudPodsGeometry.PedalBars.right < HudPodsGeometry.SteeringWheel.left,
+            "the pedal group runs into the steering wheel",
+        )
+        assertTrue(HudPodsGeometry.PedalBars.right + 8.dp <= HudPodsGeometry.SteeringWheel.left)
+    }
+
+    @Test
     fun rightPodHoldsTheCircleNumbersAndRouteCard() {
         assertContains(HudPodsGeometry.RightPod, HudPodsGeometry.GForceCircle)
         assertContains(HudPodsGeometry.RightPod, HudPodsGeometry.GForceReadouts)
