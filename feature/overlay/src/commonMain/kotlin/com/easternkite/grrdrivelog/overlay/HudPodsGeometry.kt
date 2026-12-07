@@ -50,8 +50,13 @@ public object HudPodsGeometry {
     /** Speed/RPM arc inside [LeftPod] (292 dp, down from the 320 dp corner arc). */
     public val SpeedArc: HudRect = HudRect(88.dp, 652.dp, 292.dp, 292.dp)
 
-    /** Two pedal bars (`ACC`/`BRK`) inside [LeftPod], 26 dp wide each with a 10 dp gap. */
-    public val PedalBars: HudRect = HudRect(412.dp, 700.dp, 62.dp, 176.dp)
+    /**
+     * The pedal column group (`ACC`/`BRK`) inside [LeftPod]: each column is centered on its 26 dp bar
+     * and sized by its readout, which reads `100` — about 43 dp at `podsReadout` (24 sp monospace) —
+     * at full scale. Reserving 96 dp for the pair plus their 8 dp gap keeps a full-scale readout 8 dp
+     * clear of [SteeringWheel], which the old 62 dp bars-only rectangle did not.
+     */
+    public val PedalBars: HudRect = HudRect(392.dp, 700.dp, 96.dp, 176.dp)
 
     /** Steering wheel inside [LeftPod], above its angle readout. */
     public val SteeringWheel: HudRect = HudRect(496.dp, 656.dp, 116.dp, 116.dp)

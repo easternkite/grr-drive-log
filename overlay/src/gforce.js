@@ -80,7 +80,8 @@ export function longitudinalGFromSpeed(previous, current) {
 }
 
 /**
- * Returns a copy of [samples] with `glat` / `glon` added where they can be derived.
+ * Returns a copy of [samples] with `glat` / `glon` added where they are missing and can be derived;
+ * an axis the log already records is kept as it is.
  *
  * The steering channel wins for the lateral term (that is what the app records and what
  * `GForceEstimator` uses); the bearing yaw rate is the fallback for older logs. Keys are omitted,
@@ -96,8 +97,13 @@ export function deriveLoadTransfer(samples) {
     const longitudinal = longitudinalGFromSpeed(previous, sample);
 
     const rounded = { ...sample };
-    if (lateral !== null) rounded.glat = Number(lateral.toFixed(3));
-    if (longitudinal !== null) rounded.glon = Number(longitudinal.toFixed(3));
+    // Fill the missing keys only: `add-g-load` writes its result back over the recorder's log, and
+    // a recorded axis (the app prefers GPS speed for the longitudinal term) must never be replaced
+    // by this helper's coarser estimate.
+    if (lateral !== null && !isFiniteNumber(sample.glat)) rounded.glat = Number(lateral.toFixed(3));
+    if (longitudinal !== null && !isFiniteNumber(sample.glon)) {
+      rounded.glon = Number(longitudinal.toFixed(3));
+    }
     return rounded;
   });
 }

@@ -28,7 +28,8 @@ public data class OverlayRenderOptions(
     public val mapBackdrop: MapBackdropMode = MapBackdropMode.None,
     public val mapImagePath: Path? = null,
     public val mapApiKey: String? = null,
-    public val mapStyle: String = MapBackdropConfig.DEFAULT_STYLE,
+    /** CARTO style key or Mapbox style id; `null` keeps the provider's default. */
+    public val mapStyle: String? = null,
     public val mapZoom: Int? = null,
     public val mapCacheDirectory: Path = MapBackdropConfig.defaultCacheDirectory(),
     public val mapSupersample: Int = 2,
@@ -39,6 +40,7 @@ public data class OverlayRenderOptions(
             MapBackdropMode.None -> null
             MapBackdropMode.File -> null
             MapBackdropMode.Carto -> "\u00a9 OpenStreetMap \u00a9 CARTO"
+            MapBackdropMode.Mapbox -> "\u00a9 Mapbox \u00a9 OpenStreetMap"
         }
 }
 
@@ -64,11 +66,12 @@ Options:
   --layout corner|bottom-strip|pods
                                 HUD layout preset (default: corner)
   --ffmpeg <path>               Path to ffmpeg executable (default: ffmpeg)
-  --map-backdrop none|carto|file
+  --map-backdrop none|carto|mapbox|file
                                 Route-card map backdrop (default: none = grid card)
   --map-image <file.png>        Local PNG for --map-backdrop file (no network)
-  --map-key <key>               CARTO API key (or set the GRR_MAP_KEY environment variable)
-  --map-style <style>           CARTO style, e.g. dark_all, dark_nolabels, voyager (default: dark_all)
+  --map-key <key>               CARTO or Mapbox API key (or set the GRR_MAP_KEY environment variable)
+  --map-style <style>           CARTO style (dark_all, dark_nolabels, voyager) or Mapbox style
+                                (dark-v11, or owner/style); defaults per provider
   --map-zoom <auto|int>         Tile zoom, or auto to fit the route box (default: auto)
   --map-cache <dir>             Tile/composite cache (default: ~/Library/Caches/GRR/hud-map)
   --map-supersample <1|2>       Extra zoom levels beyond the fit zoom (default: 2)
@@ -76,7 +79,7 @@ Options:
   --help                        Print this usage text and exit 0
 
 At least one of --out or --preview-png is required (unless --verify-pixels or --help is used).
-Without a CARTO key, or when tiles fail, the route card falls back to its reference grid."""
+Without a key, or when the provider fails, the route card falls back to its reference grid."""
 
 /**
  * Parses CLI [args] into [OverlayRenderOptions].
@@ -107,7 +110,7 @@ public fun parseOverlayRenderOptions(
     var mapBackdrop: MapBackdropMode? = null
     var mapImagePath: Path? = null
     var mapApiKey: String? = null
-    var mapStyle = MapBackdropConfig.DEFAULT_STYLE
+    var mapStyle: String? = null
     var mapZoom: Int? = null
     var mapCacheDirectory = MapBackdropConfig.defaultCacheDirectory()
     var mapSupersample = 2
@@ -176,8 +179,11 @@ public fun parseOverlayRenderOptions(
                 mapBackdrop = when (raw) {
                     "none" -> MapBackdropMode.None
                     "carto" -> MapBackdropMode.Carto
+                    "mapbox" -> MapBackdropMode.Mapbox
                     "file" -> MapBackdropMode.File
-                    else -> badArg("Unknown --map-backdrop value '$raw' (expected none, carto or file)")
+                    else -> badArg(
+                        "Unknown --map-backdrop value '$raw' (expected none, carto, mapbox or file)",
+                    )
                 }
             }
             "--map-image" -> mapImagePath = parsePath(flag, nextValue())

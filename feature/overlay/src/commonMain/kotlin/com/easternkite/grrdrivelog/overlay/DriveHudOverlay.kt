@@ -147,6 +147,7 @@ private fun ClusteredHudOverlay(
                 samples = route,
                 progress = frame.progress,
                 background = mapBackdrop,
+                headingDegrees = frame.headingDegrees?.toFloat(),
                 credit = mapCredit,
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
@@ -169,6 +170,7 @@ private fun ClusteredHudOverlay(
                     samples = route,
                     progress = frame.progress,
                     background = mapBackdrop,
+                    headingDegrees = frame.headingDegrees?.toFloat(),
                     credit = mapCredit,
                 )
             }
@@ -402,6 +404,7 @@ private fun PodsHudOverlay(
             MiniRouteMap(
                 samples = route,
                 progress = frame.progress,
+                headingDegrees = frame.headingDegrees?.toFloat(),
                 size = OverlayHudDefaults.RouteCardWidth,
                 height = OverlayHudDefaults.RouteCardHeight,
                 background = mapBackdrop,

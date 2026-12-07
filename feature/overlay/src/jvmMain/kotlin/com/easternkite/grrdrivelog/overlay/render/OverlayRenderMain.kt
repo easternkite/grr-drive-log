@@ -125,7 +125,8 @@ public fun main(args: Array<String>) {
 
 /**
  * Resolves the route-card backdrop once, before the frame loop: a local PNG for
- * `--map-backdrop file`, a stitched CARTO tile sheet for `carto`, or `null` (grid card) for `none`
+ * `--map-backdrop file`, a stitched CARTO tile sheet for `carto`, one Mapbox Static image for
+ * `mapbox`, or `null` (grid card) for `none`
  * and for every failure path. An unreadable `--map-image` is a usage error rather than a silent
  * fallback, because the caller asked for a specific file.
  */
@@ -150,27 +151,34 @@ private fun prepareMapBackdrop(options: OverlayRenderOptions, log: DriveLog): Im
             }
         }
 
-        MapBackdropMode.Carto -> {
+        MapBackdropMode.Carto, MapBackdropMode.Mapbox -> {
             val sampler = OverlayTimelineSampler(
                 log = log,
                 startMillis = options.startMs,
                 endMillis = options.endMs ?: Long.MAX_VALUE,
             )
+            val provider = if (options.mapBackdrop == MapBackdropMode.Mapbox) {
+                MapBackdropProvider.Mapbox
+            } else {
+                MapBackdropProvider.Carto
+            }
             val config = MapBackdropConfig(
-                style = options.mapStyle,
+                provider = provider,
+                style = options.mapStyle.orEmpty(),
                 apiKey = options.mapApiKey,
                 zoom = options.mapZoom,
                 supersample = options.mapSupersample,
                 cacheDirectory = options.mapCacheDirectory,
             )
-            val loader = CartoMapBackdropLoader(
-                config = config,
-                fetcher = HttpMapTileFetcher(config.timeoutMillis, config.userAgent),
-                logger = { line -> println(line) },
-            )
+            val fetcher = HttpMapTileFetcher(config.timeoutMillis, config.userAgent)
+            val logger: (String) -> Unit = { line -> println(line) }
+            val loader: MapBackdropSource = when (provider) {
+                MapBackdropProvider.Carto -> CartoMapBackdropLoader(config, fetcher, logger)
+                MapBackdropProvider.Mapbox -> MapboxStaticBackdropLoader(config, fetcher, logger)
+            }
             val loaded = loader.prepare(sampler.routeSamples(), card.first, card.second) ?: return null
             decodeMapBitmap(loaded.pngBytes) ?: run {
-                println("map: stitched image could not be decoded -> grid fallback")
+                println("map: backdrop image could not be decoded -> grid fallback")
                 null
             }
         }
