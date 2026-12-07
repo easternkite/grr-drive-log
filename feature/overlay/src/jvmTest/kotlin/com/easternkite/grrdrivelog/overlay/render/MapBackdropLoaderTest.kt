@@ -5,6 +5,7 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
@@ -88,6 +89,13 @@ class MapBackdropLoaderTest {
 
         assertNull(loader.prepare(route(), 200, 204))
         assertTrue(logs.any { it.contains("placeholder") }, "logs: $logs")
+
+        // A provider placeholder must never reach the tile cache, where it would poison a later run
+        // that does carry a working key.
+        val cachedFiles = Files.walk(cacheDirectory).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertTrue(cachedFiles.isEmpty(), "placeholder tiles were cached: $cachedFiles")
     }
 
     @Test

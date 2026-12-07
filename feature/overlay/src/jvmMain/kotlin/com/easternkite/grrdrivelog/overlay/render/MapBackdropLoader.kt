@@ -130,6 +130,7 @@ public class CartoMapBackdropLoader(
         }
 
         val tiles = ArrayList<ByteArray>(range.count)
+        val coordinates = ArrayList<Pair<Int, Int>>(range.count)
         for (ty in range.y0..range.y1) {
             for (tx in range.x0..range.x1) {
                 val bytes = loadTile(zoom, tx, ty) ?: run {
@@ -137,12 +138,16 @@ public class CartoMapBackdropLoader(
                     return null
                 }
                 tiles += bytes
+                coordinates += tx to ty
             }
         }
         if (isPlaceholderTileSet(tiles)) {
             logger("map: provider returned placeholder tiles (API key required) -> grid fallback")
             return null
         }
+        // Only real tiles reach the disk cache: a provider placeholder (or a partial failure) must
+        // not poison later runs that do carry a working key.
+        tiles.forEachIndexed { index, bytes -> cacheTile(zoom, coordinates[index].first, coordinates[index].second, bytes) }
         val png = runCatching { stitch(bounds, zoom, range, tiles, widthPx, heightPx) }.getOrElse { error ->
             logger("map: could not stitch tiles (${error.message}) -> grid fallback")
             return null
@@ -158,10 +163,11 @@ public class CartoMapBackdropLoader(
             return runCatching { Files.readAllBytes(tileFile) }.getOrNull()?.takeIf { it.isNotEmpty() }
         }
         val url = tileUrl(zoom, x, y)
-        val bytes = runCatching { fetcher.fetch(url) }.getOrNull() ?: return null
-        if (bytes.isEmpty()) return null
-        writeCache(tileFile, bytes)
-        return bytes
+        return runCatching { fetcher.fetch(url) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun cacheTile(zoom: Int, x: Int, y: Int, bytes: ByteArray) {
+        writeCache(tileCacheFile(zoom, x, y), bytes)
     }
 
     private fun tileUrl(zoom: Int, x: Int, y: Int): String {
