@@ -64,9 +64,12 @@ class MapBackdropLoaderTest {
         stream.filter { Files.isRegularFile(it) }.toList()
     }
 
-    private fun tileFiles(): List<Path> = cachedFiles().filter { "/tiles/" in it.toString() }
+    /** Cache keys as written, with a forward slash on every host so the tile split works on Windows. */
+    private fun cacheKey(path: Path): String = path.toString().replace('\\', '/')
 
-    private fun compositeFiles(): List<Path> = cachedFiles().filter { "/tiles/" !in it.toString() }
+    private fun tileFiles(): List<Path> = cachedFiles().filter { "/tiles/" in cacheKey(it) }
+
+    private fun compositeFiles(): List<Path> = cachedFiles().filter { "/tiles/" !in cacheKey(it) }
 
     @Test
     fun missingKeyFallsBackToTheGridWithoutTouchingTheNetwork() {

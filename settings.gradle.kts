@@ -24,9 +24,20 @@ include(":androidApp", ":core:drivelog", ":feature:recording", ":feature:home", 
 
 includeBuild("build-logic") { name = "grr-build-logic" }
 
-// Consume Weft main (e3a58ea) from source so the app exercises the same modules the harness
-// documents, without publishing artifacts back into the Weft checkout.
-if (file("../weft").exists()) {
+// Consume Weft from source when a sibling checkout is present (the harness/CI layout), so the app
+// exercises the same modules those documents describe, without publishing artifacts back into the
+// Weft checkout. A clean clone with no ../weft builds against the published Weft release pinned as
+// `weft` in gradle/libs.versions.toml; set -Pgrr.useLocalWeft=true to demand the source layout.
+val weftSibling = file("../weft")
+val useLocalWeft = providers.gradleProperty("grr.useLocalWeft")
+    .map(String::toBoolean)
+    .getOrElse(weftSibling.exists())
+check(!useLocalWeft || weftSibling.isDirectory) {
+    "grr.useLocalWeft=true needs a Weft checkout at ${weftSibling.path}; clone run-spot/Weft there " +
+        "or drop the flag to build against the published Weft release"
+}
+
+if (useLocalWeft && weftSibling.exists()) {
     includeBuild("../weft") {
         dependencySubstitution {
             substitute(module("run.thespot.weft:weft-core")).using(project(":weft-core"))

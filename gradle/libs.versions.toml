@@ -10,7 +10,7 @@ koin = "4.2.2"
 koin-compiler = "1.2.1"
 serialization = "1.11.0"
 activity = "1.13.0"
-weft = "0.1.0-SNAPSHOT"
+weft = "0.4.4"
 navigation3 = "1.2.0"
 
 [libraries]
