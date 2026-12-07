@@ -41,10 +41,27 @@ node tools/render.mjs --log samples/sample-drive.json --still 300 --still-out ou
 
 # A section, at a different size
 node tools/render.mjs --log samples/sample-drive.json --from 60 --to 90 --width 1080 --height 1920
+
+# Clean the torn MDPS steering angle out of a log recorded before the recorder did it
+node tools/deglitch-steering.mjs --in samples/drive.json --out out/drive-clean.json
 ```
 
 Options: `--log --out --fps --width --height --from --to --chroma none|green|magenta --crf
 --vp9-speed --still --still-out --format webm|prores --no-card --marker`.
+
+### De-glitching an old log
+
+The MDPS `220101` answer is a `0.1°` int16 assembled from two CAN frames, so a torn pair adds a
+`256`-count (`25.6°`) step and a torn frame can decode to an impossible angle (`-487.4°` at
+78.6 km/h). `tools/deglitch-steering.mjs` folds those steps and holds through the spikes with the
+same rules as the recorder's `SteeringAngleFilter`, and recomputes `glat` from the cleaned angle
+because that channel was derived from the same reading. The angle is already in degrees: never
+rescale the channel — dividing it by ten renders a real `±490°` parking turn as `±49°`.
+
+```bash
+node tools/deglitch-steering.mjs --in grr-drive-20261206T063354-c4a5.json --out clean.json
+# wrote clean.json: 1256 samples, 1255 with str, 340 tier step(s) folded, 2 spike(s) held, ...
+```
 
 ### Browser preview
 
