@@ -370,8 +370,11 @@ class MapBackdropLoaderTest {
         assertTrue(url.contains("/${width}x$height@2x?"), url)
         assertTrue(url.contains("access_token=pk.test-token"), url)
         assertTrue(url.contains("padding=0"), url)
-        // The bbox is minLon,minLat,maxLon,maxLat in that order.
+        // The bbox is [minLon,minLat,maxLon,maxLat], percent-encoded brackets included.
+        assertTrue(url.contains("/%5B"), url)
         val bbox = url.substringAfter("/static/").substringBefore("/")
+            .removePrefix("%5B")
+            .removeSuffix("%5D")
         val (minLon, minLat, maxLon, maxLat) = bbox.split(",").map { it.toDouble() }
         assertEquals(box.minLon, minLon, absoluteTolerance = 1e-4)
         assertEquals(box.minLat, minLat, absoluteTolerance = 1e-4)

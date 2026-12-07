@@ -370,16 +370,18 @@ internal fun mapboxStaticUrl(
     height: Int,
 ): String {
     val styleId = if ('/' in style) style else "mapbox/$style"
+    // The bbox has to be bracketed, and brackets are not legal path characters: percent-encode the
+    // pair (Mapbox reads both forms) so the request survives a strict URL parser.
     val bbox = String.format(
         Locale.US,
-        "%.6f,%.6f,%.6f,%.6f",
+        "%%5B%.6f,%.6f,%.6f,%.6f%%5D",
         box.minLon,
         box.minLat,
         box.maxLon,
         box.maxLat,
     )
-    // logo/attribution are drawn by the HUD's own credit line, so the request does not stamp them
-    // into the card.
+    // logo/attribution are drawn by the HUD's own credit line ("© Mapbox © OpenStreetMap"), so the
+    // request does not stamp them into the card; padding=0 keeps the bbox exactly filling the image.
     return "https://api.mapbox.com/styles/v1/$styleId/static/$bbox/${width}x$height@2x" +
         "?access_token=$apiKey&padding=0&logo=false&attribution=false"
 }
