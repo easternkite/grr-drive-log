@@ -41,9 +41,6 @@ public data class HudPoint(
  * whole point of the layout.
  */
 public object HudPodsGeometry {
-    /** Brand line anchor: `GRR DRIVE LOG` at y 48, the session line under it. No card. */
-    public val BrandAnchor: HudPoint = HudPoint(48.dp, 48.dp)
-
     /** Left pod: speed/RPM arc, pedal bars and steering wheel, bottom-left over the dark door card. */
     public val LeftPod: HudRect = HudRect(48.dp, 632.dp, 576.dp, 384.dp)
 

@@ -52,6 +52,11 @@ public enum class OverlayHudLayout {
  * [gForceTrail] and [peakGForce] feed the friction circle's fading trail and session peak;
  * [mapBackdrop] is a prepared map image drawn under the route; [mapCredit] is the attribution line
  * the map provider's licence requires.
+ *
+ * [showBrand] draws the `GRR DRIVE LOG` wordmark and its elapsed/distance line in the legacy
+ * [OverlayHudLayout.Corner] and [OverlayHudLayout.BottomStrip] layouts only. The
+ * [OverlayHudLayout.Pods] layout never draws it, so the windshield above the pods stays clear; its
+ * left pod footer already carries the distance and elapsed time.
  */
 @Composable
 public fun DriveHudOverlay(
@@ -70,7 +75,6 @@ public fun DriveHudOverlay(
             frame = frame,
             route = route,
             modifier = modifier,
-            showBrand = showBrand,
             gForceTrail = gForceTrail,
             peakGForce = peakGForce,
             mapBackdrop = mapBackdrop,
@@ -235,7 +239,10 @@ private fun ClusterGauges(
     }
 }
 
-/** `GRR DRIVE LOG` wordmark with the optional elapsed/distance line underneath. */
+/**
+ * `GRR DRIVE LOG` wordmark with the optional elapsed/distance line underneath, for the legacy
+ * [OverlayHudLayout.Corner] and [OverlayHudLayout.BottomStrip] layouts.
+ */
 // WEFT_MISSING_COMPOSE_PREVIEW: Brand line fragment without a frame of its own; covered by the three DriveHudOverlay previews.
 @Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
 @Composable
@@ -271,8 +278,8 @@ private fun BrandWordmark(showSessionLine: Boolean, frame: InterpolatedTelemetry
 }
 
 /**
- * Twin-pod layout: brand line top-left, instrument pod bottom-left and G/map pod bottom-right, with
- * the steering wheel and instrument cluster area untouched.
+ * Twin-pod layout: instrument pod bottom-left and G/map pod bottom-right, with the steering wheel,
+ * instrument cluster and windshield area above the pods left untouched.
  */
 // WEFT_MISSING_COMPOSE_PREVIEW: Twin-pod layout internals; covered by DriveHudOverlayPodsPreview.
 @Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
@@ -281,7 +288,6 @@ private fun PodsHudOverlay(
     frame: InterpolatedTelemetryFrame,
     route: List<DriveSample>,
     modifier: Modifier,
-    showBrand: Boolean,
     gForceTrail: List<GForcePoint>,
     peakGForce: GForcePoint?,
     mapBackdrop: ImageBitmap?,
@@ -298,17 +304,6 @@ private fun PodsHudOverlay(
         .border(OverlayHudDefaults.SurfaceStrokeWidth, colors.surfaceStroke, shapes.large)
 
     HudReferenceFrame(modifier = modifier.fillMaxSize()) {
-        if (showBrand) {
-            Box(
-                modifier = Modifier.offset(
-                    x = HudPodsGeometry.BrandAnchor.x,
-                    y = HudPodsGeometry.BrandAnchor.y,
-                ),
-            ) {
-                BrandWordmark(showSessionLine = true, frame = frame)
-            }
-        }
-
         // Left pod: speed/RPM arc, pedal bars, steering wheel, footer.
         Box(
             modifier = Modifier
