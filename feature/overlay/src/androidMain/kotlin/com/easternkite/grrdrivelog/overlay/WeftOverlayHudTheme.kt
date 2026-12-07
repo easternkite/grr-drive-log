@@ -13,6 +13,7 @@ import run.thespot.weft.core.designsystem.WeftTheme
 public fun OverlayHudTheme.Companion.fromWeft(theme: WeftTheme): OverlayHudTheme = OverlayHudTheme(
     colors = OverlayHudColors(
         surface = theme.colors.surfaceVariant.copy(alpha = 0.78f),
+        podSurface = theme.colors.surfaceVariant.copy(alpha = 0.58f),
         surfaceStroke = theme.colors.outline,
         text = theme.colors.onSurface,
         textDim = theme.colors.onSurfaceVariant,

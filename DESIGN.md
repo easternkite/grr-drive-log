@@ -401,8 +401,9 @@ no Pretendard travels with a headless render, and every numeric role sets `fontF
   bottom-left, the pedals and wheel beside it and the map bottom-right, with a `GRR DRIVE LOG`
   wordmark and elapsed time top-left; `BottomStrip` lays brand, arc, pedals, wheel and map in one
   translucent strip along the bottom edge. `showBrand = false` drops the wordmark for a tighter
-  frame. `Pods` (the video HUD) draws no wordmark at all: the windshield above its bottom-left and
-  bottom-right pods stays clear, and the left pod footer already carries distance and elapsed time.
+  frame. `Pods` (the video HUD) draws no wordmark at all so the windshield above its bottom-left and
+  bottom-right pods stays clear; the pods draw no footer line, and the left pod ends tight under the
+  arc to keep vertical coverage minimal.
 
 ### Rendering rules
 

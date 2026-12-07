@@ -19,7 +19,7 @@ class HudPodsGeometryTest {
         assertTrue(HudPodsGeometry.RightPod.right <= 1920.dp)
         assertTrue(HudPodsGeometry.RightPod.bottom <= 1080.dp)
         assertEquals(624.dp, HudPodsGeometry.LeftPod.right)
-        assertEquals(1016.dp, HudPodsGeometry.LeftPod.bottom)
+        assertEquals(968.dp, HudPodsGeometry.LeftPod.bottom)
         assertEquals(1872.dp, HudPodsGeometry.RightPod.right)
         assertEquals(1032.dp, HudPodsGeometry.RightPod.bottom)
     }
@@ -63,6 +63,15 @@ class HudPodsGeometryTest {
         assertEquals(292.dp, HudPodsGeometry.SpeedArc.width)
         assertEquals(176.dp, HudPodsGeometry.PedalBars.height)
         assertEquals(116.dp, HudPodsGeometry.SteeringWheel.width)
+    }
+
+    @Test
+    fun leftPodStaysCompactUnderTheArc() {
+        assertEquals(HudPodsGeometry.SpeedArc.bottom + 24.dp, HudPodsGeometry.LeftPod.bottom)
+        assertTrue(
+            HudPodsGeometry.LeftPod.bottom < HudPodsGeometry.RightPod.bottom,
+            "left pod bottom (${HudPodsGeometry.LeftPod.bottom}) should sit above right pod bottom (${HudPodsGeometry.RightPod.bottom})",
+        )
     }
 
     @Test

@@ -55,8 +55,9 @@ public enum class OverlayHudLayout {
  *
  * [showBrand] draws the `GRR DRIVE LOG` wordmark and its elapsed/distance line in the legacy
  * [OverlayHudLayout.Corner] and [OverlayHudLayout.BottomStrip] layouts only. The
- * [OverlayHudLayout.Pods] layout never draws it, so the windshield above the pods stays clear; its
- * left pod footer already carries the distance and elapsed time.
+ * [OverlayHudLayout.Pods] layout never draws it, so the windshield above the pods stays clear. The
+ * pods draw no footer line either, and the left pod ends tight under the arc so the cards cover as
+ * little of the road as possible.
  */
 @Composable
 public fun DriveHudOverlay(
@@ -300,11 +301,11 @@ private fun PodsHudOverlay(
     val shapes = theme.shapes
     val cardModifier = Modifier
         .clip(shapes.large)
-        .background(colors.surface)
+        .background(colors.podSurface)
         .border(OverlayHudDefaults.SurfaceStrokeWidth, colors.surfaceStroke, shapes.large)
 
     HudReferenceFrame(modifier = modifier.fillMaxSize()) {
-        // Left pod: speed/RPM arc, pedal bars, steering wheel, footer.
+        // Left pod: speed/RPM arc, pedal bars and steering wheel — no footer line, the pod ends tight under the arc.
         Box(
             modifier = Modifier
                 .offset(x = HudPodsGeometry.LeftPod.left, y = HudPodsGeometry.LeftPod.top)
@@ -339,14 +340,6 @@ private fun PodsHudOverlay(
                     x = HudPodsGeometry.SteeringWheel.left - HudPodsGeometry.LeftPod.left,
                     y = HudPodsGeometry.SteeringWheel.top - HudPodsGeometry.LeftPod.top,
                 ),
-            )
-            BasicText(
-                text = formatDistanceKm(frame.distanceMeters) + " \u2022 " + formatElapsed(frame.elapsedMs),
-                style = typography.label.copy(color = colors.textDim),
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = spacing.xl),
             )
         }
 
