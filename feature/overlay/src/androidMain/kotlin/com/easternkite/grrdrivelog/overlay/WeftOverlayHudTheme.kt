@@ -27,8 +27,12 @@ public fun OverlayHudTheme.Companion.fromWeft(theme: WeftTheme): OverlayHudTheme
     typography = OverlayHudTypography(
         hero = theme.typography.display.copy(fontFeatureSettings = "tnum"),
         readout = theme.typography.title.copy(fontFeatureSettings = "tnum"),
+        readoutLarge = theme.typography.headline.copy(fontFeatureSettings = "tnum"),
+        podsReadout = theme.typography.title.copy(fontFeatureSettings = "tnum"),
         label = theme.typography.label.copy(fontFeatureSettings = "tnum"),
         brand = theme.typography.caption,
+        micro = theme.typography.label.copy(fontFeatureSettings = "tnum"),
+        caption = theme.typography.caption,
     ),
     spacing = OverlayHudSpacing(
         xxs = theme.spacing.xxs,

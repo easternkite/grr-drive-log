@@ -1,10 +1,16 @@
 package com.easternkite.grrdrivelog.overlay.render
 
+import androidx.compose.ui.graphics.ImageBitmap
+import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogCodec
 import com.easternkite.grrdrivelog.core.DriveLogFormatException
+import com.easternkite.grrdrivelog.core.OverlayTimelineSampler
+import com.easternkite.grrdrivelog.overlay.OverlayHudDefaults
+import com.easternkite.grrdrivelog.overlay.OverlayHudLayout
 import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.system.exitProcess
 
@@ -45,6 +51,7 @@ public fun main(args: Array<String>) {
         }
 
         val requestedEndMs = options.endMs ?: Long.MAX_VALUE
+        val mapBackdrop = prepareMapBackdrop(options, log)
         OverlayFrameRenderer(
             log = log,
             width = options.width,
@@ -52,6 +59,8 @@ public fun main(args: Array<String>) {
             layout = options.layout,
             startMs = options.startMs,
             endMs = requestedEndMs,
+            mapBackdrop = mapBackdrop,
+            mapCredit = if (mapBackdrop != null) options.mapCredit else null,
         ).use { renderer ->
             val sampler = renderer.sampler
 
@@ -112,4 +121,73 @@ public fun main(args: Array<String>) {
         System.err.println(error.message ?: error.toString())
         exitProcess(EXIT_UNEXPECTED_ERROR)
     }
+}
+
+/**
+ * Resolves the route-card backdrop once, before the frame loop: a local PNG for
+ * `--map-backdrop file`, a stitched CARTO tile sheet for `carto`, or `null` (grid card) for `none`
+ * and for every failure path. An unreadable `--map-image` is a usage error rather than a silent
+ * fallback, because the caller asked for a specific file.
+ */
+private fun prepareMapBackdrop(options: OverlayRenderOptions, log: DriveLog): ImageBitmap? {
+    val card = routeCardPixels(options)
+    return when (options.mapBackdrop) {
+        MapBackdropMode.None -> null
+
+        MapBackdropMode.File -> {
+            val path = options.mapImagePath
+            if (path == null) {
+                System.err.println("map: --map-backdrop file requires --map-image")
+                exitProcess(EXIT_USAGE_ERROR)
+            }
+            val bytes = runCatching { Files.readAllBytes(path) }.getOrElse { error ->
+                System.err.println("map: cannot read $path (${error.message})")
+                exitProcess(EXIT_USAGE_ERROR)
+            }
+            decodeMapBitmap(bytes) ?: run {
+                System.err.println("map: $path is not a decodable PNG/JPEG -> grid fallback")
+                null
+            }
+        }
+
+        MapBackdropMode.Carto -> {
+            val sampler = OverlayTimelineSampler(
+                log = log,
+                startMillis = options.startMs,
+                endMillis = options.endMs ?: Long.MAX_VALUE,
+            )
+            val config = MapBackdropConfig(
+                style = options.mapStyle,
+                apiKey = options.mapApiKey,
+                zoom = options.mapZoom,
+                supersample = options.mapSupersample,
+                cacheDirectory = options.mapCacheDirectory,
+            )
+            val loader = CartoMapBackdropLoader(
+                config = config,
+                fetcher = HttpMapTileFetcher(config.timeoutMillis, config.userAgent),
+                logger = { line -> println(line) },
+            )
+            val loaded = loader.prepare(sampler.routeSamples(), card.first, card.second) ?: return null
+            decodeMapBitmap(loaded.pngBytes) ?: run {
+                println("map: stitched image could not be decoded -> grid fallback")
+                null
+            }
+        }
+    }
+}
+
+/** Pixel size of the route card for the requested output frame. */
+private fun routeCardPixels(options: OverlayRenderOptions): Pair<Int, Int> {
+    if (options.layout != OverlayHudLayout.Pods) {
+        val side = OverlayHudDefaults.MiniRouteMapSize.value.roundToInt()
+        return side to side
+    }
+    val scale = minOf(
+        options.width / OverlayHudDefaults.ReferenceFrameWidth.value,
+        options.height / OverlayHudDefaults.ReferenceFrameHeight.value,
+    )
+    val width = (OverlayHudDefaults.RouteCardWidth.value * scale).roundToInt().coerceAtLeast(1)
+    val height = (OverlayHudDefaults.RouteCardHeight.value * scale).roundToInt().coerceAtLeast(1)
+    return width to height
 }

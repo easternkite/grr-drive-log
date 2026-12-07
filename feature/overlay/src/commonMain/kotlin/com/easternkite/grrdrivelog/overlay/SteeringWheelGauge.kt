@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 
@@ -36,11 +37,13 @@ public fun SteeringWheelGauge(
     modifier: Modifier = Modifier,
     maxAngleDeg: Double = 540.0,
     size: Dp = OverlayHudDefaults.SteeringWheelSize,
+    readoutStyle: TextStyle? = null,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
     val typography = theme.typography
     val spacing = theme.spacing
+    val numberStyle = readoutStyle ?: typography.readout
 
     val hasAngle = steeringAngleDeg != null && steeringAngleDeg.isFinite()
     val safeMax = maxAngleDeg.coerceAtLeast(1.0)
@@ -60,7 +63,7 @@ public fun SteeringWheelGauge(
         Spacer(modifier = Modifier.height(spacing.xs))
         BasicText(
             text = formatSteeringDegrees(steeringAngleDeg),
-            style = typography.readout.copy(color = if (hasAngle) colors.text else colors.textDim),
+            style = numberStyle.copy(color = if (hasAngle) colors.text else colors.textDim),
             maxLines = 1,
         )
         BasicText(

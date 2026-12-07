@@ -9,12 +9,43 @@ intermediate PNGs.
 (1.6 km curving loop with OBD-II RPM/throttle/coolant/load and steering/brake/accelerator telemetry)
 used to preview the HUD and verify video output.
 
+Layouts: `corner` (legacy cluster + route map), `bottom-strip` (single bottom bar), and `pods`
+(research option A: instrument cluster bottom-left, 204 dp friction circle + load numbers + route
+card bottom-right, steering wheel area untouched). `pods` is authored in a 1920×1080 reference frame
+and scaled with `HudReferenceFrame`, so the same flags work at 1080×608 or 720p.
+
 Render a single transparent preview PNG at `t = 45 s`:
 
 ```bash
 ./gradlew --no-daemon :feature:overlay:renderOverlay \
   -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-overlay-preview.png --preview-time 45"
 ```
+
+Route-card map backdrops (`--map-backdrop`):
+
+| Value | What it does |
+|---|---|
+| `none` (default) | Keeps the 3×3 reference grid; no network at all. |
+| `file` | Draws a local PNG (`--map-image <file.png>`) under the route. |
+| `carto` | Fetches CARTO raster tiles for the session's bounding box, stitches them into a card-sized PNG, and caches tiles + composite under `--map-cache` (default `~/Library/Caches/GRR/hud-map`). |
+
+CARTO needs an API key: `--map-key <key>` or the `GRR_MAP_KEY` environment variable. `--map-style`
+defaults to `dark_all`; `--map-zoom auto|<12..17>` and `--map-supersample 1|2` control resolution.
+Without a key, on a request failure, or when the provider answers with its `API KEY REQUIRED`
+placeholder, the loader logs one line and the card falls back to the grid — a render never fails
+because of the map.
+
+```bash
+./gradlew --no-daemon :feature:overlay:renderOverlay \
+  -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods.png --preview-time 58 --layout pods"
+./gradlew --no-daemon :feature:overlay:renderOverlay \
+  -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --preview-png /tmp/grr-pods-map.png --preview-time 58 --layout pods --map-backdrop carto"
+```
+
+The sample log carries `glat`/`glon` (derived load transfer) so the G widget shows a real trail:
+`node overlay/tools/make-sample-log.mjs` regenerates the JS overlay sample, and
+`node overlay/tools/add-g-load.mjs --in feature/overlay/samples/sample-drive.json` fills the keys
+into an existing log in place.
 
 Stream a 1-second 60 fps ProRes 4444 alpha overlay clip (`t = 44..45 s`):
 

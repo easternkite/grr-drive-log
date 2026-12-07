@@ -30,9 +30,15 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
 - `RoutePoint` and `normalizeRoute(samples, inset)` (`RouteProjection.kt`) — north-up,
   `cos(meanLatitude)`-scaled route projection into `[0, 1] x [0, 1]`.
-- `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `MiniRouteMap`, `OverlayHudLayout`,
-  and `DriveHudOverlay` — stateless Compose Canvas / `BasicText` gauges consuming
+- `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `MiniRouteMap`, `GForceGauge`,
+  `OverlayHudLayout`, and `DriveHudOverlay` — stateless Compose Canvas / `BasicText` gauges consuming
   `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
+- `GForceGauge` draws the 204 dp friction circle: 0.25/0.50/0.75/1.00 g rings, a fading trail of
+  smoothed `GForcePoint` values, the session peak ring, a saturation dot past the outer ring, and
+  optional stand-alone lateral/longitudinal bars. `formatG`/`formatPeakG` are its formatters.
+- `HudPodsGeometry` (absolute 1920×1080 rectangles for the twin-pod option A layout) and
+  `HudReferenceFrame` (uniform `min(w/1920, h/1080)` scale wrapper) — `OverlayHudLayout.Pods` uses
+  both, which keeps the 1080×608 in-app simulator from clipping the right pod.
 - `OverlayRenderOptions`, `OVERLAY_RENDER_USAGE`, `parseOverlayRenderOptions`,
   `OverlayRenderHelpRequestedException` (`jvmMain/.../overlay/render/OverlayRenderOptions.kt`) —
   CLI option parser for the headless renderer.
@@ -89,8 +95,9 @@ and the `jvmMain` video renderer consumes it for headless ProRes export. The par
 ./gradlew --no-daemon :feature:overlay:renderOverlay -PoverlayArgs="--session feature/overlay/samples/sample-drive.json --out /tmp/grr-overlay-1s.mov --start 36 --end 37 --fps 60"
 ```
 
-`testAndroidHostTest` runs the 12 `commonTest` formatter and route-projection tests on Android and
-`jvmTest` runs all 23 JVM tests (including `OverlayFrameRendererTest` and `OverlayRenderOptionsTest`);
-`verifyWeftPlugins` verifies complete `@Preview` coverage across 13 files (`12 composable(s), 6
-preview(s)`, 0 missing, 0 suppressions), and `verifyWeftDependencies` enforces the Weft dependency
-policy (8 declared dependencies).
+`testAndroidHostTest` runs the `commonTest` formatter, route-projection and pod-geometry tests on
+Android and `jvmTest` runs the JVM suite (including `OverlayFrameRendererTest`,
+`OverlayRenderOptionsTest` and the offline `MapBackdropLoaderTest`);
+`verifyWeftPlugins` verifies complete `@Preview` coverage (private layout/drawing helpers carry a
+documented `WEFT_MISSING_COMPOSE_PREVIEW` suppression and are rendered through their public parent's
+preview), and `verifyWeftDependencies` enforces the Weft dependency policy (8 declared dependencies).

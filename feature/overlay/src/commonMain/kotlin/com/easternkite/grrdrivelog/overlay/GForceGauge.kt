@@ -2,116 +2,331 @@ package com.easternkite.grrdrivelog.overlay
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.easternkite.grrdrivelog.core.GForcePoint
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private const val G_RING_STEPS: Int = 4
+private const val G_TRAIL_MIN_STROKE_FRACTION: Float = 3f / 204f
+private const val G_TRAIL_MAX_STROKE_FRACTION: Float = 10f / 204f
+private const val G_TRAIL_MIN_ALPHA: Float = 8f / 255f
+private const val G_TRAIL_MAX_ALPHA: Float = 170f / 255f
+private const val G_OUTER_FRACTION: Float = 0.46f
+private const val G_DOT_HALO_FRACTION: Float = 15f / 204f
+private const val G_DOT_FRACTION: Float = 10f / 204f
+private const val G_DOT_CORE_FRACTION: Float = 4f / 204f
+private const val G_PEAK_RING_FRACTION: Float = 10f / 204f
+private const val G_RING_STROKE: Float = 2f
+private const val G_CROSSHAIR_STROKE: Float = 2f
+private const val G_RING_LABEL_INSET: Float = 3f
+
 /**
- * Compact load-transfer meter: a square g-plot with one dot for the current longitudinal (vertical)
- * and lateral (horizontal) acceleration, plus the two numbers underneath.
+ * Friction-circle load-transfer meter: a ±[rangeG] g-g plot with 0.25/0.50/0.75/1.00 g rings, a
+ * fading 1.5 s trail of smoothed load points ([trail]), the session peak ([peak]) and a bright
+ * current point.
  *
- * The plot spans ±[rangeG] (default 0.8 g), so a hard launch, a hard stop and a brisk corner each
- * move the dot a visible distance without the dot pinning at an edge. A missing reading leaves the
- * dot at the centre and prints an en dash, matching the other gauges.
+ * The dot is placed from [lateralG] (right) and [longitudinalG] (up = accelerating) and clamped to
+ * the outer ring; a raw value beyond the range keeps the dot on the ring and paints a saturation dot
+ * just outside it, so a 1.1 g corner is not silently drawn as 1.0 g. When either reading is unknown
+ * the point is omitted and the rings stay readable, matching the other gauges' en-dash convention.
+ *
+ * [showAxisBars] adds the 160×8 lateral bar under the circle and the 8×136 longitudinal bar to its
+ * left for stand-alone use; inside the twin pod those bars are replaced by the numeric column.
  */
 @Composable
 public fun GForceGauge(
     lateralG: Double?,
     longitudinalG: Double?,
     modifier: Modifier = Modifier,
-    rangeG: Double = 0.8,
+    trail: List<GForcePoint> = emptyList(),
+    peak: GForcePoint? = null,
+    rangeG: Double = 1.0,
     size: Dp = OverlayHudDefaults.GForceGaugeSize,
+    showAxisBars: Boolean = false,
 ) {
     val theme = LocalOverlayHudTheme.current
-    val colors = theme.colors
-    val typography = theme.typography
     val spacing = theme.spacing
-
     val lateral = lateralG?.takeIf { it.isFinite() }
     val longitudinal = longitudinalG?.takeIf { it.isFinite() }
+    val safeRange = if (rangeG.isFinite() && rangeG > 0.0) rangeG else 1.0
+    val ringLabels = rememberGForceRingLabels(size)
+
+    if (!showAxisBars) {
+        Box(modifier = modifier.size(size)) {
+            GForceCircleCanvas(lateral, longitudinal, trail, peak, safeRange, ringLabels)
+        }
+        return
+    }
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BasicText(
-            text = formatG(longitudinal),
-            style = typography.readout.copy(color = colors.text),
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.height(spacing.xs))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(
+                modifier = Modifier
+                    .width(OverlayHudDefaults.GForceAxisBarThickness)
+                    .height(OverlayHudDefaults.GForceLongitudinalBarLength),
+            ) {
+                drawLongitudinalBar(longitudinal, safeRange, theme.colors)
+            }
+            Spacer(modifier = Modifier.width(spacing.sm))
+            Box(modifier = Modifier.size(size)) {
+                GForceCircleCanvas(lateral, longitudinal, trail, peak, safeRange, ringLabels)
+            }
+        }
+        Spacer(modifier = Modifier.height(spacing.sm))
         Canvas(
             modifier = Modifier
-                .size(size)
-                .clip(theme.shapes.small)
-                .background(colors.tube),
+                .width(OverlayHudDefaults.GForceAxisBarLength)
+                .height(OverlayHudDefaults.GForceAxisBarThickness)
+                .offset(x = (OverlayHudDefaults.GForceAxisBarThickness + spacing.sm) / 2f),
         ) {
-            val center = Offset(this.size.width / 2f, this.size.height / 2f)
-            val halfWidth = this.size.width / 2f
-            val halfHeight = this.size.height / 2f
-            drawLine(
-                color = colors.grid,
-                start = Offset(0f, center.y),
-                end = Offset(this.size.width, center.y),
-                strokeWidth = 2f,
-            )
-            drawLine(
-                color = colors.grid,
-                start = Offset(center.x, 0f),
-                end = Offset(center.x, this.size.height),
-                strokeWidth = 2f,
-            )
-            // A 0.5 g reference ring keeps the dot's travel readable between fixed grids.
-            drawCircle(
-                color = colors.grid,
-                radius = minOf(halfWidth, halfHeight) * 0.5f,
-                center = center,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
-            )
-            val x = center.x + (clampFraction(lateral, rangeG) * halfWidth)
-            // Braking (negative longitudinal g) moves the dot towards the bottom of the plot.
-            val y = center.y - (clampFraction(longitudinal, rangeG) * halfHeight)
-            drawLine(
-                color = colors.accent,
-                start = center,
-                end = Offset(x, y),
-                strokeWidth = 4f,
-                cap = StrokeCap.Round,
-            )
-            drawCircle(color = colors.accent, radius = 8f, center = Offset(x, y))
+            drawLateralBar(lateral, safeRange, theme.colors)
         }
-        Spacer(modifier = Modifier.height(spacing.xs))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                text = formatG(lateral),
-                style = typography.label.copy(color = colors.textDim),
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(spacing.xxs))
-            BasicText(
-                text = "G",
-                style = typography.label.copy(color = colors.textDim),
-                maxLines = 1,
+    }
+}
+
+/**
+ * The two ring labels (`0.5`, `1.0`), measured once and only when the dial is large enough for them
+ * to stay apart — at the 96 dp cluster size they would collide with each other and with the dot, so
+ * the rings alone carry the scale there.
+ */
+private data class GForceRingLabels(
+    val half: TextLayoutResult,
+    val full: TextLayoutResult,
+)
+
+// WEFT_MISSING_COMPOSE_PREVIEW: measurement helper for the dial, covered by GForceGaugePreview.
+@Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
+@Composable
+private fun rememberGForceRingLabels(size: Dp): GForceRingLabels? {
+    val theme = LocalOverlayHudTheme.current
+    val measurer = rememberTextMeasurer()
+    val style = theme.typography.micro.copy(color = theme.colors.textDim.copy(alpha = 0.5f))
+    return remember(measurer, style, size) {
+        if (size < OverlayHudDefaults.GForceRingLabelMinSize) {
+            null
+        } else {
+            GForceRingLabels(
+                half = measurer.measure(AnnotatedString("0.5"), style),
+                full = measurer.measure(AnnotatedString("1.0"), style),
             )
         }
     }
+}
+
+// WEFT_MISSING_COMPOSE_PREVIEW: Dial drawing surface; covered by GForceGaugePreview.
+@Suppress("WEFT_MISSING_COMPOSE_PREVIEW")
+@Composable
+private fun GForceCircleCanvas(
+    lateral: Double?,
+    longitudinal: Double?,
+    trail: List<GForcePoint>,
+    peak: GForcePoint?,
+    rangeG: Double,
+    ringLabels: GForceRingLabels?,
+) {
+    val colors = LocalOverlayHudTheme.current.colors
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val dialCenter = Offset(this.size.width / 2f, this.size.height / 2f)
+        val outer = this.size.minDimension * G_OUTER_FRACTION
+        if (outer <= 0f) return@Canvas
+
+        // Dial face and rim.
+        drawCircle(color = colors.surface, radius = outer * 1.02f, center = dialCenter)
+        drawCircle(
+            color = colors.tube,
+            radius = outer * 1.02f,
+            center = dialCenter,
+            style = Stroke(width = G_RING_STROKE),
+        )
+
+        // 0.25 / 0.50 / 0.75 / 1.00 g reference rings and the centre crosshair.
+        for (ring in 1..G_RING_STEPS) {
+            drawCircle(
+                color = colors.grid,
+                radius = outer * ring / G_RING_STEPS,
+                center = dialCenter,
+                style = Stroke(width = G_RING_STROKE),
+            )
+        }
+        drawLine(
+            color = colors.grid,
+            start = Offset(dialCenter.x - outer, dialCenter.y),
+            end = Offset(dialCenter.x + outer, dialCenter.y),
+            strokeWidth = G_CROSSHAIR_STROKE,
+        )
+        drawLine(
+            color = colors.grid,
+            start = Offset(dialCenter.x, dialCenter.y - outer),
+            end = Offset(dialCenter.x, dialCenter.y + outer),
+            strokeWidth = G_CROSSHAIR_STROKE,
+        )
+
+        // Ring labels, right-aligned inside their ring so the plot stays readable and the dot draws
+        // over them when it passes 3 o'clock.
+        if (ringLabels != null) {
+            drawRingLabel(ringLabels.half, dialCenter, outer * 0.5f)
+            drawRingLabel(ringLabels.full, dialCenter, outer)
+        }
+
+        // Fading trail: the oldest segment is thinnest and faintest, the newest sits under the dot.
+        if (trail.size > 1) {
+            val strokeStep = (G_TRAIL_MAX_STROKE_FRACTION - G_TRAIL_MIN_STROKE_FRACTION) /
+                (trail.size - 1).toFloat()
+            for (index in 1 until trail.size) {
+                val progress = index / (trail.size - 1).toFloat()
+                val alpha = G_TRAIL_MIN_ALPHA + (G_TRAIL_MAX_ALPHA - G_TRAIL_MIN_ALPHA) * progress
+                drawLine(
+                    color = colors.accent.copy(alpha = alpha),
+                    start = gOffset(trail[index - 1], dialCenter, outer, rangeG),
+                    end = gOffset(trail[index], dialCenter, outer, rangeG),
+                    strokeWidth = this.size.minDimension *
+                        (G_TRAIL_MIN_STROKE_FRACTION + strokeStep * index),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        // Peak of the session: a hollow white ring on the raw maximum.
+        if (peak != null) {
+            drawCircle(
+                color = colors.text.copy(alpha = 0.6f),
+                radius = this.size.minDimension * G_PEAK_RING_FRACTION,
+                center = gOffset(peak, dialCenter, outer, rangeG),
+                style = Stroke(width = G_RING_STROKE),
+            )
+        }
+
+        // Saturation marker when a raw value exceeds the ring.
+        if (lateral != null && longitudinal != null &&
+            (abs(lateral) > rangeG || abs(longitudinal) > rangeG)
+        ) {
+            drawCircle(
+                color = colors.text.copy(alpha = 0.8f),
+                radius = this.size.minDimension * 0.02f,
+                center = gOffset(
+                    GForcePoint(
+                        lateral = lateral.coerceIn(-rangeG, rangeG) * 1.16,
+                        longitudinal = longitudinal.coerceIn(-rangeG, rangeG) * 1.16,
+                    ),
+                    dialCenter,
+                    outer * 0.9f,
+                    rangeG,
+                ),
+            )
+        }
+
+        // Live point: halo, accent ring, bright core.
+        if (lateral != null && longitudinal != null) {
+            val point = gOffset(GForcePoint(lateral, longitudinal), dialCenter, outer, rangeG)
+            drawCircle(
+                color = colors.accent.copy(alpha = 0.25f),
+                radius = this.size.minDimension * G_DOT_HALO_FRACTION,
+                center = point,
+            )
+            drawCircle(
+                color = colors.accent,
+                radius = this.size.minDimension * G_DOT_FRACTION,
+                center = point,
+            )
+            drawCircle(
+                color = colors.text,
+                radius = this.size.minDimension * G_DOT_CORE_FRACTION,
+                center = point,
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawRingLabel(label: TextLayoutResult, center: Offset, radius: Float) {
+    val x = center.x + radius - label.size.width - G_RING_LABEL_INSET
+    val y = center.y - label.size.height / 2f
+    drawText(label, topLeft = Offset(x, y))
+}
+
+private fun gOffset(point: GForcePoint, center: Offset, outer: Float, rangeG: Double): Offset {
+    val x = center.x + ((point.lateral / rangeG).coerceIn(-1.0, 1.0) * outer).toFloat()
+    val y = center.y - ((point.longitudinal / rangeG).coerceIn(-1.0, 1.0) * outer).toFloat()
+    return Offset(x, y)
+}
+
+private fun DrawScope.drawLateralBar(value: Double?, rangeG: Double, colors: OverlayHudColors) {
+    if (size.width <= 0f || size.height <= 0f) return
+    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+    drawRoundRect(color = colors.tube, topLeft = Offset.Zero, size = size, cornerRadius = radius)
+    val half = size.width / 2f
+    drawLine(
+        color = colors.grid,
+        start = Offset(half, 0f),
+        end = Offset(half, size.height),
+        strokeWidth = 1f,
+    )
+    if (value == null) return
+    val fraction = (value / rangeG).coerceIn(-1.0, 1.0).toFloat()
+    if (fraction == 0f) return
+    val length = half * abs(fraction)
+    drawRoundRect(
+        color = colors.accent,
+        topLeft = Offset(if (fraction >= 0f) half else half - length, 0f),
+        size = Size(length, size.height),
+        cornerRadius = radius,
+    )
+}
+
+private fun DrawScope.drawLongitudinalBar(value: Double?, rangeG: Double, colors: OverlayHudColors) {
+    if (size.width <= 0f || size.height <= 0f) return
+    val radius = CornerRadius(size.width / 2f, size.width / 2f)
+    drawRoundRect(color = colors.tube, topLeft = Offset.Zero, size = size, cornerRadius = radius)
+    val half = size.height / 2f
+    drawLine(
+        color = colors.grid,
+        start = Offset(0f, half),
+        end = Offset(size.width, half),
+        strokeWidth = 1f,
+    )
+    if (value == null) return
+    val fraction = (value / rangeG).coerceIn(-1.0, 1.0).toFloat()
+    if (fraction == 0f) return
+    val length = half * abs(fraction)
+    // Accelerating paints up in `success`, braking down in `brake`.
+    val color = if (fraction >= 0f) colors.acceleratorHigh else colors.brake
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(0f, if (fraction >= 0f) half - length else half),
+        size = Size(size.width, length),
+        cornerRadius = radius,
+    )
 }
 
 /** `"+0.42"`, `"-0.18"`, or an en dash when the value is unknown. */
@@ -122,9 +337,10 @@ public fun formatG(value: Double?): String {
     return (if (rounded > 0) "+" else "") + rounded.toString()
 }
 
-private fun clampFraction(value: Double?, range: Double): Float {
-    if (value == null || !value.isFinite() || range <= 0.0) return 0f
-    return (value / range).coerceIn(-1.0, 1.0).toFloat()
+/** `"0.84"` for the peak line; an en dash when the session has no G reading. */
+public fun formatPeakG(value: Double?): String {
+    if (value == null || !value.isFinite()) return "\u2013"
+    return ((value * 100.0).roundToInt() / 100.0).toString()
 }
 
 @Preview
@@ -132,13 +348,35 @@ private fun clampFraction(value: Double?, range: Double): Float {
 private fun GForceGaugePreview() {
     ProvideOverlayHudTheme {
         Box(modifier = Modifier.background(OverlayHudDefaults.PreviewBackdrop).padding(16.dp)) {
-            Row {
-                GForceGauge(lateralG = 0.42, longitudinalG = -0.31)
-                Spacer(modifier = Modifier.width(16.dp))
-                GForceGauge(lateralG = -0.72, longitudinalG = 0.65)
-                Spacer(modifier = Modifier.width(16.dp))
-                GForceGauge(lateralG = null, longitudinalG = null)
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                GForceGauge(
+                    lateralG = 0.42,
+                    longitudinalG = -0.31,
+                    trail = previewTrail,
+                    peak = GForcePoint(0.62, 0.55),
+                )
+                GForceGauge(
+                    lateralG = -0.72,
+                    longitudinalG = 0.44,
+                    trail = previewTrail.reversed(),
+                    peak = GForcePoint(0.62, 0.55),
+                    size = 160.dp,
+                )
+                GForceGauge(lateralG = null, longitudinalG = null, size = 120.dp)
             }
         }
     }
 }
+
+private val previewTrail: List<GForcePoint> = listOf(
+    GForcePoint(0.05, 0.10),
+    GForcePoint(0.18, 0.02),
+    GForcePoint(0.32, -0.12),
+    GForcePoint(0.44, -0.24),
+    GForcePoint(0.52, -0.30),
+    GForcePoint(0.58, -0.28),
+    GForcePoint(0.62, -0.20),
+    GForcePoint(0.55, -0.18),
+    GForcePoint(0.48, -0.25),
+    GForcePoint(0.42, -0.31),
+)

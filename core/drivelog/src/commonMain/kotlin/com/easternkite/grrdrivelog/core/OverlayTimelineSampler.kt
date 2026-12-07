@@ -1,5 +1,7 @@
 package com.easternkite.grrdrivelog.core
 
+import kotlin.math.pow
+
 /** One interpolated picture of the car at a frame time. */
 public data class InterpolatedTelemetryFrame(
     public val tMs: Long,
@@ -122,6 +124,68 @@ public class OverlayTimelineSampler(
     /** The slice's samples for a route map: first and last are always included. */
     public fun routeSamples(): List<DriveSample> = slice
 
+    /**
+     * The fading g-g trail that ends at [tMs]: `[steps]` samples spread over `[tMs - windowMs, tMs]`
+     * at `windowMs / (steps - 1)` intervals, each run through an exponential moving average so the
+     * derived G values read as a load path instead of per-fix noise.
+     *
+     * The trail is rebuilt from the timeline on every call, so scrubbing, a non-sequential preview
+     * time, or several renderers over one log all produce the same path — no state is carried
+     * between frames. The smoothing runs over the trail samples themselves (not over a live frame
+     * counter), which makes it frame-rate independent: the per-step coefficient is derived from a
+     * 0.35 alpha at 60 fps. A step whose sample lacks either axis is left out and restarts the
+     * smoothing, so a log without G values yields an empty trail rather than a flat line through the
+     * centre.
+     */
+    public fun gForceTrail(
+        tMs: Long,
+        windowMs: Long = DEFAULT_G_FORCE_TRAIL_WINDOW_MILLIS,
+        steps: Int = DEFAULT_G_FORCE_TRAIL_STEPS,
+    ): List<GForcePoint> {
+        if (isEmpty || steps <= 0 || windowMs < 0L) return emptyList()
+        val clamped = tMs.coerceIn(startMs, endMs)
+        val stepMillis = if (steps == 1) 0L else windowMs / (steps - 1)
+        val alpha = smoothingAlphaForStep(stepMillis)
+        var smoothedLateral: Double? = null
+        var smoothedLongitudinal: Double? = null
+        val points = ArrayList<GForcePoint>(steps)
+        for (step in 0 until steps) {
+            val frame = sampleAt(clamped - windowMs + stepMillis * step)
+            val lateral = frame.lateralG?.takeIf { it.isFinite() }
+            val longitudinal = frame.longitudinalG?.takeIf { it.isFinite() }
+            if (lateral == null || longitudinal == null) {
+                smoothedLateral = null
+                smoothedLongitudinal = null
+                continue
+            }
+            smoothedLateral = smoothedLateral?.let { it + (lateral - it) * alpha } ?: lateral
+            smoothedLongitudinal = smoothedLongitudinal?.let { it + (longitudinal - it) * alpha }
+                ?: longitudinal
+            points += GForcePoint(smoothedLateral, smoothedLongitudinal)
+        }
+        return points
+    }
+
+    /**
+     * The largest load the window ever saw, as an unsmoothed pair of raw sample values.
+     *
+     * Smoothing would flatten the top of a spike and under-report the peak, so this reads the raw
+     * [DriveSample.lateralG] / [DriveSample.longitudinalG] of every sample in the slice. Returns
+     * `null` when no sample carries both axes.
+     */
+    public fun peakG(): GForcePoint? {
+        var best: GForcePoint? = null
+        for (sample in slice) {
+            val lateral = sample.lateralG ?: continue
+            val longitudinal = sample.longitudinalG ?: continue
+            if (!lateral.isFinite() || !longitudinal.isFinite()) continue
+            val candidate = GForcePoint(lateral, longitudinal)
+            val current = best
+            if (current == null || candidate.magnitude > current.magnitude) best = candidate
+        }
+        return best
+    }
+
     private fun indexAt(clampedMs: Long): Int {
         var low = 0
         var high = slice.lastIndex
@@ -180,6 +244,27 @@ public class OverlayTimelineSampler(
     public companion object {
         /** Longest sample interval interpolated across before holding the earlier fix. */
         public const val DEFAULT_HOLD_GAP_MILLIS: Long = 5_000L
+
+        /** Window of the fading g-g trail drawn behind the current load point. */
+        public const val DEFAULT_G_FORCE_TRAIL_WINDOW_MILLIS: Long = 1_500L
+
+        /** Number of points sampled across [DEFAULT_G_FORCE_TRAIL_WINDOW_MILLIS] (50 ms apart). */
+        public const val DEFAULT_G_FORCE_TRAIL_STEPS: Int = 30
+
+        /** Trailing-average weight of one point at 60 fps; heavier frames fade more per step. */
+        private const val TRAIL_SMOOTHING_ALPHA_AT_60_FPS: Double = 0.35
+
+        private const val FRAME_MILLIS_AT_60_FPS: Double = 1_000.0 / 60.0
+
+        /**
+         * Converts the 60 fps smoothing weight to one step of [stepMillis], so a 50 ms trail step
+         * carries the same time constant as a 60 fps frame (`1 - (1 - a)^(dt / 16.7)`).
+         */
+        internal fun smoothingAlphaForStep(stepMillis: Long): Double {
+            if (stepMillis <= 0L) return 1.0
+            val ratio = stepMillis / FRAME_MILLIS_AT_60_FPS
+            return (1.0 - (1.0 - TRAIL_SMOOTHING_ALPHA_AT_60_FPS).pow(ratio)).coerceIn(0.0, 1.0)
+        }
 
         private const val STATIONARY_METERS: Double = 1.5
 

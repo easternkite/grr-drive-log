@@ -13,6 +13,7 @@ import { dirname, resolve } from 'node:path';
 import { EARTH_RADIUS_METERS, seededRandom } from '../src/geo.js';
 import { formatDistance } from '../src/format.js';
 import { createTrack } from '../src/interpolate.js';
+import { deriveLoadTransfer } from '../src/gforce.js';
 
 const DEG = Math.PI / 180;
 
@@ -122,7 +123,9 @@ function buildSamples() {
     const targetMps = targetKph / 3.6;
     const accel = targetMps > speedMps ? 1.35 : -2.6;
     speedMps = Math.max(0, speedMps + accel);
-    speedMps = Math.min(speedMps, targetMps + 0.4);
+    // Only trim acceleration overshoot; capping against a lower target would snap the car from
+    // cruising speed to a standstill in one sample (a ~1.5 g wall-stop the G trail would show).
+    if (targetMps > speedMps) speedMps = Math.min(speedMps, targetMps + 0.4);
 
     const position = pointAtDistance(path, distance);
     const lat = path.origin.lat - position.y / path.metersPerDegLat + (random() - 0.5) * 0.000014;
@@ -155,7 +158,8 @@ function buildSamples() {
       trigger: { kind: 'car_bluetooth', deviceName: 'GRANDEUR', deviceAddress: 'A4:50:46:1C:2B:90' },
       appVersion: '1.0.0',
     },
-    samples,
+    // The overlay's G widget reads glat/glon; derive them the way the recorder does.
+    samples: deriveLoadTransfer(samples),
   };
 }
 

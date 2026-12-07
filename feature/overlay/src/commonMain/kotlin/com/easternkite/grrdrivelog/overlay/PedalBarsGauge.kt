@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 
@@ -41,11 +42,13 @@ public fun PedalBarsGauge(
     modifier: Modifier = Modifier,
     throttleFallbackPercent: Double? = null,
     height: Dp = OverlayHudDefaults.PedalBarsHeight,
+    readoutStyle: TextStyle? = null,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
     val typography = theme.typography
     val spacing = theme.spacing
+    val numberStyle = readoutStyle ?: typography.readout
 
     val effectiveAccel = accelPercent ?: throttleFallbackPercent
     val hasAccel = effectiveAccel != null && effectiveAccel.isFinite()
@@ -59,7 +62,7 @@ public fun PedalBarsGauge(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             BasicText(
                 text = formatPercent(effectiveAccel),
-                style = typography.readout.copy(color = if (hasAccel) colors.text else colors.textDim),
+                style = numberStyle.copy(color = if (hasAccel) colors.text else colors.textDim),
                 maxLines = 1,
             )
             Spacer(modifier = Modifier.height(spacing.xs))
@@ -89,7 +92,7 @@ public fun PedalBarsGauge(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             BasicText(
                 text = formatPercent(brakePercent),
-                style = typography.readout.copy(color = if (hasBrake) colors.text else colors.textDim),
+                style = numberStyle.copy(color = if (hasBrake) colors.text else colors.textDim),
                 maxLines = 1,
             )
             Spacer(modifier = Modifier.height(spacing.xs))

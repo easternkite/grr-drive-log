@@ -122,4 +122,118 @@ class OverlayRenderOptionsTest {
             parseOverlayRenderOptions(arrayOf("--help"))
         }
     }
+
+    @Test
+    fun parsesPodsLayoutAndItsAliases() {
+        for (name in listOf("pods", "option-a", "twin-pods")) {
+            val options = parseOverlayRenderOptions(
+                arrayOf("--session", "drive.json", "--out", "hud.mov", "--layout", name),
+                environment = emptyMap(),
+            )
+            assertEquals(OverlayHudLayout.Pods, options.layout, name)
+        }
+    }
+
+    @Test
+    fun mapBackdropDefaultsToNoneAndHasNoCredit() {
+        val options = parseOverlayRenderOptions(
+            arrayOf("--session", "drive.json", "--out", "hud.mov"),
+            environment = emptyMap(),
+        )
+        assertEquals(MapBackdropMode.None, options.mapBackdrop)
+        assertNull(options.mapImagePath)
+        assertNull(options.mapApiKey)
+        assertEquals(MapBackdropConfig.DEFAULT_STYLE, options.mapStyle)
+        assertNull(options.mapZoom)
+        assertEquals(2, options.mapSupersample)
+        assertNull(options.mapCredit)
+    }
+
+    @Test
+    fun parsesCartoFlagsAndFallsBackToTheKeyEnvironmentVariable() {
+        val options = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--out", "hud.mov",
+                "--layout", "pods",
+                "--map-backdrop", "carto",
+                "--map-style", "voyager",
+                "--map-zoom", "16",
+                "--map-supersample", "1",
+                "--map-cache", "/tmp/grr-map",
+            ),
+            environment = mapOf(MAP_KEY_ENV to "env-key"),
+        )
+        assertEquals(MapBackdropMode.Carto, options.mapBackdrop)
+        assertEquals("env-key", options.mapApiKey)
+        assertEquals("voyager", options.mapStyle)
+        assertEquals(16, options.mapZoom)
+        assertEquals(1, options.mapSupersample)
+        assertEquals(Path.of("/tmp/grr-map"), options.mapCacheDirectory)
+        assertEquals("\u00a9 OpenStreetMap \u00a9 CARTO", options.mapCredit)
+
+        val flagged = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--preview-png", "frame.png",
+                "--map-backdrop", "carto",
+                "--map-key", "flag-key",
+                "--map-zoom", "auto",
+            ),
+            environment = mapOf(MAP_KEY_ENV to "env-key"),
+        )
+        assertEquals("flag-key", flagged.mapApiKey)
+        assertNull(flagged.mapZoom)
+        assertEquals("GRR_MAP_KEY", MAP_KEY_ENV)
+    }
+
+    @Test
+    fun mapImageImpliesTheFileBackdropAndNeedsAFile() {
+        val options = parseOverlayRenderOptions(
+            arrayOf(
+                "--session", "drive.json",
+                "--preview-png", "frame.png",
+                "--map-image", "basemap.png",
+            ),
+            environment = emptyMap(),
+        )
+        assertEquals(MapBackdropMode.File, options.mapBackdrop)
+        assertEquals(Path.of("basemap.png"), options.mapImagePath)
+        assertNull(options.mapCredit)
+
+        val error = assertFailsWith<IllegalArgumentException> {
+            parseOverlayRenderOptions(
+                arrayOf("--session", "drive.json", "--out", "hud.mov", "--map-backdrop", "file"),
+                environment = emptyMap(),
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("--map-image"))
+    }
+
+    @Test
+    fun rejectsOutOfRangeMapFlags() {
+        val zoomError = assertFailsWith<IllegalArgumentException> {
+            parseOverlayRenderOptions(
+                arrayOf("--session", "drive.json", "--out", "hud.mov", "--map-zoom", "22"),
+                environment = emptyMap(),
+            )
+        }
+        assertTrue(zoomError.message.orEmpty().contains(OVERLAY_RENDER_USAGE))
+
+        val supersampleError = assertFailsWith<IllegalArgumentException> {
+            parseOverlayRenderOptions(
+                arrayOf("--session", "drive.json", "--out", "hud.mov", "--map-supersample", "3"),
+                environment = emptyMap(),
+            )
+        }
+        assertTrue(supersampleError.message.orEmpty().contains(OVERLAY_RENDER_USAGE))
+
+        val unknownError = assertFailsWith<IllegalArgumentException> {
+            parseOverlayRenderOptions(
+                arrayOf("--session", "drive.json", "--out", "hud.mov", "--map-backdrop", "osm"),
+                environment = emptyMap(),
+            )
+        }
+        assertTrue(unknownError.message.orEmpty().contains(OVERLAY_RENDER_USAGE))
+    }
 }

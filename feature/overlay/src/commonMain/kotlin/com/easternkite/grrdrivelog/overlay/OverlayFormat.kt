@@ -54,6 +54,19 @@ public fun formatPercent(value: Double?): String {
 }
 
 /**
+ * Formats a track distance for the HUD footer: two decimals of a kilometre at or above 1000 m
+ * (`"1.24 km"`), whole metres below it (`"820 m"`), and an en dash for a missing value.
+ */
+public fun formatDistanceKm(meters: Double): String {
+    if (!meters.isFinite() || meters < 0.0) return EN_DASH
+    if (meters < 1_000.0) return "${meters.roundToInt()} m"
+    val hundredths = (meters / 10.0).roundToInt()
+    val whole = hundredths / 100
+    val fraction = hundredths % 100
+    return "$whole.${fraction.toString().padStart(2, '0')} km"
+}
+
+/**
  * Formats elapsed time in milliseconds as `"mm:ss"` under one hour and `"h:mm:ss"` at or above
  * one hour. Negative values clamp to `"00:00"`.
  */

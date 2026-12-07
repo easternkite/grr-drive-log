@@ -68,4 +68,15 @@ class OverlayFormatTest {
         assertEquals("1:00:00", formatElapsed(3_600_000L))
         assertEquals("1:02:03", formatElapsed(3_723_000L))
     }
+
+    @Test
+    fun formatDistanceKmSwitchesUnits() {
+        assertEquals("\u2013", formatDistanceKm(Double.NaN))
+        assertEquals("0 m", formatDistanceKm(0.0))
+        assertEquals("820 m", formatDistanceKm(820.0))
+        assertEquals("1.02 km", formatDistanceKm(1_020.0))
+        assertEquals("1.24 km", formatDistanceKm(1_240.0))
+        assertEquals("12.35 km", formatDistanceKm(12_345.0))
+        assertEquals("13.00 km", formatDistanceKm(12_999.0))
+    }
 }

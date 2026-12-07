@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -22,13 +25,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.easternkite.grrdrivelog.core.DriveSample
 
 /**
  * Compact north-up route card showing the full drive track, the travelled portion up to
  * [progress] (`0f..1f`), a start dot, and the live position marker.
  *
- * When [samples] is empty, renders the card and optional 3×3 reference grid only.
+ * When [background] is supplied it is drawn under the track as the map backdrop; the image is
+ * expected to cover exactly the route bounding box plus the same [RoutePoint] inset, which is what
+ * `:feature:overlay`'s map loader produces. Without a backdrop the card keeps its 3×3 reference grid
+ * so a missing key, an offline run or a failed tile fetch degrades to the previous look instead of
+ * an empty card. [credit] prints the required map attribution, [showNorth] the north-up tick.
  */
 @Composable
 public fun MiniRouteMap(
@@ -37,6 +47,10 @@ public fun MiniRouteMap(
     modifier: Modifier = Modifier,
     showGrid: Boolean = true,
     size: Dp = OverlayHudDefaults.MiniRouteMapSize,
+    height: Dp = size,
+    background: ImageBitmap? = null,
+    credit: String? = null,
+    showNorth: Boolean = true,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
@@ -45,20 +59,56 @@ public fun MiniRouteMap(
 
     Box(
         modifier = modifier
-            .size(size)
+            .size(width = size, height = height)
             .clip(cardShape)
             .background(colors.surface)
             .border(OverlayHudDefaults.SurfaceStrokeWidth, colors.surfaceStroke, cardShape),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (background != null) {
+                drawMapBackdrop(background)
+                // A faint scrim keeps the route line readable over bright map labels.
+                drawRect(color = colors.surface.copy(alpha = 0.22f))
+            }
             drawMiniRouteMap(
                 points = normalized,
                 progress = progress,
-                showGrid = showGrid,
+                showGrid = showGrid && background == null,
                 colors = colors,
             )
         }
+
+        if (showNorth) {
+            BasicText(
+                text = "N",
+                style = theme.typography.caption.copy(color = colors.text.copy(alpha = 0.75f)),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = theme.spacing.xs, end = theme.spacing.sm),
+            )
+        }
+
+        if (credit != null) {
+            BasicText(
+                text = credit,
+                style = theme.typography.caption.copy(color = colors.textDim.copy(alpha = 0.85f)),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = theme.spacing.sm, bottom = theme.spacing.xs),
+            )
+        }
     }
+}
+
+private fun DrawScope.drawMapBackdrop(image: ImageBitmap) {
+    if (size.width <= 0f || size.height <= 0f) return
+    drawImage(
+        image = image,
+        dstOffset = IntOffset.Zero,
+        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+    )
 }
 
 private fun DrawScope.drawMiniRouteMap(
@@ -183,8 +233,13 @@ private fun MiniRouteMapPreview() {
                 .padding(spacing.lg),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
-                MiniRouteMap(samples = samplePreviewRoute, progress = 0.65f)
-                MiniRouteMap(samples = emptyList(), progress = 0f)
+                MiniRouteMap(
+                    samples = samplePreviewRoute,
+                    progress = 0.65f,
+                    size = 320.dp,
+                    credit = "© OpenStreetMap © CARTO",
+                )
+                MiniRouteMap(samples = emptyList(), progress = 0f, size = 200.dp, height = 204.dp)
             }
         }
     }
