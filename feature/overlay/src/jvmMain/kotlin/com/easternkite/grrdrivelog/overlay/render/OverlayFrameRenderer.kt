@@ -7,9 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Density
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveSample
+import com.easternkite.grrdrivelog.core.GForcePoint
 import com.easternkite.grrdrivelog.core.OverlayTimelineSampler
 import com.easternkite.grrdrivelog.overlay.DriveHudOverlay
 import com.easternkite.grrdrivelog.overlay.OverlayHudLayout
@@ -35,6 +37,8 @@ public class OverlayFrameRenderer(
     private val layout: OverlayHudLayout = OverlayHudLayout.Corner,
     startMs: Long = 0L,
     endMs: Long = Long.MAX_VALUE,
+    private val mapBackdrop: ImageBitmap? = null,
+    private val mapCredit: String? = null,
 ) : AutoCloseable {
     init {
         require(width > 0) { "width must be positive, got $width" }
@@ -49,6 +53,9 @@ public class OverlayFrameRenderer(
     )
 
     private val routeSamples: List<DriveSample> = sampler.routeSamples()
+
+    /** Session peak, computed once from the raw samples before the first frame. */
+    private val peakGForce: GForcePoint? = sampler.peakG()
     private val frameState = mutableStateOf(sampler.sampleAt(sampler.startMs))
 
     private val scene: ImageComposeScene = ImageComposeScene(
@@ -56,11 +63,16 @@ public class OverlayFrameRenderer(
         height = height,
         density = Density(1f),
     ) {
+        val frame = frameState.value
         ProvideOverlayHudTheme {
             DriveHudOverlay(
-                frame = frameState.value,
+                frame = frame,
                 route = routeSamples,
                 layout = layout,
+                gForceTrail = sampler.gForceTrail(frame.tMs),
+                peakGForce = peakGForce,
+                mapBackdrop = mapBackdrop,
+                mapCredit = mapCredit,
             )
         }
     }

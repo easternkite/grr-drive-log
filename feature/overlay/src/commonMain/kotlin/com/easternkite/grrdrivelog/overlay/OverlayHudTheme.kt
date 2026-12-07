@@ -60,10 +60,18 @@ public data class OverlayHudTypography(
     public val hero: TextStyle,
     /** Secondary numeric readouts: RPM, steering angle, pedal percentages (`DESIGN.md` `title` + `tnum`). */
     public val readout: TextStyle,
+    /** Twin-pod load-transfer pair (`+0.79` / `-0.24`) — 30 sp tabular, one step above [readout]. */
+    public val readoutLarge: TextStyle,
+    /** Numbers inside the twin-pod gauge cluster (pedal and steering readouts) — 24 sp tabular. */
+    public val podsReadout: TextStyle,
     /** Uppercase captions and units (`ACC`, `BRK`, `STEER`, `RPM`, `km/h`, elapsed time; `DESIGN.md` `label`). */
     public val label: TextStyle,
     /** `GRR DRIVE LOG` wordmark (`DESIGN.md` `caption` / brand stamp). */
     public val brand: TextStyle,
+    /** Friction-circle ring labels and the `PEAK 0.84 g` line — 13 sp tabular. */
+    public val micro: TextStyle,
+    /** Map attribution (`© OpenStreetMap`) — 10 sp, the smallest legible video type. */
+    public val caption: TextStyle,
 )
 
 /** Spacing scale mirroring `WeftSpacing` and `DESIGN.md`'s 4 dp layout grid. */
@@ -154,6 +162,20 @@ public object OverlayHudDefaults {
                 fontSize = 28.sp,
                 fontFeatureSettings = "tnum",
             ),
+            // The load-transfer pair in the right pod: larger than `readout`, still tabular.
+            readoutLarge = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 30.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            // Pedal and steering numbers inside the 292 dp pod cluster.
+            podsReadout = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 24.sp,
+                fontFeatureSettings = "tnum",
+            ),
             // DESIGN.md `label` + `tnum`: uppercase ACC / BRK / STEER / RPM / km/h captions.
             label = TextStyle(
                 fontFamily = FontFamily.Monospace,
@@ -168,6 +190,20 @@ public object OverlayHudDefaults {
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 letterSpacing = 0.28.em,
+                fontFeatureSettings = "tnum",
+            ),
+            // Friction-circle reference labels and the PEAK readout.
+            micro = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            // Map attribution: the licence requires it to stay legible, so 10 sp is the floor.
+            caption = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
                 fontFeatureSettings = "tnum",
             ),
         ),
@@ -205,8 +241,44 @@ public object OverlayHudDefaults {
     /** Default side length of [MiniRouteMap]. */
     public val MiniRouteMapSize: Dp = 320.dp
 
-    /** Default side length of the [GForceGauge] plot. */
-    public val GForceGaugeSize: Dp = 96.dp
+    /** Default side length of the [GForceGauge] friction circle (204 dp ≈ 2.1× the old square plot). */
+    public val GForceGaugeSize: Dp = 204.dp
+
+    /** Square g-plot side used when the G gauge sits inside the legacy corner/strip cluster. */
+    public val GForceCompactSize: Dp = 96.dp
+
+    /** Thickness of the stand-alone lateral/longitudinal G bars. */
+    public val GForceAxisBarThickness: Dp = 8.dp
+
+    /** Length of the horizontal lateral-g bar drawn under the stand-alone friction circle. */
+    public val GForceAxisBarLength: Dp = 160.dp
+
+    /** Length of the vertical longitudinal-g bar drawn left of the stand-alone friction circle. */
+    public val GForceLongitudinalBarLength: Dp = 136.dp
+
+    /** Smallest dial that still shows the `0.5` / `1.0` ring labels without them colliding. */
+    public val GForceRingLabelMinSize: Dp = 140.dp
+
+    /** Speed/RPM arc diameter inside the twin-pod cluster (the legacy corner arc is 320 dp). */
+    public val PodsArcSize: Dp = 292.dp
+
+    /** Steering wheel diameter inside the twin-pod cluster. */
+    public val PodsSteeringSize: Dp = 116.dp
+
+    /** Pedal bar track height inside the twin-pod cluster (keeps the 200 dp stand-alone default). */
+    public val PodsPedalHeight: Dp = 176.dp
+
+    /** Width of the route card inside the right pod. */
+    public val RouteCardWidth: Dp = 200.dp
+
+    /** Height of the route card inside the right pod (slightly taller than wide, matching the pod). */
+    public val RouteCardHeight: Dp = 204.dp
+
+    /** Width of the 1920×1080 reference frame absolute HUD coordinates are authored in. */
+    public val ReferenceFrameWidth: Dp = 1920.dp
+
+    /** Height of the 1920×1080 reference frame absolute HUD coordinates are authored in. */
+    public val ReferenceFrameHeight: Dp = 1080.dp
 
     /** Outer safe-margin padding around the full-frame [DriveHudOverlay] root. */
     public val FramePadding: Dp = 48.dp

@@ -25,7 +25,22 @@ public data class OverlayRenderOptions(
     public val height: Int = 1080,
     public val layout: OverlayHudLayout = OverlayHudLayout.Corner,
     public val ffmpegPath: String = "ffmpeg",
-)
+    public val mapBackdrop: MapBackdropMode = MapBackdropMode.None,
+    public val mapImagePath: Path? = null,
+    public val mapApiKey: String? = null,
+    public val mapStyle: String = MapBackdropConfig.DEFAULT_STYLE,
+    public val mapZoom: Int? = null,
+    public val mapCacheDirectory: Path = MapBackdropConfig.defaultCacheDirectory(),
+    public val mapSupersample: Int = 2,
+) {
+    /** Attribution line the map licence requires; `null` when there is no backdrop. */
+    public val mapCredit: String?
+        get() = when (mapBackdrop) {
+            MapBackdropMode.None -> null
+            MapBackdropMode.File -> null
+            MapBackdropMode.Carto -> "\u00a9 OpenStreetMap \u00a9 CARTO"
+        }
+}
 
 /**
  * Thrown by [parseOverlayRenderOptions] when `--help` is passed so the CLI entrypoint can print
@@ -46,12 +61,22 @@ Options:
   --fps <int>                   Frame rate in 1..240 (default: 60)
   --width <int>                 Frame width in pixels (default: 1920)
   --height <int>                Frame height in pixels (default: 1080)
-  --layout corner|bottom-strip  HUD layout preset (default: corner)
+  --layout corner|bottom-strip|pods
+                                HUD layout preset (default: corner)
   --ffmpeg <path>               Path to ffmpeg executable (default: ffmpeg)
+  --map-backdrop none|carto|file
+                                Route-card map backdrop (default: none = grid card)
+  --map-image <file.png>        Local PNG for --map-backdrop file (no network)
+  --map-key <key>               CARTO API key (or set the GRR_MAP_KEY environment variable)
+  --map-style <style>           CARTO style, e.g. dark_all, dark_nolabels, voyager (default: dark_all)
+  --map-zoom <auto|int>         Tile zoom, or auto to fit the route box (default: auto)
+  --map-cache <dir>             Tile/composite cache (default: ~/Library/Caches/GRR/hud-map)
+  --map-supersample <1|2>       Extra zoom levels beyond the fit zoom (default: 2)
   --verify-pixels               Run headless RGBA/alpha pixel-format self-check and exit
   --help                        Print this usage text and exit 0
 
-At least one of --out or --preview-png is required (unless --verify-pixels or --help is used)."""
+At least one of --out or --preview-png is required (unless --verify-pixels or --help is used).
+Without a CARTO key, or when tiles fail, the route card falls back to its reference grid."""
 
 /**
  * Parses CLI [args] into [OverlayRenderOptions].
@@ -60,7 +85,10 @@ At least one of --out or --preview-png is required (unless --verify-pixels or --
  * [OVERLAY_RENDER_USAGE] and exits `0`. Any invalid, unknown, or missing required argument throws
  * [IllegalArgumentException] with [OVERLAY_RENDER_USAGE] included in its message.
  */
-public fun parseOverlayRenderOptions(args: Array<String>): OverlayRenderOptions {
+public fun parseOverlayRenderOptions(
+    args: Array<String>,
+    environment: Map<String, String> = System.getenv(),
+): OverlayRenderOptions {
     if (args.any { it == "--help" || it == "-h" }) {
         throw OverlayRenderHelpRequestedException()
     }
@@ -76,6 +104,13 @@ public fun parseOverlayRenderOptions(args: Array<String>): OverlayRenderOptions 
     var height = 1080
     var layout = OverlayHudLayout.Corner
     var ffmpegPath = "ffmpeg"
+    var mapBackdrop: MapBackdropMode? = null
+    var mapImagePath: Path? = null
+    var mapApiKey: String? = null
+    var mapStyle = MapBackdropConfig.DEFAULT_STYLE
+    var mapZoom: Int? = null
+    var mapCacheDirectory = MapBackdropConfig.defaultCacheDirectory()
+    var mapSupersample = 2
 
     var index = 0
     while (index < args.size) {
@@ -130,8 +165,49 @@ public fun parseOverlayRenderOptions(args: Array<String>): OverlayRenderOptions 
                 layout = when (raw) {
                     "corner" -> OverlayHudLayout.Corner
                     "bottom-strip" -> OverlayHudLayout.BottomStrip
-                    else -> badArg("Unknown --layout value '$raw' (expected corner or bottom-strip)")
+                    "pods", "option-a", "twin-pods" -> OverlayHudLayout.Pods
+                    else -> badArg(
+                        "Unknown --layout value '$raw' (expected corner, bottom-strip or pods)",
+                    )
                 }
+            }
+            "--map-backdrop" -> {
+                val raw = nextValue()
+                mapBackdrop = when (raw) {
+                    "none" -> MapBackdropMode.None
+                    "carto" -> MapBackdropMode.Carto
+                    "file" -> MapBackdropMode.File
+                    else -> badArg("Unknown --map-backdrop value '$raw' (expected none, carto or file)")
+                }
+            }
+            "--map-image" -> mapImagePath = parsePath(flag, nextValue())
+            "--map-key" -> {
+                val raw = nextValue()
+                if (raw.isBlank()) badArg("--map-key must not be blank")
+                mapApiKey = raw
+            }
+            "--map-style" -> {
+                val raw = nextValue()
+                if (raw.isBlank()) badArg("--map-style must not be blank")
+                mapStyle = raw
+            }
+            "--map-zoom" -> {
+                val raw = nextValue()
+                mapZoom = if (raw == "auto") {
+                    null
+                } else {
+                    val parsed = parseIntArg(flag, raw)
+                    if (parsed !in MIN_ZOOM..MAX_ZOOM) {
+                        badArg("--map-zoom must be auto or $MIN_ZOOM..$MAX_ZOOM, got $parsed")
+                    }
+                    parsed
+                }
+            }
+            "--map-cache" -> mapCacheDirectory = parsePath(flag, nextValue())
+            "--map-supersample" -> {
+                val parsed = parseIntArg(flag, nextValue())
+                if (parsed !in 1..2) badArg("--map-supersample must be 1 or 2, got $parsed")
+                mapSupersample = parsed
             }
             "--ffmpeg" -> {
                 val raw = nextValue()
@@ -150,6 +226,17 @@ public fun parseOverlayRenderOptions(args: Array<String>): OverlayRenderOptions 
     if (endMs != null && endMs < startMs) {
         badArg("--end (${endMs}ms) must not be earlier than --start (${startMs}ms)")
     }
+    val resolvedBackdrop = mapBackdrop ?: if (mapImagePath != null) {
+        MapBackdropMode.File
+    } else {
+        MapBackdropMode.None
+    }
+    if (resolvedBackdrop == MapBackdropMode.File && mapImagePath == null) {
+        badArg("--map-backdrop file requires --map-image <file.png>")
+    }
+    if (resolvedBackdrop == MapBackdropMode.None && mapImagePath != null) {
+        badArg("--map-image needs --map-backdrop file")
+    }
 
     return OverlayRenderOptions(
         sessionPath = resolvedSession,
@@ -163,6 +250,13 @@ public fun parseOverlayRenderOptions(args: Array<String>): OverlayRenderOptions 
         height = height,
         layout = layout,
         ffmpegPath = ffmpegPath,
+        mapBackdrop = resolvedBackdrop,
+        mapImagePath = mapImagePath,
+        mapApiKey = mapApiKey ?: environment[MAP_KEY_ENV]?.takeIf { it.isNotBlank() },
+        mapStyle = mapStyle,
+        mapZoom = mapZoom,
+        mapCacheDirectory = mapCacheDirectory,
+        mapSupersample = mapSupersample,
     )
 }
 
