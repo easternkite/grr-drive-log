@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 public data class OverlayHudColors(
     /** Card fill behind the gauges — translucent cockpit black over video (`DESIGN.md` `surface-variant`). */
     public val surface: Color,
+    /** Twin-pod card fill — one step more translucent than [surface] so the road behind reads through while the gauge readouts stay legible. */
+    public val podSurface: Color,
     /** 1 dp card border (`DESIGN.md` `outline`). */
     public val surfaceStroke: Color,
     /** Primary readout text (`DESIGN.md` `on-surface`). */
@@ -125,6 +127,8 @@ public object OverlayHudDefaults {
         colors = OverlayHudColors(
             // DESIGN.md `surface-variant`: translucent cockpit black over dashcam footage.
             surface = Color(0xA60B0C0E),
+            // DESIGN.md `surface-variant` at 0.58 alpha: the twin-pod fill, lighter than the legacy cards so the road behind shows through.
+            podSurface = Color(0x940B0C0E),
             // DESIGN.md `outline`: subtle 1 dp card border.
             surfaceStroke = Color(0x1AFFFFFF),
             // DESIGN.md `on-surface`: crisp off-white primary readout text.

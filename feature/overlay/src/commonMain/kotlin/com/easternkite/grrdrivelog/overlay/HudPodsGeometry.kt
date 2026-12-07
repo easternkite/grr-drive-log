@@ -23,13 +23,6 @@ public data class HudRect(
         left < other.right && other.left < right && top < other.bottom && other.top < bottom
 }
 
-/** A point in the 1920×1080 reference frame. */
-@Immutable
-public data class HudPoint(
-    public val x: Dp,
-    public val y: Dp,
-)
-
 /**
  * Absolute geometry of the twin-pod ("Option A") HUD, measured from the reference dashcam frame in
  * `grr-hud-research.md` §3.1.
@@ -41,8 +34,11 @@ public data class HudPoint(
  * whole point of the layout.
  */
 public object HudPodsGeometry {
-    /** Left pod: speed/RPM arc, pedal bars and steering wheel, bottom-left over the dark door card. */
-    public val LeftPod: HudRect = HudRect(48.dp, 632.dp, 576.dp, 384.dp)
+    /**
+     * Left pod: speed/RPM arc, pedal bars and steering wheel, bottom-left over the dark door card.
+     * Compact height with the footer removed, ending 24 dp under [SpeedArc].
+     */
+    public val LeftPod: HudRect = HudRect(48.dp, 632.dp, 576.dp, 336.dp)
 
     /** Speed/RPM arc inside [LeftPod] (292 dp, down from the 320 dp corner arc). */
     public val SpeedArc: HudRect = HudRect(88.dp, 652.dp, 292.dp, 292.dp)
@@ -57,9 +53,6 @@ public object HudPodsGeometry {
 
     /** Steering wheel inside [LeftPod], above its angle readout. */
     public val SteeringWheel: HudRect = HudRect(496.dp, 656.dp, 116.dp, 116.dp)
-
-    /** Centre of the pod footer (`1.02 km • 00:36`), horizontally centred in [LeftPod]. */
-    public val LeftPodFooter: HudPoint = HudPoint(336.dp, 980.dp)
 
     /** Right pod: friction circle, load-transfer numbers and the route card, bottom-right. */
     public val RightPod: HudRect = HudRect(1296.dp, 800.dp, 576.dp, 232.dp)
