@@ -33,6 +33,7 @@ class OverlayTimelineSamplerTest {
             steeringAngleDeg = -30.0,
             brakePercent = 0.0,
             accelPedalPercent = 20.0,
+            gear = 3,
         )
         val b = DriveSample(
             offsetMillis = 1_000L,
@@ -46,6 +47,7 @@ class OverlayTimelineSamplerTest {
             steeringAngleDeg = 10.0,
             brakePercent = 40.0,
             accelPedalPercent = 60.0,
+            gear = 4,
         )
         val sampler = OverlayTimelineSampler(log(a, b))
 
@@ -61,6 +63,8 @@ class OverlayTimelineSamplerTest {
         assertEquals(-10.0, mid.steeringAngleDeg!!, absoluteTolerance = 1e-6)
         assertEquals(20.0, mid.brakePercent!!, absoluteTolerance = 1e-6)
         assertEquals(40.0, mid.accelPedalPercent!!, absoluteTolerance = 1e-6)
+        // A gear is a discrete state: the frame holds the sample's gear instead of averaging it.
+        assertEquals(3, mid.gear)
         assertEquals(82.0, mid.coolantTempC!!, absoluteTolerance = 1e-6)
         assertEquals(sampler.cumulativeMeters[1] / 2.0, mid.distanceMeters, absoluteTolerance = 1e-6)
         assertEquals(0.5f, mid.progress, absoluteTolerance = 1e-5f)
@@ -398,5 +402,26 @@ class OverlayTimelineSamplerTest {
         assertTrue(held.held)
         assertEquals(0.0, held.speedKph, absoluteTolerance = 1e-6)
         assertEquals(70.0, sampler.sampleAt(8_000L).speedKph, absoluteTolerance = 1e-6)
+    }
+
+    @Test
+    fun holdsTheGearThroughGapsAndLeavesItNullWithoutOne() {
+        val samples = arrayOf(
+            DriveSample(offsetMillis = 0L, lat = 37.500, lon = 127.000, speedKph = 40.0, gear = 2),
+            DriveSample(offsetMillis = 1_000L, lat = 37.501, lon = 127.000, speedKph = 60.0, gear = 3),
+            DriveSample(offsetMillis = 8_000L, lat = 37.509, lon = 127.000, speedKph = 80.0),
+        )
+        val sampler = OverlayTimelineSampler(log(*samples))
+
+        assertEquals(2, sampler.sampleAt(500L).gear)
+        // A gap longer than the hold window keeps the earlier sample, gear included.
+        val held = sampler.sampleAt(4_000L)
+        assertTrue(held.held)
+        assertEquals(3, held.gear)
+        // The last sample carries no gear (the adapter dropped it), and a held frame shows only its own.
+        assertNull(sampler.sampleAt(8_000L).gear)
+
+        val logless = OverlayTimelineSampler(log(DriveSample(0L, 37.500, 127.000)))
+        assertNull(logless.sampleAt(0L).gear)
     }
 }

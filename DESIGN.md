@@ -384,7 +384,11 @@ no Pretendard travels with a headless render, and every numeric role sets `fontF
   `redlineRpm..maxRpm` band in `brake` underneath, one `textDim` tick per 1,000 rpm, and the live
   `accent` sweep on top. The centre holds the zero-padded speed in `Display`-scale tabular figures
   with `km/h` below it, and the bottom line reads `RPM`. A missing speed draws `---`; a missing rpm
-  leaves the sweep empty.
+  leaves the sweep empty. When the log carries a transmission gear, a `GearBadge` chip sits above the
+  speed (`N` for the neutral/park byte, `1`–`10` for a forward gear); a log without one draws no chip.
+- **`GearBadge`** — the gear chip: `accent` tabular text on a `surface` pill with a `surfaceStroke`
+  edge, `readout` scale on the corner arc and `podsReadout` inside the twin-pod cluster. It reuses
+  the `surface` token rather than the pod fill so it stays legible on both.
 - **`PedalBarsGauge`** — two vertical rounded bars on `tube` tracks: the accelerator fills with a
   vertical `accent`→`success` gradient, the brake with solid `error`. Percentages sit above the bars
   in tabular figures, `ACC` and `BRK` below in `caption`. When the UDS accelerator pedal is absent

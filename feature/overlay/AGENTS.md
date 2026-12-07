@@ -26,16 +26,18 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
 - `OverlayHudTheme.Companion.fromWeft(theme: WeftTheme)` (`androidMain`) — pure bridge mapping
   `LocalWeftTheme.current` onto `OverlayHudTheme` without introducing a Compose dependency on the
   design-system leaf.
-- `formatSpeedKph`, `formatRpm`, `formatSteeringDegrees`, `formatPercent`, `formatElapsed`
-  (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
+- `formatSpeedKph`, `formatRpm`, `formatSteeringDegrees`, `formatPercent`, `formatGear`,
+  `formatElapsed` (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
 - `RoutePoint` and `normalizeRoute(samples, inset)` (`RouteProjection.kt`) — north-up,
   `cos(meanLatitude)`-scaled route projection into `[0, 1] x [0, 1]`.
 - `FollowMapDefaults`, `RouteFix`, `MapTileImage`, `MapTileSource`, `followViewBox`,
   `projectIntoBox`, `remainingRoute` (`FollowCamera.kt`) — the chase camera: a north-up Mercator
   view centred on the car, the road still ahead, and the tile lookup the card draws from.
-- `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `MiniRouteMap`, `GForceGauge`,
-  `OverlayHudLayout`, and `DriveHudOverlay` — stateless Compose Canvas / `BasicText` gauges consuming
-  `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
+- `SteeringWheelGauge`, `PedalBarsGauge`, `RpmSpeedArcGauge`, `GearBadge`, `MiniRouteMap`,
+  `GForceGauge`, `OverlayHudLayout`, and `DriveHudOverlay` — stateless Compose Canvas / `BasicText`
+  gauges consuming `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
+  `GearBadge` is the transmission chip the speed arc draws above its readout when the log carries a
+  gear (`0` → `N`, `1`–`10` → the gear number).
 - `GForceGauge` draws the 204 dp friction circle: 0.25/0.50/0.75/1.00 g rings, a fading trail of
   smoothed `GForcePoint` values, the session peak ring, a saturation dot past the outer ring, and
   optional stand-alone lateral/longitudinal bars. `formatG`/`formatPeakG` are its formatters.
@@ -49,7 +51,11 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   — reusable `ImageComposeScene` renderer producing straight RGBA_8888 frames and PNG previews plus
   a headless RGBA/alpha self-check.
 - `ProResPipeEncoder` (`jvmMain/.../overlay/render/ProResPipeEncoder.kt`) — raw-RGBA pipe into
-  `ffmpeg` (`prores_ks`, profile `4444`, `yuva444p10le`).
+  `ffmpeg` (`prores_ks`, profile `4444`, `yuva444p10le`), naming the path it tried when the binary
+  cannot start and echoing ffmpeg's stderr when it dies mid-render.
+- `formatRenderProgress`, `clampNotice` (`jvmMain/.../overlay/render/RenderProgress.kt`) — the CLI's
+  whole-render percentage/ETA line and the note it prints when a requested time was clamped into the
+  session window.
 - `prepareFollowMapBackdrop`, `FollowMapBackdrop`, `cellOf`/`cellBox`, `maxFollowZoom`
   (`jvmMain/.../overlay/render/FollowMapBackdrop.kt`) — fetches the chase camera's Mapbox static
   tiles once per camera cell into the disk cache and decodes only the tile in view.

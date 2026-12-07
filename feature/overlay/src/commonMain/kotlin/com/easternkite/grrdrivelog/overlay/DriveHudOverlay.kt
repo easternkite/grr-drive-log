@@ -216,6 +216,7 @@ private fun ClusterGauges(
     RpmSpeedArcGauge(
         speedKph = frame.speedKph,
         rpm = frame.rpm,
+        gear = frame.gear,
     )
     PedalBarsGauge(
         accelPercent = frame.accelPedalPercent,
@@ -333,6 +334,7 @@ private fun PodsHudOverlay(
             RpmSpeedArcGauge(
                 speedKph = frame.speedKph,
                 rpm = frame.rpm,
+                gear = frame.gear,
                 size = OverlayHudDefaults.PodsArcSize,
                 modifier = Modifier.offset(
                     x = HudPodsGeometry.SpeedArc.left - HudPodsGeometry.LeftPod.left,
@@ -443,6 +445,7 @@ private val samplePreviewFrame: InterpolatedTelemetryFrame = InterpolatedTelemet
     steeringAngleDeg = -18.0,
     brakePercent = 0.0,
     accelPedalPercent = 42.0,
+    gear = 3,
     lateralG = 0.42,
     longitudinalG = -0.18,
     coolantTempC = 86.0,

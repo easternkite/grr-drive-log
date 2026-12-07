@@ -79,4 +79,14 @@ class OverlayFormatTest {
         assertEquals("12.35 km", formatDistanceKm(12_345.0))
         assertEquals("13.00 km", formatDistanceKm(12_999.0))
     }
+
+    @Test
+    fun formatGearShowsNeutralNumbersAndADash() {
+        assertEquals("\u2013", formatGear(null))
+        assertEquals("N", formatGear(0))
+        assertEquals("1", formatGear(1))
+        assertEquals("10", formatGear(10))
+        assertEquals("\u2013", formatGear(-1))
+        assertEquals("\u2013", formatGear(11))
+    }
 }

@@ -117,6 +117,14 @@ public object DriveLogCodec {
         sample.accelPedalPercent?.let { accelPedal ->
             requireTelemetry(index, "accel pedal", accelPedal, 0.0, MAX_PERCENT)
         }
+        sample.gear?.let { gear ->
+            if (gear !in MIN_GEAR..MAX_GEAR) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_TELEMETRY,
+                    message = "Sample $index has gear $gear outside $MIN_GEAR..$MAX_GEAR",
+                )
+            }
+        }
         sample.lateralG?.let { lateral ->
             requireTelemetry(index, "lateral g", lateral, -MAX_G, MAX_G)
         }
@@ -141,6 +149,9 @@ public object DriveLogCodec {
     private const val MIN_STEERING_DEG: Double = -720.0
     private const val MAX_STEERING_DEG: Double = 720.0
     private const val MAX_PERCENT: Double = 100.0
+
+    /** `01A4` reports `0` for neutral or park; no gearbox has more than [MAX_GEAR] forward gears. */
+    private const val MIN_GEAR: Int = 0
 
     /** The estimator clamps at this value; anything larger in a file is corruption. */
     private const val MAX_G: Double = 2.0

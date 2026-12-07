@@ -12,6 +12,9 @@ private const val MAX_STDERR_LINES: Int = 64
 private const val FLUSH_INTERVAL_NANOS: Long = 1_000_000_000L
 private const val STDERR_JOIN_TIMEOUT_MILLIS: Long = 5_000L
 
+/** Short wait when a write already failed: ffmpeg is usually dead, so do not stall the loop. */
+private const val WRITE_STDERR_JOIN_TIMEOUT_MILLIS: Long = 1_000L
+
 /**
  * Streams raw straight-RGBA video frames directly into an `ffmpeg` subprocess producing Apple
  * ProRes 4444 (`yuva444p10le`) with preserved alpha and no intermediate PNG files.
@@ -61,7 +64,17 @@ public class ProResPipeEncoder(
             .redirectError(ProcessBuilder.Redirect.PIPE)
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
 
-        process = builder.start()
+        process = try {
+            builder.start()
+        } catch (error: IOException) {
+            // A missing or non-executable binary is the most common export failure; say which path
+            // was tried and how to point the renderer at another one instead of dumping a bare errno.
+            throw IllegalStateException(
+                "Cannot start ffmpeg at '$ffmpegPath' (install ffmpeg, or pass --ffmpeg <path>): " +
+                    "${error.message}",
+                error,
+            )
+        }
         stdin = process.outputStream
         stderrThread = Thread(
             {
@@ -94,11 +107,21 @@ public class ProResPipeEncoder(
         require(rgba.size == expectedFrameBytes) {
             "Expected $expectedFrameBytes RGBA bytes per frame, got ${rgba.size}"
         }
-        stdin.write(rgba)
-        val now = System.nanoTime()
-        if (now - lastFlushNanos >= FLUSH_INTERVAL_NANOS) {
-            stdin.flush()
-            lastFlushNanos = now
+        try {
+            stdin.write(rgba)
+            val now = System.nanoTime()
+            if (now - lastFlushNanos >= FLUSH_INTERVAL_NANOS) {
+                stdin.flush()
+                lastFlushNanos = now
+            }
+        } catch (error: IOException) {
+            // A dead encoder (bad arguments, unwritable target, full disk) closes the pipe; surface
+            // its own last words instead of a bare `Broken pipe` from our side.
+            throw IllegalStateException(
+                "ffmpeg stopped accepting frames: ${error.message ?: error.toString()}" +
+                    stderrTailSuffix(WRITE_STDERR_JOIN_TIMEOUT_MILLIS),
+                error,
+            )
         }
     }
 
@@ -124,9 +147,18 @@ public class ProResPipeEncoder(
         val exitCode = process.waitFor()
         stderrThread.join(STDERR_JOIN_TIMEOUT_MILLIS)
         if (exitCode != 0) {
-            val tail = synchronized(stderrTail) { stderrTail.joinToString("\n") }
-            val detail = if (tail.isBlank()) "<no stderr output>" else tail
-            throw IllegalStateException("ffmpeg exited with code $exitCode:\n$detail")
+            throw IllegalStateException(stderrTailSuffix(STDERR_JOIN_TIMEOUT_MILLIS).let { tail ->
+                if (tail.isEmpty()) "ffmpeg exited with code $exitCode:\n<no stderr output>" else
+                    "ffmpeg exited with code $exitCode:$tail"
+            })
         }
+    }
+
+    /** ffmpeg's recorded stderr as a `\n`-prefixed block, or an empty string when it said nothing. */
+    private fun stderrTailSuffix(waitMillis: Long): String {
+        // Give the reader thread a moment to catch up with the last lines a dying process wrote.
+        stderrThread.join(waitMillis)
+        val tail = synchronized(stderrTail) { stderrTail.joinToString("\n") }
+        return if (tail.isBlank()) "" else "\n$tail"
     }
 }

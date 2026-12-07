@@ -169,6 +169,19 @@ class ObdPollPlanTest {
     }
 
     @Test
+    fun anImpossibleGearByteIsDropped() {
+        // 0x0F = 15: no gearbox has a fifteenth gear, so the byte is a torn or non-conforming answer.
+        assertNull(decode(ObdPollSignal.GEAR, "41 A4 0F\r\r"))
+        assertNull(decode(ObdPollSignal.GEAR, "41 A4 FF\r\r"))
+
+        val neutral = assertNotNull(decode(ObdPollSignal.GEAR, "41 A4 00\r\r"))
+        assertEquals(0, neutral.gear)
+
+        val tenth = assertNotNull(decode(ObdPollSignal.GEAR, "41 A4 0A\r\r"))
+        assertEquals(MAX_GEAR, tenth.gear)
+    }
+
+    @Test
     fun mergeKeepsTheSignalsARoundDidNotRead() {
         val carried = ObdTelemetry(rpm = 900.0, speedKph = 20.0, coolantTempC = 80.0, steeringAngleDeg = 1.5)
         val fresh = ObdTelemetry(rpm = 1500.0, brakePressed = true, brakePercent = 12.0)

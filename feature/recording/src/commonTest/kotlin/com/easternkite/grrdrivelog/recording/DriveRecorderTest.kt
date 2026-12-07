@@ -131,6 +131,7 @@ class DriveRecorderTest {
             throttlePct = 12.5,
             coolantTempC = 83.0,
             engineLoadPct = 30.0,
+            gear = 4,
         )
         val recorder = recorder(
             backgroundScope,
@@ -155,6 +156,7 @@ class DriveRecorderTest {
         assertEquals(12.5, sample.throttlePct)
         assertEquals(83.0, sample.coolantTempC)
         assertEquals(30.0, sample.engineLoadPct)
+        assertEquals(4, sample.gear)
         // The GPS speed stays the tracker's own value; the OBD speed is a separate field.
         assertEquals(40.0, sample.speedKph!!, absoluteTolerance = 0.001)
     }

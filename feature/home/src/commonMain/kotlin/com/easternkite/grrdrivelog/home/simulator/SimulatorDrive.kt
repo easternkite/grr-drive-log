@@ -22,6 +22,8 @@ public data class SimulatorTelemetry(
     public val steeringAngleDeg: Double,
     public val progress: Float,
     public val distanceMeters: Double,
+    /** Simulated transmission gear: `0` below walking pace, then `1`–`6` by speed band. */
+    public val gear: Int = 0,
 )
 
 /**
@@ -120,7 +122,22 @@ public object SimulatorDrive {
             steeringAngleDeg = steeringAngleDeg,
             progress = progress,
             distanceMeters = distanceMeters,
+            gear = gearFor(speedKph),
         )
+    }
+
+    /**
+     * The gear a six-speed automatic would be in at [speedKph], so the simulator HUD also exercises
+     * the gear chip. The bands are illustrative, not a model of the Grandeur's shift map.
+     */
+    private fun gearFor(speedKph: Double): Int = when {
+        speedKph < 3.0 -> 0
+        speedKph < 18.0 -> 1
+        speedKph < 36.0 -> 2
+        speedKph < 58.0 -> 3
+        speedKph < 82.0 -> 4
+        speedKph < 108.0 -> 5
+        else -> 6
     }
 
     /** Converts [telemetry] into an [InterpolatedTelemetryFrame] consumable by `DriveHudOverlay`. */
@@ -158,6 +175,7 @@ public object SimulatorDrive {
             steeringAngleDeg = telemetry.steeringAngleDeg,
             brakePercent = telemetry.brakePercent,
             accelPedalPercent = telemetry.throttlePercent,
+            gear = telemetry.gear,
             lateralG = lateralGFromSteering(telemetry.speedKph, telemetry.steeringAngleDeg),
             longitudinalG = longitudinalG(telemetry),
             coolantTempC = DEMO_COOLANT_TEMP_C,

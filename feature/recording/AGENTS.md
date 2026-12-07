@@ -50,8 +50,8 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   (5 s / 10 s / 15 s backoff while recording, foregrounded, or linked to the car, suppressed on
   explicit disconnect), the fast-tick period (`obdPollIntervalMillis`, 80 ms, measured from the start
   of the round so the round itself is part of the period), and `runUdsProbe()`, and the recorder
-  copies the newest reading (including steering, brake and pedal) into each sample through its
-  `obdTelemetry` provider.
+  copies the newest reading (including steering, brake, pedal and the slow-tick gear) into each
+  sample through its `obdTelemetry` provider.
 - The UDS probe is read-only and separate from recording: `runUdsProbe()` pauses the poll job, connects
   the selected adapter when needed, runs `probe()` under the source's operation mutex (so no poll
   command can slip between probe commands), stores the encoded report in

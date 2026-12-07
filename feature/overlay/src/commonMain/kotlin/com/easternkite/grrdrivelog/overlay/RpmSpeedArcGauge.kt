@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
@@ -18,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
@@ -29,27 +32,32 @@ private const val ARC_SWEEP_DEG: Float = 270f
 private const val TICK_STEP_RPM: Double = 1000.0
 
 /**
- * 270° tachometer arc with a centered zero-padded speed readout and bottom RPM readout.
+ * 270° tachometer arc with a centered zero-padded speed readout and bottom RPM readout, plus a gear
+ * chip above the speed when the log carries a transmission gear.
  *
  * The redline band (`[redlineRpm]..[maxRpm]`) is painted underneath the active `accent` RPM sweep
  * so it remains visible as a red zone even when idle. A `null` [speedKph] renders `"---"`, and a
  * `null` [rpm] leaves the sweep empty and prints `"– RPM"`. [maxSpeedKph] defines the gauge's
- * nominal speed ceiling for callers that also scale speed readouts.
+ * nominal speed ceiling for callers that also scale speed readouts. A `null` [gear] draws no chip,
+ * which keeps a log recorded without an adapter rendering exactly as before.
  */
 @Composable
 public fun RpmSpeedArcGauge(
     speedKph: Double?,
     rpm: Double?,
     modifier: Modifier = Modifier,
+    gear: Int? = null,
     maxSpeedKph: Double = 200.0,
     maxRpm: Double = 8000.0,
     redlineRpm: Double = 6500.0,
     size: Dp = OverlayHudDefaults.RpmSpeedArcSize,
+    readoutStyle: TextStyle? = null,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
     val typography = theme.typography
     val spacing = theme.spacing
+    val gearStyle = readoutStyle ?: typography.readout
 
     val hasSpeed = speedKph != null && speedKph.isFinite()
     val clampedSpeed = if (hasSpeed) speedKph.coerceIn(0.0, maxSpeedKph.coerceAtLeast(1.0)) else null
@@ -68,6 +76,10 @@ public fun RpmSpeedArcGauge(
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (gear != null) {
+                GearBadge(gear = gear, readoutStyle = gearStyle)
+                Spacer(modifier = Modifier.height(spacing.xs))
+            }
             BasicText(
                 text = if (clampedSpeed != null) formatSpeedKph(clampedSpeed) else "---",
                 style = typography.hero.copy(color = if (hasSpeed) colors.text else colors.textDim),
@@ -182,7 +194,7 @@ private fun RpmSpeedArcGaugePreview() {
                 .padding(spacing.lg),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
-                RpmSpeedArcGauge(speedKph = 92.4, rpm = 2450.0)
+                RpmSpeedArcGauge(speedKph = 92.4, rpm = 2450.0, gear = 3)
                 RpmSpeedArcGauge(speedKph = null, rpm = null)
             }
         }

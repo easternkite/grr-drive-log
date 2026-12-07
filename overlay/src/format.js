@@ -24,6 +24,15 @@ export function padSpeed(kph) {
   return formatSpeed(kph).padStart(3, '0');
 }
 
+/** Highest forward gear an OBD-II `01A4` answer can carry. */
+export const MAX_GEAR = 10;
+
+/** `N` for the neutral/park byte, the gear number for 1–10, and an en dash when there is no reading. */
+export function formatGear(gear) {
+  if (gear == null || !Number.isInteger(gear) || gear < 0 || gear > MAX_GEAR) return '\u2013';
+  return gear === 0 ? 'N' : String(gear);
+}
+
 export function formatStamp(startedAtMillis, timeZoneOffsetMinutes = 540) {
   const local = new Date(startedAtMillis + timeZoneOffsetMinutes * 60_000);
   const pad = (value) => String(value).padStart(2, '0');

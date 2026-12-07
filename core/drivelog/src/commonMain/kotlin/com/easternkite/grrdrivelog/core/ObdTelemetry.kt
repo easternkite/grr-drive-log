@@ -42,7 +42,8 @@ public enum class ObdPid(
     public fun decode(dataBytes: List<Int>): Double? = when (this) {
         ENGINE_LOAD, THROTTLE, FUEL_LEVEL -> dataBytes.firstOrNull()?.let { byte -> byte * 100.0 / 255.0 }
         COOLANT_TEMP -> dataBytes.firstOrNull()?.let { byte -> (byte - 40).toDouble() }
-        GEAR -> dataBytes.firstOrNull()?.toDouble()
+        // A byte above the gearbox's tenth forward gear is a torn or non-conforming answer, not a gear.
+        GEAR -> dataBytes.firstOrNull()?.takeIf { byte -> byte in 0..MAX_GEAR }?.toDouble()
         ENGINE_RPM ->
             if (dataBytes.size >= 2) {
                 ((dataBytes[0] * 256) + dataBytes[1]) / 4.0
@@ -76,7 +77,7 @@ public data class ObdTelemetry(
     public val brakePressed: Boolean? = null,
     /** Fuel level, 0–100 %, from the slow tick. */
     public val fuelLevelPct: Double? = null,
-    /** Transmission actual gear (`0` neutral or park), from the slow tick. */
+    /** Transmission actual gear (`0` neutral or park, `1`–[MAX_GEAR] forward), from the slow tick. */
     public val gear: Int? = null,
 ) {
     /** True when the adapter answered none of the polled PIDs or UDS readings. */

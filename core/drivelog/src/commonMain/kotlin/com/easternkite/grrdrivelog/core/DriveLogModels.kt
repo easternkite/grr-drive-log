@@ -6,6 +6,14 @@ import kotlinx.serialization.Serializable
 /** Current on-disk schema. The overlay renderer rejects a log whose version it does not know. */
 public const val DRIVE_LOG_SCHEMA_VERSION: Int = 1
 
+/**
+ * Highest forward gear an OBD-II `01A4` answer can carry.
+ *
+ * The standard reports `0` for neutral or park and `1`–`10` for the forward gears; a larger byte is a
+ * torn or non-conforming answer, so the decoder drops it and the codec rejects a log that carries it.
+ */
+public const val MAX_GEAR: Int = 10
+
 /** How a recording session was started. */
 @Serializable
 public enum class TriggerKind {
@@ -54,6 +62,8 @@ public data class SessionMeta(
  * degrees clockwise), [brakePercent] (brake pedal, 0–100 %), and [accelPedalPercent] (accelerator
  * pedal, 0–100 %) — are additive within schema v1: they are absent when no adapter was connected,
  * and the UDS readings stay absent on a car whose adapter does not answer the UDS queries yet. The
+ * transmission gear [gear] is additive the same way, so a log recorded without an adapter or on a
+ * car that refuses `01A4` keeps the older shape. The
  * load-transfer pair [lateralG] and [longitudinalG] is additive the same way: it is derived from the
  * speed and the steering angle, so a log recorded without those readings simply has no g values. A
  * log recorded without them stays byte-identical, and a reader that does not know them ignores them
@@ -77,6 +87,11 @@ public data class DriveSample(
     @SerialName("str") public val steeringAngleDeg: Double? = null,
     @SerialName("brk") public val brakePercent: Double? = null,
     @SerialName("apd") public val accelPedalPercent: Double? = null,
+    /**
+     * Transmission actual gear from OBD-II `01A4`: `0` is neutral or park, `1`–[MAX_GEAR] are the
+     * forward gears. The PID cannot tell park from neutral, so the HUD shows `0` as `N`.
+     */
+    @SerialName("gear") public val gear: Int? = null,
     /** Lateral (cornering) load transfer in g, positive in a right-hand turn. */
     @SerialName("glat") public val lateralG: Double? = null,
     /** Longitudinal load transfer in g, positive while accelerating and negative while braking. */

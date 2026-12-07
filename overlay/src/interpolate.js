@@ -106,6 +106,7 @@ export function sampleAt(track, timeMs, options = {}) {
       speedKph: 0,
       headingDeg: 0,
       distanceMeters: 0,
+      gear: null,
       index: -1,
       held: false,
     };
@@ -125,6 +126,7 @@ export function sampleAt(track, timeMs, options = {}) {
       speedKph: speedAt(current, 0),
       headingDeg: bearings[index],
       distanceMeters: cumulative[index],
+      gear: current.gear ?? null,
       index,
       held: false,
     };
@@ -141,6 +143,7 @@ export function sampleAt(track, timeMs, options = {}) {
       speedKph: speedAt(current, 0),
       headingDeg: bearings[index],
       distanceMeters: cumulative[index],
+      gear: current.gear ?? null,
       index,
       held: false,
     };
@@ -156,6 +159,7 @@ export function sampleAt(track, timeMs, options = {}) {
       speedKph: 0,
       headingDeg: bearings[index],
       distanceMeters: cumulative[index],
+      gear: current.gear ?? null,
       index,
       held: true,
     };
@@ -172,6 +176,8 @@ export function sampleAt(track, timeMs, options = {}) {
     speedKph: currentSpeed + (nextSpeed - currentSpeed) * ratio,
     headingDeg: lerpAngle(bearings[index], bearings[index + 1], ratio),
     distanceMeters: cumulative[index] + (cumulative[index + 1] - cumulative[index]) * ratio,
+    // A gear is a discrete state: hold the current sample's gear across the span.
+    gear: current.gear ?? next.gear ?? null,
     index,
     held: false,
   };

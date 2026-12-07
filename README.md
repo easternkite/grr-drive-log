@@ -76,7 +76,8 @@ The settings card carries two OBD actions next to the read-only probe:
 
 `:feature:overlay` draws the shared Compose Multiplatform telemetry HUD used both in-app (projected
 from `LocalWeftTheme`) and for headless 1080p video compositing: a 270° tachometer/speed arc
-(`RpmSpeedArcGauge`), accelerator and brake pedal bars (`PedalBarsGauge`), a rotating steering wheel
+(`RpmSpeedArcGauge`) with the `01A4` gear as a chip above the speed (`GearBadge`), accelerator and
+brake pedal bars (`PedalBarsGauge`), a rotating steering wheel
 (`SteeringWheelGauge`), a north-up mini route map (`MiniRouteMap`), and the transparent full-frame
 `DriveHudOverlay` composer.
 
@@ -185,7 +186,7 @@ background, foreground and monochrome layers as well as the legacy square and ro
   },
   "samples": [
     { "t": 0, "lat": 37.52, "lon": 126.92, "kph": 0, "brg": 47, "alt": 38,
-      "rpm": 786, "okph": 0, "thr": 11.8, "clt": 83, "load": 21.2 }
+      "rpm": 786, "okph": 0, "thr": 11.8, "clt": 83, "load": 21.2, "gear": 0 }
   ]
 }
 ```
@@ -199,6 +200,11 @@ written only when an adapter answered, so a log recorded without one keeps the o
 reader that does not know them (including the overlay) ignores them. That is why the schema version
 does not change and older logs still load. Their ranges are validated too (RPM `0..20000`, throttle
 and load `0..100`, coolant `-40..250`).
+
+The transmission gear is additive the same way: the slow tick's `01A4` answer is written as an
+integer `gear` (`0` is neutral or park, `1`–`10` a forward gear), and a byte outside that range never
+reaches the log or the HUD. A log recorded without an adapter, or on a car that refuses `01A4`, has
+no `gear` key at all and renders exactly as before.
 
 ## Overlay
 

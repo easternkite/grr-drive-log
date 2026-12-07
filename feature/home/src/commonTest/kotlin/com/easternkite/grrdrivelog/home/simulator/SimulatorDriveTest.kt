@@ -72,10 +72,25 @@ class SimulatorDriveTest {
         assertEquals(telemetry.brakePercent, frame.brakePercent)
         assertEquals(telemetry.progress, frame.progress)
         assertEquals(telemetry.distanceMeters, frame.distanceMeters)
+        assertEquals(telemetry.gear, frame.gear)
         assertFalse(frame.held)
         assertTrue(frame.index in SimulatorDrive.route.indices)
         assertTrue(frame.lat in 37.52..37.53)
         assertTrue(frame.lon in 126.92..126.94)
+    }
+
+    @Test
+    fun theScriptedDriveShiftsThroughTheGearsAndIdlesInNeutral() {
+        val gears = mutableSetOf<Int>()
+        for (elapsed in 0L until SimulatorDrive.loopMillis step 250L) {
+            val telemetry = SimulatorDrive.telemetryAt(elapsed)
+            assertTrue(telemetry.gear in 0..6, "gear out of range: ${telemetry.gear}")
+            // Neutral only below walking pace; every forward gear is a real speed band.
+            if (telemetry.speedKph < 3.0) assertEquals(0, telemetry.gear) else assertTrue(telemetry.gear > 0)
+            gears += telemetry.gear
+        }
+        assertTrue(gears.contains(0), "the lap must pass through a stop")
+        assertTrue(gears.size >= 4, "expected several gears across the lap, got $gears")
     }
 
     @Test

@@ -120,9 +120,31 @@ class DriveLogCodecTest {
     @Test
     fun aSampleWithoutTelemetryKeepsTheOldShape() {
         val text = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0)))
-        listOf("rpm", "okph", "thr", "clt", "load").forEach { key ->
+        listOf("rpm", "okph", "thr", "clt", "load", "gear").forEach { key ->
             assertTrue(!text.contains("\"$key\""), "$key must stay absent without an adapter: $text")
         }
+    }
+
+    @Test
+    fun gearRoundTripsUnderItsOwnKey() {
+        val text = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gear = 3)))
+        assertTrue(text.contains("\"gear\":3"), "gear is written as an integer: $text")
+        assertEquals(3, DriveLogCodec.decode(text).samples.single().gear)
+        val neutral = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gear = 0)))
+        assertEquals(0, DriveLogCodec.decode(neutral).samples.single().gear)
+    }
+
+    @Test
+    fun rejectsAGearOutsideTheOperatingRange() {
+        val tooHigh = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gear = MAX_GEAR + 1)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, tooHigh.reason)
+
+        val negative = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gear = -1)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, negative.reason)
     }
 
     @Test

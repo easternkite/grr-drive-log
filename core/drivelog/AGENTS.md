@@ -55,7 +55,8 @@ contract between the app and the overlay rather than an internal detail of the U
   `UdsDiffReport`/`UdsDiffReportCodec` carry both raw passes plus the changes as
   `uds-diff-YYYYMMDDTHHMMSS.json`.
 - `OverlayTimelineSampler` interpolates 1 Hz logs into smooth overlay frames, preferring ECU
-  `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames.
+  `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames; the
+  discrete transmission gear rides along unchanged instead of being averaged.
 
 ## Dependencies and hierarchy
 

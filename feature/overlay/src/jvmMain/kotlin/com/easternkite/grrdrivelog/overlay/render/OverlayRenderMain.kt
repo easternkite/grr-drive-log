@@ -75,7 +75,9 @@ public fun main(args: Array<String>) {
 
             val previewPath = options.previewPngPath
             if (previewPath != null) {
-                val previewMs = options.previewTimeMs ?: (sampler.startMs + sampler.durationMs / 2L)
+                val requestedPreviewMs = options.previewTimeMs ?: (sampler.startMs + sampler.durationMs / 2L)
+                val previewMs = requestedPreviewMs.coerceIn(sampler.startMs, sampler.endMs)
+                clampNotice("preview", requestedPreviewMs, previewMs)?.let { println(it) }
                 val pngBytes = renderer.renderFramePng(previewMs)
                 previewPath.parent?.let { Files.createDirectories(it) }
                 Files.write(previewPath, pngBytes)
@@ -87,8 +89,14 @@ public fun main(args: Array<String>) {
                 val windowMs = (sampler.endMs - sampler.startMs).coerceAtLeast(0L)
                 val frameCount = ceil(windowMs / 1000.0 * options.fps).toInt()
                 if (frameCount <= 0) {
-                    System.err.println("Render window [${sampler.startMs} ms, ${sampler.endMs} ms] contains 0 frames.")
+                    System.err.println(
+                        "Render window [${sampler.startMs} ms, ${sampler.endMs} ms] contains 0 frames " +
+                            "(the session ends at ${sampler.endMs} ms; pass --start before that).",
+                    )
                     exitProcess(EXIT_USAGE_ERROR)
+                }
+                options.endMs?.let { requestedEnd ->
+                    clampNotice("--end", requestedEnd, sampler.endMs)?.let { println(it) }
                 }
 
                 val startedNanos = System.nanoTime()
@@ -104,8 +112,9 @@ public fun main(args: Array<String>) {
                         val rgba = renderer.renderFrameRgba(tMs)
                         encoder.writeFrame(rgba)
                         val renderedCount = frameIndex + 1
-                        if (renderedCount % options.fps == 0) {
-                            println("frame $renderedCount/$frameCount")
+                        if (renderedCount % options.fps == 0 || renderedCount == frameCount) {
+                            val elapsedSeconds = (System.nanoTime() - startedNanos) / 1_000_000_000.0
+                            println(formatRenderProgress(renderedCount, frameCount, elapsedSeconds))
                         }
                     }
                 }

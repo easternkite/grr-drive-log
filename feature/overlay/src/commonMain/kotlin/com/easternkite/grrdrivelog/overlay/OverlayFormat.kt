@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.overlay
 
+import com.easternkite.grrdrivelog.core.MAX_GEAR
 import kotlin.math.roundToInt
 
 private const val EN_DASH: String = "\u2013"
@@ -51,6 +52,17 @@ public fun formatSteeringDegrees(degrees: Double?): String {
 public fun formatPercent(value: Double?): String {
     if (value == null || !value.isFinite()) return EN_DASH
     return value.coerceIn(0.0, 100.0).roundToInt().toString()
+}
+
+/**
+ * Formats a transmission gear for the HUD: `0` (the `01A4` byte for neutral or park) as `"N"`, a
+ * forward gear as its number (`"1"`–`"10"`), and an en dash (`"–"`) when [gear] is `null` or outside
+ * the range a gearbox reports.
+ */
+public fun formatGear(gear: Int?): String = when {
+    gear == null || gear < 0 || gear > MAX_GEAR -> EN_DASH
+    gear == 0 -> "N"
+    else -> gear.toString()
 }
 
 /**

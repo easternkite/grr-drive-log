@@ -20,6 +20,7 @@ const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(v
 const MIN_STEERING_DEG = -720;
 const MAX_STEERING_DEG = 720;
 const MAX_PERCENT = 100;
+const MAX_GEAR = 10;
 
 function requireTelemetry(index, name, value, minimum, maximum) {
   if (!isFiniteNumber(value) || value < minimum || value > maximum) {
@@ -95,6 +96,14 @@ export function validateDriveLog(data) {
     }
     if (sample.apd != null) {
       requireTelemetry(index, 'accel pedal', sample.apd, 0, MAX_PERCENT);
+    }
+    if (sample.gear != null) {
+      if (!Number.isInteger(sample.gear) || sample.gear < 0 || sample.gear > MAX_GEAR) {
+        throw new DriveLogError(
+          'INVALID_TELEMETRY',
+          `sample ${index} has gear ${sample.gear} outside 0..${MAX_GEAR}`,
+        );
+      }
     }
   });
 

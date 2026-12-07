@@ -1,0 +1,70 @@
+package com.easternkite.grrdrivelog.overlay
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.tooling.preview.Preview
+
+/**
+ * Transmission gear chip for the speed arc: `N` for the neutral/park byte and `1`–`10` for a forward
+ * gear, drawn in `accent` on the card `surface` so it reads over bright and dark footage alike.
+ *
+ * The chip is only composed when a gear reading exists (`gear != null`), so a log recorded without an
+ * OBD-II adapter renders exactly as before. [formatGear] supplies the text, so an out-of-range value
+ * that slipped past validation still shows an en dash instead of a number.
+ */
+@Composable
+public fun GearBadge(
+    gear: Int?,
+    modifier: Modifier = Modifier,
+    readoutStyle: TextStyle? = null,
+) {
+    val theme = LocalOverlayHudTheme.current
+    val colors = theme.colors
+    val typography = theme.typography
+    val spacing = theme.spacing
+    val shapes = theme.shapes
+    val style = readoutStyle ?: typography.readout
+
+    Box(
+        modifier = modifier
+            .clip(shapes.pill)
+            .background(colors.surface)
+            .border(OverlayHudDefaults.SurfaceStrokeWidth, colors.surfaceStroke, shapes.pill)
+            .padding(horizontal = spacing.md, vertical = spacing.xxs),
+    ) {
+        BasicText(
+            text = formatGear(gear),
+            style = style.copy(color = colors.accent),
+            maxLines = 1,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun GearBadgePreview() {
+    ProvideOverlayHudTheme {
+        val spacing = LocalOverlayHudTheme.current.spacing
+        Box(
+            modifier = Modifier
+                .background(OverlayHudDefaults.PreviewBackdrop)
+                .padding(spacing.lg),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
+                GearBadge(gear = 0)
+                GearBadge(gear = 3)
+                GearBadge(gear = 10)
+                GearBadge(gear = null, readoutStyle = LocalOverlayHudTheme.current.typography.podsReadout)
+            }
+        }
+    }
+}

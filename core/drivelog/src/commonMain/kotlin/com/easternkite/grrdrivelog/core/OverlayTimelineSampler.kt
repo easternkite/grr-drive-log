@@ -16,6 +16,8 @@ public data class InterpolatedTelemetryFrame(
     public val steeringAngleDeg: Double?,
     public val brakePercent: Double?,
     public val accelPedalPercent: Double?,
+    /** Transmission gear of the sample the frame is holding, `null` when the log has none. */
+    public val gear: Int?,
     public val lateralG: Double?,
     public val longitudinalG: Double?,
     public val coolantTempC: Double?,
@@ -112,6 +114,8 @@ public class OverlayTimelineSampler(
             steeringAngleDeg = lerpNullable(current.steeringAngleDeg, next.steeringAngleDeg, ratio),
             brakePercent = lerpNullable(current.brakePercent, next.brakePercent, ratio),
             accelPedalPercent = lerpNullable(current.accelPedalPercent, next.accelPedalPercent, ratio),
+            // A gear is a discrete state, not a number to average: hold the sample's gear across the span.
+            gear = current.gear ?: next.gear,
             lateralG = lerpNullable(current.lateralG, next.lateralG, ratio),
             longitudinalG = lerpNullable(current.longitudinalG, next.longitudinalG, ratio),
             coolantTempC = lerpNullable(current.coolantTempC, next.coolantTempC, ratio),
@@ -229,6 +233,7 @@ public class OverlayTimelineSampler(
             steeringAngleDeg = sample.steeringAngleDeg,
             brakePercent = sample.brakePercent,
             accelPedalPercent = sample.accelPedalPercent,
+            gear = sample.gear,
             lateralG = sample.lateralG,
             longitudinalG = sample.longitudinalG,
             coolantTempC = sample.coolantTempC,
@@ -286,6 +291,7 @@ public class OverlayTimelineSampler(
             steeringAngleDeg = null,
             brakePercent = null,
             accelPedalPercent = null,
+            gear = null,
             lateralG = null,
             longitudinalG = null,
             coolantTempC = null,

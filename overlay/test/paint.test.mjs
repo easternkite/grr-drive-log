@@ -89,3 +89,32 @@ test('roundRectPath produces a closed path without throwing', () => {
   assert.equal(pixelAt(data, 100, 50, 30)[3], 255);
   assert.equal(pixelAt(data, 100, 2, 2)[3], 0);
 });
+
+test('paints the gear chip only when the log carries a gear', () => {
+  const width = 960;
+  const height = 540;
+  const layout = createLayout(width, height);
+  const chipCenter = {
+    x: Math.round(layout.speed.x + 16),
+    y: Math.round(layout.speed.baseline - 221 * layout.scale + 13),
+  };
+
+  const withGear = {
+    ...log,
+    samples: log.samples.map((sample, index) => (index === 1 ? { ...sample, gear: 3 } : sample)),
+  };
+
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  const withTrack = createTrack(withGear);
+  paintFrame(ctx, buildScene(withTrack, 1500, createSceneCache(withTrack)), { width, height });
+  const painted = pixelAt(ctx.getImageData(0, 0, width, height).data, width, chipCenter.x, chipCenter.y);
+  assert.ok(painted[3] > 0, `gear chip must paint at ${chipCenter.x},${chipCenter.y}`);
+
+  const plainCanvas = createCanvas(width, height);
+  const plainCtx = plainCanvas.getContext('2d');
+  const plainTrack = createTrack(log);
+  paintFrame(plainCtx, buildScene(plainTrack, 1500, createSceneCache(plainTrack)), { width, height });
+  const empty = pixelAt(plainCtx.getImageData(0, 0, width, height).data, width, chipCenter.x, chipCenter.y);
+  assert.equal(empty[3], 0, 'no chip without a gear reading');
+});

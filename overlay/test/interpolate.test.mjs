@@ -112,3 +112,21 @@ test('binary search finds the sample at or before a time', () => {
   assert.equal(indexAt(track, 1000), 1);
   assert.equal(indexAt(track, 5000), 2);
 });
+
+test('holds the gear across a span and leaves it absent without a reading', () => {
+  const geared = [
+    { t: 0, lat: 37.5, lon: 127.0, kph: 40, brg: 0, gear: 3 },
+    { t: 1000, lat: 37.501, lon: 127.0, kph: 50, brg: 0, gear: 4 },
+    { t: 2000, lat: 37.502, lon: 127.0, kph: 60, brg: 0 },
+  ];
+  const track = createTrack(makeLog(geared));
+  assert.equal(sampleAt(track, 0).gear, 3);
+  // The held sample's gear wins over the next one, so the chip does not flip early.
+  assert.equal(sampleAt(track, 999).gear, 3);
+  assert.equal(sampleAt(track, 1500).gear, 4);
+  // A sample without a gear borrows the next one; the final sample has none.
+  assert.equal(sampleAt(track, 2500).gear, null);
+
+  const plain = createTrack(makeLog(straight));
+  assert.equal(sampleAt(plain, 500).gear, null);
+});

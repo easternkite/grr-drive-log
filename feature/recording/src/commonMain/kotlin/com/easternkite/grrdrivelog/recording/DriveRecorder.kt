@@ -182,7 +182,7 @@ public class DriveRecorder(
                     sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
                         sample.coolantTempC != null || sample.engineLoadPct != null ||
                         sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                        sample.accelPedalPercent != null
+                        sample.accelPedalPercent != null || sample.gear != null
                 }
                 PendingStop(meta = meta, log = provisional, hasObdTelemetry = hasObdTelemetry)
             }
@@ -261,6 +261,7 @@ public class DriveRecorder(
                         brakePercent = reading?.brakePercent
                             ?: reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 },
                         accelPedalPercent = reading?.accelPedalPercent,
+                        gear = reading?.gear,
                         lateralG = load.lateralG,
                         longitudinalG = load.longitudinalG,
                     )

@@ -6,7 +6,7 @@
  * fills the frame with a key color for editors that cannot import alpha video.
  */
 
-import { formatDistance, formatDuration, formatStamp, padSpeed } from './format.js';
+import { formatDistance, formatDuration, formatGear, formatStamp, padSpeed } from './format.js';
 import { createLayout, THEME } from './theme.js';
 
 export function roundRectPath(ctx, x, y, width, height, radius) {
@@ -45,8 +45,37 @@ export function paintFrame(ctx, scene, options = {}) {
   drawBrand(ctx, layout, theme, scene, timeZoneOffsetMinutes);
   drawClock(ctx, layout, theme, scene);
   drawMinimap(ctx, layout, theme, scene, markerImage, options.showCard !== false);
+  drawGear(ctx, layout, theme, scene);
   drawSpeedBlock(ctx, layout, theme, scene);
   return layout;
+}
+
+/**
+ * Gear chip above the speed number: the `01A4` gear in the same amber as the other accents. Logs
+ * recorded without an adapter carry no gear, so the chip takes no space on them.
+ */
+function drawGear(ctx, layout, theme, scene) {
+  if (scene.gear == null) return;
+  const s = (value) => value * layout.scale;
+  const label = formatGear(scene.gear);
+
+  ctx.font = font(layout, s(30));
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const chipHeight = s(52);
+  const chipWidth = Math.max(s(64), ctx.measureText(label).width + s(32));
+  const x = layout.speed.x;
+  const y = layout.speed.baseline - s(221);
+
+  roundRectPath(ctx, x, y, chipWidth, chipHeight, chipHeight / 2);
+  ctx.fillStyle = theme.surface;
+  ctx.fill();
+  ctx.strokeStyle = theme.surfaceStroke;
+  ctx.lineWidth = Math.max(1, s(1));
+  ctx.stroke();
+
+  ctx.fillStyle = theme.amber;
+  ctx.fillText(label, x + chipWidth / 2, y + chipHeight / 2);
 }
 
 function drawBrand(ctx, layout, theme, scene, timeZoneOffsetMinutes) {
