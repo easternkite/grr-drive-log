@@ -26,13 +26,15 @@ includeBuild("build-logic") { name = "grr-build-logic" }
 
 // Consume Weft main (e3a58ea) from source so the app exercises the same modules the harness
 // documents, without publishing artifacts back into the Weft checkout.
-includeBuild("../weft") {
-    dependencySubstitution {
-        substitute(module("run.thespot.weft:weft-core")).using(project(":weft-core"))
-        substitute(module("run.thespot.weft:weft-gps")).using(project(":weft-sensor:gps"))
-        substitute(module("run.thespot.weft:weft-bluetooth")).using(project(":weft-bluetooth"))
-        substitute(module("run.thespot.weft:weft-live")).using(project(":weft-live"))
-        substitute(module("run.thespot.weft:weft-navigation")).using(project(":weft-navigation"))
-        substitute(module("run.thespot.weft:weft-designsystem-montage")).using(project(":weft-designsystem:montage"))
+if (file("../weft").exists()) {
+    includeBuild("../weft") {
+        dependencySubstitution {
+            substitute(module("run.thespot.weft:weft-core")).using(project(":weft-core"))
+            substitute(module("run.thespot.weft:weft-gps")).using(project(":weft-sensor:gps"))
+            substitute(module("run.thespot.weft:weft-bluetooth")).using(project(":weft-bluetooth"))
+            substitute(module("run.thespot.weft:weft-live")).using(project(":weft-live"))
+            substitute(module("run.thespot.weft:weft-navigation")).using(project(":weft-navigation"))
+            substitute(module("run.thespot.weft:weft-designsystem-montage")).using(project(":weft-designsystem:montage"))
+        }
     }
 }
