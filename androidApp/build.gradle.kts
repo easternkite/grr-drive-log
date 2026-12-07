@@ -20,8 +20,8 @@ android {
 
     defaultConfig {
         applicationId = "com.easternkite.grrdrivelog"
-        versionCode = 20
-        versionName = "0.2.18"
+        versionCode = 21
+        versionName = "0.2.19"
     }
 
     testOptions {
