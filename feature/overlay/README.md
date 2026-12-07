@@ -11,8 +11,10 @@ used to preview the HUD and verify video output.
 
 Layouts: `corner` (legacy cluster + route map), `bottom-strip` (single bottom bar), and `pods`
 (research option A: instrument cluster bottom-left, 204 dp friction circle + load numbers + route
-card bottom-right, steering wheel area untouched). `pods` is authored in a 1920×1080 reference frame
-and scaled with `HudReferenceFrame`, so the same flags work at 1080×608 or 720p.
+card bottom-right, steering wheel area untouched, no top-left wordmark so the windshield above the
+pods stays clear — the left pod footer already shows distance and elapsed time). `pods` is authored
+in a 1920×1080 reference frame and scaled with `HudReferenceFrame`, so the same flags work at
+1080×608 or 720p.
 
 Render a single transparent preview PNG at `t = 45 s`:
 

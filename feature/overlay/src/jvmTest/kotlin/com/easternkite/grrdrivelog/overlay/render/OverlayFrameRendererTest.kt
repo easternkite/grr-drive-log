@@ -20,39 +20,7 @@ class OverlayFrameRendererTest {
     @Test
     fun rendersSmallSceneToExpectedRgbaLengthAndPngHeader() {
         System.setProperty("java.awt.headless", "true")
-        val log = DriveLog(
-            session = SessionMeta(
-                id = "20261204T143000-test",
-                startedAtMillis = 1_764_826_200_000L,
-                endedAtMillis = 1_764_826_205_000L,
-            ),
-            samples = listOf(
-                DriveSample(
-                    offsetMillis = 0L,
-                    lat = 37.3945,
-                    lon = 127.1110,
-                    speedKph = 12.0,
-                    bearingDegrees = 45.0,
-                    rpm = 1400.0,
-                    throttlePct = 20.0,
-                    steeringAngleDeg = 0.0,
-                    brakePercent = 0.0,
-                    accelPedalPercent = 22.0,
-                ),
-                DriveSample(
-                    offsetMillis = 5_000L,
-                    lat = 37.3955,
-                    lon = 127.1120,
-                    speedKph = 64.0,
-                    bearingDegrees = 45.0,
-                    rpm = 2400.0,
-                    throttlePct = 38.0,
-                    steeringAngleDeg = 15.0,
-                    brakePercent = 0.0,
-                    accelPedalPercent = 40.0,
-                ),
-            ),
-        )
+        val log = twoSampleLog()
 
         val width = 64
         val height = 36
@@ -76,4 +44,69 @@ class OverlayFrameRendererTest {
         // Double close must be a no-op.
         renderer.close()
     }
+
+    @Test
+    fun podsLayoutLeavesTheWindshieldAboveThePodsClear() {
+        // The twin pods live below 58 % of the 1920×1080 reference frame. Removing the old
+        // `GRR DRIVE LOG` top-left wordmark means nothing may paint above them, where the dashcam
+        // footage shows the windshield.
+        System.setProperty("java.awt.headless", "true")
+        val width = 480
+        val height = 270
+        val renderer = OverlayFrameRenderer(
+            log = twoSampleLog(),
+            width = width,
+            height = height,
+            layout = OverlayHudLayout.Pods,
+        )
+        renderer.use {
+            val rgba = it.renderFrameRgba(2_500L)
+            val firstPodRow = (height * 0.55f).toInt()
+            var paintedAbovePods = 0
+            var paintedInPods = 0
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (rgba[(y * width + x) * 4 + 3].toInt() != 0) {
+                        if (y < firstPodRow) paintedAbovePods++ else paintedInPods++
+                    }
+                }
+            }
+            assertEquals(0, paintedAbovePods, "$paintedAbovePods px painted above the pods")
+            assertTrue(paintedInPods > 0, "the pods layout painted nothing")
+        }
+    }
+
+    private fun twoSampleLog(): DriveLog = DriveLog(
+        session = SessionMeta(
+            id = "20261204T143000-test",
+            startedAtMillis = 1_764_826_200_000L,
+            endedAtMillis = 1_764_826_205_000L,
+        ),
+        samples = listOf(
+            DriveSample(
+                offsetMillis = 0L,
+                lat = 37.3945,
+                lon = 127.1110,
+                speedKph = 12.0,
+                bearingDegrees = 45.0,
+                rpm = 1400.0,
+                throttlePct = 20.0,
+                steeringAngleDeg = 0.0,
+                brakePercent = 0.0,
+                accelPedalPercent = 22.0,
+            ),
+            DriveSample(
+                offsetMillis = 5_000L,
+                lat = 37.3955,
+                lon = 127.1120,
+                speedKph = 64.0,
+                bearingDegrees = 45.0,
+                rpm = 2400.0,
+                throttlePct = 38.0,
+                steeringAngleDeg = 15.0,
+                brakePercent = 0.0,
+                accelPedalPercent = 40.0,
+            ),
+        ),
+    )
 }
