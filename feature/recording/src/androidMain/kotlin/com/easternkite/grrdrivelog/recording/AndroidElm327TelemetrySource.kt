@@ -7,6 +7,7 @@ import android.os.Build
 import com.easternkite.grrdrivelog.core.Elm327Protocol
 import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
 import com.easternkite.grrdrivelog.core.HyundaiUdsTelemetry
+import com.easternkite.grrdrivelog.core.ObdAdaptivePlanner
 import com.easternkite.grrdrivelog.core.ObdPid
 import com.easternkite.grrdrivelog.core.ObdPollPlan
 import com.easternkite.grrdrivelog.core.ObdPollScheduler
@@ -50,12 +51,14 @@ import run.thespot.weft.bluetooth.BluetoothScanFilter
  * timing and a 100 ms serial timeout, selects ISO 15765-4 CAN and falls back to protocol
  * auto-detection if the selected bus is rejected.
  *
- * Each [poll] runs one tick of [ObdPollPlan]: the fast tick reads steering, brake, pedal, RPM and
- * speed over three controller headers, and every third second a slow tick swaps in coolant, fuel,
- * gear, load and throttle. A round only sends `ATSH` when the controller really changes, so three of
- * the five fast queries share the engine header for the price of one switch. A PID the car does not
- * expose is simply absent, and the last value of every other signal is carried into the reading so a
- * short round never blanks the HUD.
+ * Each [poll] runs one round of [ObdPollPlan]: the fast round is composed by [ObdAdaptivePlanner]
+ * from the signals that are overdue (brake, steering and speed first, RPM and the pedal as the
+ * command budget allows), and every third second a slow tick swaps in coolant, fuel, gear, load and
+ * throttle. A round only sends `ATSH` when the controller really changes, so queries that share an
+ * engine header cost one switch between them. A PID the car does not expose is simply absent — and
+ * after a few silent rounds the planner stops paying for it every round — while the last value of
+ * every other signal is carried into the reading so a short round never blanks the HUD. Each answer
+ * is published as it arrives, so the needle moves with the round instead of after it.
  *
  * Every conversation is serialized by [operationMutex] because the transport allows one outstanding
  * GATT operation at a time. Notifications are buffered in [incoming] by [readerJob] so a response can
@@ -78,6 +81,8 @@ public class AndroidElm327TelemetrySource(
     private var currentTxHeader: String? = null
     private var currentResponder: String? = null
     private val pollScheduler = ObdPollScheduler()
+    /** Composes each fast round from what is overdue; a signal that never answers is backed off. */
+    private val planner = ObdAdaptivePlanner()
     private var lastFuelLevelPct: Double? = null
     private var lastGear: Int? = null
     private var lastCoolantTempC: Double? = null
@@ -383,9 +388,13 @@ public class AndroidElm327TelemetrySource(
     }
 
     private suspend fun pollLiveRound(): ObdTelemetry? {
-        val tick = pollScheduler.tick(System.currentTimeMillis())
+        val nowMillis = System.currentTimeMillis()
+        val tick = pollScheduler.tick(nowMillis)
+        // The fast round is composed from what is overdue inside a command budget, so the round stays
+        // short enough for the HUD to feel it; the slow tick keeps its fixed housekeeping list.
+        val fast = tick == ObdPollTick.FAST
         val requests = when (tick) {
-            ObdPollTick.FAST -> ObdPollPlan.fast
+            ObdPollTick.FAST -> planner.round(nowMillis, currentTxHeader, currentResponder)
             ObdPollTick.SLOW -> ObdPollPlan.slow
         }
         var fresh = ObdTelemetry()
@@ -402,9 +411,20 @@ public class AndroidElm327TelemetrySource(
                     currentResponder = step.request.responder
                 }
                 val response = request(step.request.wireCommand, LIVE_PID_TIMEOUT_MILLIS) ?: continue
-                val value = ObdPollPlan.decode(step.request, response) ?: continue
+                val value = ObdPollPlan.decode(step.request, response)
+                if (fast) planner.observe(step.request, answered = value != null, atMillis = System.currentTimeMillis())
+                if (value == null) continue
                 fresh = fresh.merge(value)
                 answered = true
+                // Publish as each answer lands instead of at the end of the round: a value that came
+                // back in the first commands is already worth showing, and waiting for the whole round
+                // is exactly the half-beat the HUD was slow by.
+                mutableStatus.update {
+                    it.copy(
+                        telemetry = carriedReading().merge(fresh),
+                        readingAtMillis = System.currentTimeMillis(),
+                    )
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -700,6 +720,7 @@ public class AndroidElm327TelemetrySource(
         currentTxHeader = null
         currentResponder = null
         pollScheduler.reset()
+        planner.reset()
         reactiveRound = 0
         reactiveMaintenanceStep = 0
         reactiveAtstApplied = false

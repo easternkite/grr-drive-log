@@ -169,6 +169,13 @@ public object ObdPollPlan {
     )
 
     /**
+     * The live request that carries [signal], for the adaptive planner and the sources that compose
+     * their own round; `null` for a housekeeping signal, which the slow tick owns.
+     */
+    public fun fastSignal(signal: ObdPollSignal): ObdPollRequest? =
+        fast.firstOrNull { it.signal == signal }
+
+    /**
      * Expands [requests] into the exact command order the adapter sees, given the header and receive
      * filter it is already addressed to.
      *
