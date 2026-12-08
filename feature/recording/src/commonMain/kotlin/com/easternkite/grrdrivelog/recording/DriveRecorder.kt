@@ -233,25 +233,17 @@ public class DriveRecorder(
                         time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
                     }?.telemetry
                     val sampleSpeedKph = speedKph ?: reading?.speedKph
-                    // Torn MDPS bytes and one-frame adapter misreads must not reach the log or the G load.
-                    // The course lets the filter tell a stale trusted angle from a torn reading.
-                    val steeringAngleDeg = steeringFilter.accept(
-                        rawDeg = reading?.steeringAngleDeg,
-                        speedKph = sampleSpeedKph,
-                        atMillis = location.timestampMillis,
-                        courseDeg = location.bearingDegrees?.normalizeBearing(),
-                    )
-                    val load = gForces.sample(
-                        speedKph = sampleSpeedKph,
-                        steeringAngleDeg = steeringAngleDeg,
-                        atMillis = location.timestampMillis,
-                    )
-                    val sample = DriveSample(
+                    val bearing = location.bearingDegrees?.normalizeBearing()
+                    val filter = gpsSampleFilter ?: return@withLock
+                    // Screen the fix before the steering filter sees it: a fix that never reaches the log
+                    // must not move the filter's trusted angle, its reading clock, or its course window,
+                    // or a dropped course could satisfy the guard behind a kept fix's back.
+                    val candidate = DriveSample(
                         offsetMillis = offset,
                         lat = location.latitude,
                         lon = location.longitude,
                         speedKph = speedKph,
-                        bearingDegrees = location.bearingDegrees?.normalizeBearing(),
+                        bearingDegrees = bearing,
                         altitudeMeters = location.altitudeMeters,
                         accuracyMeters = location.horizontalAccuracyMeters,
                         rpm = reading?.rpm,
@@ -259,32 +251,42 @@ public class DriveRecorder(
                         throttlePct = reading?.throttlePct,
                         coolantTempC = reading?.coolantTempC,
                         engineLoadPct = reading?.engineLoadPct,
-                        steeringAngleDeg = steeringAngleDeg,
                         brakePercent = reading?.brakePercent
                             ?: reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 },
                         accelPedalPercent = reading?.accelPedalPercent,
                         gear = reading?.gear,
+                    )
+                    val decision = filter.decide(candidate, last)
+                    if (decision is GpsSampleDecision.Drop) return@withLock
+                    // A parked car keeps its clock and speed readout live; its track does not move.
+                    if (decision == GpsSampleDecision.Stationary) {
+                        publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
+                        return@withLock
+                    }
+
+                    // Torn MDPS bytes and one-frame adapter misreads must not reach the log or the G load.
+                    // The course lets the filter tell a stale trusted angle from a torn reading.
+                    val steeringAngleDeg = steeringFilter.accept(
+                        rawDeg = reading?.steeringAngleDeg,
+                        speedKph = sampleSpeedKph,
+                        atMillis = location.timestampMillis,
+                        courseDeg = bearing,
+                    )
+                    val load = gForces.sample(
+                        speedKph = sampleSpeedKph,
+                        steeringAngleDeg = steeringAngleDeg,
+                        atMillis = location.timestampMillis,
+                    )
+                    val sample = candidate.copy(
+                        steeringAngleDeg = steeringAngleDeg,
                         lateralG = load.lateralG,
                         longitudinalG = load.longitudinalG,
                     )
-                    val filter = gpsSampleFilter ?: return@withLock
-                    when (filter.decide(sample, last)) {
-                        GpsSampleDecision.Keep -> {
-                            samples += sample
-                            if (last != null) {
-                                distanceMeters += legDistanceMeters(last, sample)
-                            }
-                            publishLive(offsetMillis = offset, sample = sample)
-                        }
-                        GpsSampleDecision.Reanchor -> {
-                            samples += sample
-                            publishLive(offsetMillis = offset, sample = sample)
-                        }
-                        // A parked car keeps its clock and speed readout live; its track does not move.
-                        GpsSampleDecision.Stationary ->
-                            publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
-                        is GpsSampleDecision.Drop -> return@withLock
+                    samples += sample
+                    if (decision == GpsSampleDecision.Keep && last != null) {
+                        distanceMeters += legDistanceMeters(last, sample)
                     }
+                    publishLive(offsetMillis = offset, sample = sample)
                 }
             }
         } catch (error: GpsException) {

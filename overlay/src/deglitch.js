@@ -55,6 +55,8 @@ export const MAX_CONSECUTIVE_REJECTS = 3;
 export const GAP_RESET_MILLIS = 5000;
 /** Fixes the course guard compares each fold against. */
 export const COURSE_WINDOW_SAMPLES = 3;
+/** Most fixes the guard retains, so even a burst denser than the recorder's floor stays bounded. */
+export const COURSE_MAX_SAMPLES = 16;
 /** The window must cover at least this much time before the course can reject a fold. */
 export const COURSE_MIN_SPAN_MILLIS = 2000;
 /** How far the folded trajectory may miss the recorded heading before the course is heard. */
@@ -68,6 +70,8 @@ export const HELD = 'held';
 export const RELEASED = 'released';
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+
+const sum = (values) => values.reduce((total, value) => total + value, 0);
 
 const DEG_PER_RAD = 180 / Math.PI;
 
@@ -97,6 +101,7 @@ export class SteeringDeglitcher {
     this.maxConsecutiveRejects = options.maxConsecutiveRejects ?? MAX_CONSECUTIVE_REJECTS;
     this.gapResetMillis = options.gapResetMillis ?? GAP_RESET_MILLIS;
     this.courseWindowSamples = options.courseWindowSamples ?? COURSE_WINDOW_SAMPLES;
+    this.courseMaxSamples = options.courseMaxSamples ?? COURSE_MAX_SAMPLES;
     this.courseMinSpanMillis = options.courseMinSpanMillis ?? COURSE_MIN_SPAN_MILLIS;
     this.courseMinMismatchDeg = options.courseMinMismatchDeg ?? COURSE_MIN_MISMATCH_DEG;
     this.courseImprovementRatio = options.courseImprovementRatio ?? COURSE_IMPROVEMENT_RATIO;
@@ -182,27 +187,67 @@ export class SteeringDeglitcher {
    * (and the fold stands) when the log carries no course or the window is too short to tell.
    */
   #courseRejectsFold(folded, rawDeg, speedKph, atMillis, courseDeg) {
-    if (this.courseWindow.length < this.courseWindowSamples) return false;
-    const nodes = [...this.courseWindow, { atMillis, courseDeg, speedKph }];
-    if (nodes.at(-1).atMillis - nodes[0].atMillis < this.courseMinSpanMillis) return false;
+    const nodes = this.#evidenceWindow({ atMillis, courseDeg, speedKph });
+    if (nodes === null) return false;
     const candidate = nodes.length - 1;
-    const published = this.#courseError(nodes, (index) =>
+    const published = this.#courseErrors(nodes, (index) =>
       index === candidate ? folded : nodes[index].publishedDeg,
     );
-    const raw = this.#courseError(nodes, (index) =>
+    const raw = this.#courseErrors(nodes, (index) =>
       index === candidate ? rawDeg : nodes[index].rawDeg,
     );
     if (published === null || raw === null) return false;
-    return published >= this.courseMinMismatchDeg && raw <= published * this.courseImprovementRatio;
+    const publishedTotal = sum(published);
+    const rawTotal = sum(raw);
+    // The window total keeps a single noisy course step from deciding on its own, but a window of
+    // honest readings must not admit a new torn one either: the candidate's own segment has to
+    // support its release, so a reading a different tier away cannot ride on earlier evidence.
+    return (
+      publishedTotal >= this.courseMinMismatchDeg &&
+      rawTotal <= publishedTotal * this.courseImprovementRatio &&
+      raw[candidate] <= published[candidate] * this.courseImprovementRatio
+    );
   }
 
-  /** Total heading error, in degrees, of one hypothesis against the course over [nodes]. */
-  #courseError(nodes, heldAt) {
-    let error = 0;
+  /**
+   * The recent fixes the course is read over, oldest first and ending with [candidate], or `null`
+   * when they do not reach [courseMinSpanMillis].
+   *
+   * The history is kept by elapsed coverage, not by a count: three fixes 500 ms apart span only
+   * 1500 ms, which would abstain for a whole drive at the recorder's 500 ms sampling floor, while a
+   * longer history would let old readings outvote the candidate. So a fix older than the newest
+   * courseWindowSamples is kept only while the rest still covers the minimum span.
+   */
+  #evidenceWindow(candidate) {
+    if (this.courseWindow.length < this.courseWindowSamples) return null;
+    const fixes = [...this.courseWindow, candidate];
+    const latest = fixes.at(-1).atMillis;
+    let start = 0;
+    while (
+      fixes.length - start - 1 > this.courseWindowSamples &&
+      latest - fixes[start + 1].atMillis >= this.courseMinSpanMillis
+    ) {
+      start += 1;
+    }
+    const nodes = fixes.slice(start);
+    if (nodes.at(-1).atMillis - nodes[0].atMillis < this.courseMinSpanMillis) return null;
+    return nodes;
+  }
+
+  /**
+   * Heading error, in degrees, of one hypothesis against the course over [nodes], one entry per
+   * interval and index `0` unused.
+   *
+   * Each interval is scored with the reading in effect over it, which is the later of its two fixes:
+   * the move from one fix to the next is what that reading produced, so the candidate's own segment
+   * is scored with the value being released instead of the reading before it.
+   */
+  #courseErrors(nodes, heldAt) {
+    const errors = nodes.map(() => 0);
     for (let index = 1; index < nodes.length; index += 1) {
       const before = nodes[index - 1];
       const after = nodes[index];
-      const held = heldAt(index - 1);
+      const held = heldAt(index);
       if (!isFiniteNumber(held) || !isFiniteNumber(before.courseDeg) || !isFiniteNumber(after.courseDeg)) {
         return null;
       }
@@ -210,15 +255,21 @@ export class SteeringDeglitcher {
       const elapsed = after.atMillis - before.atMillis;
       if (!(elapsed > 0)) return null;
       const turned = shortestTurnDeg(before.courseDeg, after.courseDeg);
-      error += Math.abs(turned - headingChangeDeg(held, before.speedKph, elapsed));
+      errors[index] = Math.abs(turned - headingChangeDeg(held, before.speedKph, elapsed));
     }
-    return error;
+    return errors;
   }
 
   #rememberFix(atMillis, courseDeg, publishedDeg, rawDeg, speedKph) {
     if (!isFiniteNumber(courseDeg)) return;
     this.courseWindow.push({ atMillis, courseDeg, publishedDeg, rawDeg, speedKph });
-    while (this.courseWindow.length > this.courseWindowSamples) this.courseWindow.shift();
+    // Hold the newest fixes until they cover the minimum span, so a 500 ms cadence reaches the
+    // 2000 ms the guard needs; the cap keeps a burst of denser fixes than the recorder produces bounded.
+    const latest = this.courseWindow.at(-1).atMillis;
+    while (this.courseWindow.length > 2 && latest - this.courseWindow[1].atMillis >= this.courseMinSpanMillis) {
+      this.courseWindow.shift();
+    }
+    while (this.courseWindow.length > this.courseMaxSamples) this.courseWindow.shift();
   }
 
   #settle(value, atMillis, decision, courseDeg = null, rawDeg = null, speedKph = null) {

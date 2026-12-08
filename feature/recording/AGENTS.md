@@ -85,6 +85,11 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   course: when an angle adopted while parking was itself a torn pair, every honest reading a tier
   away from it folds back onto it and nothing re-anchors at 20–60 km/h — the last few fixes are used
   to show that the raw reading explains the recorded heading far better, and the fold is released.
+  That evidence window is the newest fixes covering at least 2000 ms, so the 500 ms cadence the
+  recorder allows still reaches it, and a release needs the current reading itself to back it: a
+  window of honest readings cannot admit a new torn one. Only a fix that reaches the log feeds the
+  filter — `GpsSampleFilter.decide` runs first, so a dropped or stationary fix moves neither the
+  trusted angle, the reading clock, nor the course window.
 
 ## Dependencies and hierarchy
 

@@ -158,37 +158,78 @@ public class SteeringAngleFilter(
         atMillis: Long,
         courseDeg: Double?,
     ): Boolean {
-        if (courseWindow.size < COURSE_WINDOW_SAMPLES) return false
-        val nodes = courseWindow + Fix(atMillis, courseDeg, folded, rawDeg, speedKph)
-        if (nodes.last().atMillis - nodes.first().atMillis < COURSE_MIN_SPAN_MILLIS) return false
+        val nodes = evidenceWindow(Fix(atMillis, courseDeg, folded, rawDeg, speedKph)) ?: return false
         val candidate = nodes.lastIndex
-        val published = courseError(nodes) { index -> if (index == candidate) folded else nodes[index].publishedDeg }
-        val raw = courseError(nodes) { index -> if (index == candidate) rawDeg else nodes[index].rawDeg }
-        return published != null && raw != null &&
-            published >= COURSE_MIN_MISMATCH_DEG && raw <= published * COURSE_IMPROVEMENT_RATIO
+        val published = courseErrors(nodes) { index -> if (index == candidate) folded else nodes[index].publishedDeg }
+            ?: return false
+        val raw = courseErrors(nodes) { index -> if (index == candidate) rawDeg else nodes[index].rawDeg }
+            ?: return false
+        // The window total keeps a single noisy course step from deciding on its own, but a window of
+        // honest readings must not admit a new torn one either: the candidate's own segment has to
+        // support its release, so a reading a different tier away cannot ride on earlier evidence.
+        return published.sum() >= COURSE_MIN_MISMATCH_DEG &&
+            raw.sum() <= published.sum() * COURSE_IMPROVEMENT_RATIO &&
+            raw[candidate] <= published[candidate] * COURSE_IMPROVEMENT_RATIO
     }
 
-    /** Total heading error, in degrees, of one hypothesis against the course over [nodes]. */
-    private fun courseError(nodes: List<Fix>, heldAt: (Int) -> Double?): Double? {
-        var error = 0.0
+    /**
+     * The recent fixes the course is read over, oldest first and ending with [candidate]; `null` when
+     * they do not reach [COURSE_MIN_SPAN_MILLIS].
+     *
+     * The history is kept by elapsed coverage, not by a count: three fixes 500 ms apart span only
+     * 1500 ms, which would abstain for a whole drive at the recorder's 500 ms sampling floor, while a
+     * longer history would let old readings outvote the candidate. So a fix older than the newest
+     * COURSE_WINDOW_SAMPLES is kept only while the rest still covers the minimum span.
+     */
+    private fun evidenceWindow(candidate: Fix): List<Fix>? {
+        if (courseWindow.size < COURSE_WINDOW_SAMPLES) return null
+        val fixes = courseWindow + candidate
+        val latest = fixes.last().atMillis
+        var start = 0
+        while (fixes.size - start - 1 > COURSE_WINDOW_SAMPLES &&
+            latest - fixes[start + 1].atMillis >= COURSE_MIN_SPAN_MILLIS
+        ) {
+            start += 1
+        }
+        val nodes = fixes.subList(start, fixes.size)
+        if (nodes.last().atMillis - nodes.first().atMillis < COURSE_MIN_SPAN_MILLIS) return null
+        return nodes
+    }
+
+    /**
+     * Heading error, in degrees, of one hypothesis against the course over [nodes], one entry per
+     * interval and index `0` unused.
+     *
+     * Each interval is scored with the reading in effect over it, which is the later of its two fixes:
+     * the move from one fix to the next is what that reading produced, so the candidate's own segment
+     * is scored with the value being released instead of the reading before it.
+     */
+    private fun courseErrors(nodes: List<Fix>, heldAt: (Int) -> Double?): List<Double>? {
+        val errors = MutableList(nodes.size) { 0.0 }
         for (index in 1..nodes.lastIndex) {
             val before = nodes[index - 1]
             val after = nodes[index]
-            val held = heldAt(index - 1) ?: return null
+            val held = heldAt(index) ?: return null
             val fromCourse = before.courseDeg ?: return null
             val toCourse = after.courseDeg ?: return null
             val speed = before.speedKph ?: return null
             val elapsed = after.atMillis - before.atMillis
             if (elapsed <= 0L) return null
-            error += abs(shortestTurnDeg(fromCourse, toCourse) - headingChangeDeg(held, speed, elapsed))
+            errors[index] = abs(shortestTurnDeg(fromCourse, toCourse) - headingChangeDeg(held, speed, elapsed))
         }
-        return error
+        return errors
     }
 
     private fun rememberFix(atMillis: Long, courseDeg: Double?, publishedDeg: Double, rawDeg: Double, speedKph: Double?) {
         if (courseDeg == null) return
         courseWindow.add(Fix(atMillis, courseDeg, publishedDeg, rawDeg, speedKph))
-        while (courseWindow.size > COURSE_WINDOW_SAMPLES) courseWindow.removeAt(0)
+        // Hold the newest fixes until they cover the minimum span, so a 500 ms cadence reaches the
+        // 2000 ms the guard needs; the cap keeps a burst of denser fixes than the recorder produces bounded.
+        val latest = courseWindow.last().atMillis
+        while (courseWindow.size > 2 && latest - courseWindow[1].atMillis >= COURSE_MIN_SPAN_MILLIS) {
+            courseWindow.removeAt(0)
+        }
+        while (courseWindow.size > COURSE_MAX_SAMPLES) courseWindow.removeAt(0)
     }
 
     private fun settle(
@@ -248,6 +289,9 @@ public class SteeringAngleFilter(
 
         /** Fixes the course guard compares each fold against. */
         public const val COURSE_WINDOW_SAMPLES: Int = 3
+
+        /** Most fixes the guard retains, so even a burst denser than the recorder's floor stays bounded. */
+        public const val COURSE_MAX_SAMPLES: Int = 16
 
         /** The window must cover at least this much time before the course can reject a fold. */
         public const val COURSE_MIN_SPAN_MILLIS: Long = 2_000L

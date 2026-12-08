@@ -86,6 +86,39 @@ test('follows a real tier-sized movement the recorded course confirms', () => {
   assert.equal(released, 1);
 });
 
+test('keeps folding a torn reading that arrives after the guard has warmed up', () => {
+  // The first four fixes are a real tier-sized turn the course confirms, so the guard releases and its
+  // window fills with honest 25.8° readings. The last reading flips two tiers the other way while the
+  // car keeps turning right: the earlier readings fit the course, but the candidate itself does not.
+  const inputs = [
+    { t: 0, kph: 60, str: 0.2, brg: 90 },
+    { t: 1000, kph: 60, str: 25.8, brg: 100.4 },
+    { t: 2000, kph: 60, str: 25.8, brg: 110.8 },
+    { t: 3000, kph: 60, str: 26.0, brg: 121 },
+    { t: 4000, kph: 60, str: -25.4, brg: 131.2 },
+  ];
+  const { samples, folded, released } = deglitchSamples(inputs);
+  assert.deepEqual(
+    samples.map((sample) => sample.str),
+    [0.2, 0.2, 0.2, 26, 25.8],
+  );
+  assert.equal(folded, 3);
+  assert.equal(released, 1);
+});
+
+test('reaches the course evidence span at the recorder half-second cadence', () => {
+  // 500 ms fixes are what the recorder allows, and three of them span only 1500 ms: the history has to
+  // be kept by coverage, or the guard abstains for the whole drive.
+  const inputs = Array.from({ length: 8 }, (_, index) => ({ t: index * 500, kph: 30, str: 1.6, brg: 90 }));
+  inputs[0] = { t: 0, kph: 30, str: 27, brg: 90 };
+  const { samples, released } = deglitchSamples(inputs);
+  assert.deepEqual(
+    samples.map((sample) => sample.str),
+    [27, 27.2, 27.2, 27.2, 1.6, 1.6, 1.6, 1.6],
+  );
+  assert.equal(released, 1);
+});
+
 test('folds two tiers at highway speed but only one between 20 and 40 km/h', () => {
   const fast = deglitchSamples(samplesAt(79, [0.2, 51.4])).samples.map((s) => s.str);
   assert.deepEqual(fast, [0.2, 0.2]);
