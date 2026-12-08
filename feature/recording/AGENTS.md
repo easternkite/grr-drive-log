@@ -82,6 +82,23 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   instant with `DriveRecorder.attachSyncBeep(atMillis)`. `RecorderSettings.syncSlateEnabled`
   (default on) gates it, `setSyncSlateEnabled(enabled)` persists the toggle, and `SessionMeta.syncBeepAtMillis`
   stays absent whenever no beep was accepted, so a session records normally on a host without audio.
+- High-rate motion timeline: `MotionTimeline` keeps one `MotionSample` per adapter reading — the
+  reading's own instant, no duplicates, and the g pair derived per reading with its own
+  `GForceEstimator` — and `DriveRecorder.collectMotion()` (a `motionSampleIntervalMillis` watch that
+  only looks for a new answer) feeds it while a session records. `DriveRecorder.buildLog` writes
+  `motion = MotionTimeline.snapshot()` next to the samples, so the overlay and the frame renderer read
+  the HUD channels at the poll rate instead of interpolating them across a GPS interval. The timeline
+  stops at `MotionTimeline.DEFAULT_MAX_ENTRIES` and loses freshness, never the drive.
+- Stationary dropout hold: `DriveRecorder` stamps `DriveSample.obdHold = true` (and
+  `MotionTimeline.hold(...)` writes an `obdHold` entry once a second) when the newest adapter reading
+  is stale and the car is standing still, carrying a zero speed and pedal and the last RPM measured
+  while it stood still. It is a hold, not a measurement: `hasObdTelemetry` for the discard rule
+  ignores hold samples, so a parked dropout cannot turn a short automatic session into a kept one.
+- Visual start anchor: `BrakeAnchorDetector` (pure Kotlin, clock passed in) watches the ABS brake
+  reading for a firm press and release while the car is stationary inside the first two minutes of a
+  session, and `DriveSessionController.observeBrakeAnchor()` stamps it with
+  `DriveRecorder.attachSyncAnchor(SyncAnchor(BRAKE_RELEASE, …))` once per session. A press shorter
+  than 300 ms, a reading that is not fresh, or a car that has started moving never produces an anchor.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.

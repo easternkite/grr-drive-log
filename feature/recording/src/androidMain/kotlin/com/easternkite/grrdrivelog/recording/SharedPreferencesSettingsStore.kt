@@ -60,6 +60,11 @@ public class SharedPreferencesSettingsStore(
             // `V2`: 0.2.17 and earlier stored a 700 ms sleep between rounds under the old key; the
             // fast tick has a different meaning, so an upgraded install must not inherit that value.
             obdPollIntervalMillis = prefs.getLong("obdPollIntervalMillisV2", defaults.obdPollIntervalMillis),
+
+            motionSampleIntervalMillis = prefs.getLong(
+                "motionSampleIntervalMillis",
+                defaults.motionSampleIntervalMillis,
+            ),
             exhaustSoundEnabled = prefs.getBoolean("exhaustSoundEnabled", defaults.exhaustSoundEnabled),
             exhaustPreset = ExhaustPreset.fromId(prefs.getString("exhaustPreset", defaults.exhaustPreset.id)),
             exhaustVolume = prefs.getFloat("exhaustVolume", defaults.exhaustVolume),
@@ -93,6 +98,7 @@ public class SharedPreferencesSettingsStore(
             .putString("selectedObdAdapterName", settings.selectedObdAdapterName)
             .putBoolean("obdTelemetryEnabled", settings.obdTelemetryEnabled)
             .putLong("obdPollIntervalMillisV2", settings.obdPollIntervalMillis)
+            .putLong("motionSampleIntervalMillis", settings.motionSampleIntervalMillis)
             .putBoolean("exhaustSoundEnabled", settings.exhaustSoundEnabled)
             .putString("exhaustPreset", settings.exhaustPreset.id)
             .putFloat("exhaustVolume", settings.exhaustVolume)

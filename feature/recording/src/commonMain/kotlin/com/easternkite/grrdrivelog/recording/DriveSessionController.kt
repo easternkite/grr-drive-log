@@ -164,6 +164,8 @@ public class DriveSessionController(
     )
 
     private val ignitionPolicy: IgnitionStopPolicy = IgnitionStopPolicy()
+    /** Watches for the deliberate pre-drive brake mark that ties the log to a video frame. */
+    private val brakeAnchorDetector: BrakeAnchorDetector = BrakeAnchorDetector()
     private val obdConnectMutex: Mutex = Mutex()
 
     private var stopJob: Job? = null
@@ -264,6 +266,7 @@ public class DriveSessionController(
         val started = recorder.start(TriggerInfo(TriggerKind.MANUAL))
         if (started) {
             ignitionPolicy.reset()
+            brakeAnchorDetector.reset()
             startIgnitionMonitor()
             restartObdLinkForRecording()
             playStartSyncSlate()
@@ -913,6 +916,7 @@ public class DriveSessionController(
             is TriggerDecision.StartSession -> {
                 if (recorder.start(TriggerInfo(decision.trigger, decision.deviceName, decision.deviceAddress))) {
                     ignitionPolicy.reset()
+                    brakeAnchorDetector.reset()
                     startIgnitionMonitor()
                     restartObdLinkForRecording()
                     playStartSyncSlate()
@@ -1036,6 +1040,7 @@ public class DriveSessionController(
                 pollStartedAtMillis = time.nowMillis()
                 try {
                     source.poll()
+                    observeBrakeAnchor()
                     applyExhaustSound()
                     checkIgnitionStop()
                 } catch (error: CancellationException) {
@@ -1105,6 +1110,32 @@ public class DriveSessionController(
     private fun stopIgnitionMonitor() {
         ignitionTickerJob?.cancel()
         ignitionTickerJob = null
+    }
+
+    /**
+     * Feeds the newest brake reading to [brakeAnchorDetector], and stamps the anchor it reports.
+     *
+     * Only a reading the adapter just produced counts, and only while a session records; the detector
+     * itself limits the window to the minutes before the drive and to a stationary car, so a brake
+     * press in traffic can never become an anchor.
+     */
+    private fun observeBrakeAnchor() {
+        if (!recorder.isRecording) return
+        val session = recorder.snapshot.value.session ?: return
+        val status = obd?.status?.value ?: return
+        val telemetry = status.telemetry ?: return
+        if (!status.isConnected || status.readingAtMillis <= 0L) return
+        val now = time.nowMillis()
+        if (now - status.readingAtMillis > ANCHOR_READING_MAX_AGE_MILLIS) return
+        if (telemetry.brakePressed == null && telemetry.brakePercent == null) return
+        val anchor = brakeAnchorDetector.observe(
+            brakePressed = telemetry.brakePressed,
+            brakePercent = telemetry.brakePercent,
+            speedKph = session.speedKph,
+            atMillis = status.readingAtMillis,
+            startedAtMillis = session.startedAtMillis,
+        ) ?: return
+        recorder.attachSyncAnchor(anchor)
     }
 
     private fun checkIgnitionStop() {
@@ -1268,6 +1299,9 @@ public class DriveSessionController(
 
         /** Readings older than this are treated as stale so the exhaust falls back to idle. */
         const val EXHAUST_READING_MAX_AGE_MILLIS: Long = 5_000L
+
+        /** A brake reading older than this cannot be the moment of the pre-drive mark. */
+        const val ANCHOR_READING_MAX_AGE_MILLIS: Long = 1_500L
 
         /** Adapters that advertise the vendor service first, then the strongest signal. */
         val OBD_ADAPTER_ORDER: Comparator<ObdAdapterDevice> =

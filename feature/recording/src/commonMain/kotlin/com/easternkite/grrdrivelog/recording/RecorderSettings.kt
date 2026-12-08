@@ -51,6 +51,14 @@ public data class RecorderSettings(
     public val obdTelemetryEnabled: Boolean = true,
     /** Period of one OBD-II fast tick (steering, brake, pedal, RPM, speed), in milliseconds. */
     public val obdPollIntervalMillis: Long = 80L,
+    /**
+     * How often the recorder looks for a new adapter reading to put on the motion timeline.
+     *
+     * The timeline itself is one entry per reading, so this is only how often it checks; the adapter's
+     * answer rate (5 Hz and up with the adaptive round) sets the entry cadence. A larger value trades
+     * freshness of the recorded HUD channels for a little less work per second.
+     */
+    public val motionSampleIntervalMillis: Long = 60L,
     /** Play a virtual exhaust note that follows the live OBD-II RPM. */
     public val exhaustSoundEnabled: Boolean = false,
     /** Engine the virtual exhaust imitates. */

@@ -185,9 +185,14 @@ background, foreground and monochrome layers as well as the legacy square and ro
     "vehicle": { "name": "Grandeur IG", "markerAsset": "grandeur-ig-marker-black-v2.png" },
     "trigger": { "kind": "car_bluetooth", "deviceName": "GRANDEUR" }
   },
+  "syncAnchor": { "kind": "brake_release", "atMillis": 1796193004200 },
   "samples": [
     { "t": 0, "lat": 37.52, "lon": 126.92, "kph": 0, "brg": 47, "alt": 38,
       "rpm": 786, "okph": 0, "thr": 11.8, "clt": 83, "load": 21.2, "gear": 0 }
+  ],
+  "motion": [
+    { "t": 0, "rpm": 786, "okph": 0, "str": 0.4, "apd": 0, "brk": 0, "glat": 0, "glon": 0 },
+    { "t": 180, "rpm": 1210, "okph": 6, "str": 0.6, "apd": 12.5, "glat": 0.004, "glon": 0.061 }
   ]
 }
 ```
@@ -217,6 +222,39 @@ video's audio track (`beepVideoSec`) and compute
 `t = 0`; the speaker's own playback latency is a per-device constant applied on top of that, not
 something the log stores. The codec and the overlay validator reject a stamp outside
 `[startedAtMillis, endedAtMillis]`.
+
+### Sampling: the fix rate and the adapter rate are separate
+
+A location fix arrives once a second or two, which is all a route and a distance need. The HUD does
+not live on that clock: interpolating the speed, the brake or the steering between two fixes a second
+apart is what made a hard stop or a corner arrive half a beat late in the overlay. So the log carries
+two timelines. `samples` stays the GPS track, and `motion` is the adapter's own timeline — one entry
+per reading, at the reading's instant, from the rounds the poller runs (see below). Everything in a
+`motion` entry is additive inside schema v1, and a log recorded without an adapter simply has no
+`motion` array.
+
+The live poll round is composed rather than fixed. `ObdAdaptivePlanner` reads what is overdue inside a
+command budget: brake, steering and speed first (150 ms targets), RPM and the accelerator pedal when
+the round has room (300 / 900 ms), and a signal that keeps going unanswered is backed off instead of
+costing the round a serial timeout every time. On the reference car a five-signal round was eleven
+commands and measured 3.6–6.1 Hz; the nine-command round of brake + steering + speed is what buys the
+extra refresh, and each answer is published as it arrives rather than at the end of the round. The
+fifteen-command slow tick still reads coolant, fuel, gear, load and throttle every three seconds.
+
+When the adapter goes quiet while the car stands still, the recorder writes a **hold** instead of a
+gap: the sample or motion entry carries a zero speed and pedal, the last RPM measured while the car
+stood still, and `"ohd": true`. An overlay or sampler that sees the flag keeps the frame still
+instead of interpolating the parked car back up to the next moving value.
+
+### The visual start anchor
+
+The beep is the audio cue; `syncAnchor` is the one the camera sees. Before driving, press the brake
+firmly and let go: the brake lamps go out in the picture at the same instant the ABS controller stops
+reporting the switch, and the detector stamps that release as
+`{"kind":"brake_release","atMillis":…}` once per session. It only arms in the first two minutes, only
+while the car is stationary, and only for a press held at least 300 ms, so a traffic stop can never be
+mistaken for the mark. `brake_release` is the only kind today; the key is additive and absent when no
+mark was made.
 
 ## Overlay
 

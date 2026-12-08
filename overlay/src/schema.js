@@ -21,6 +21,9 @@ const MIN_STEERING_DEG = -720;
 const MAX_STEERING_DEG = 720;
 const MAX_PERCENT = 100;
 const MAX_GEAR = 10;
+const MAX_RPM = 20000;
+const MAX_OBD_SPEED_KPH = 500;
+const MAX_G = 2;
 
 function requireTelemetry(index, name, value, minimum, maximum) {
   if (!isFiniteNumber(value) || value < minimum || value > maximum) {
@@ -73,6 +76,23 @@ export function validateDriveLog(data) {
       );
     }
   }
+  // The visual pre-drive mark carries the same risk as the beep and gets the same window.
+  const anchor = session.syncAnchor;
+  if (anchor != null) {
+    if (
+      typeof anchor !== 'object' ||
+      typeof anchor.kind !== 'string' ||
+      anchor.kind.trim() === '' ||
+      !isFiniteNumber(anchor.atMillis) ||
+      anchor.atMillis < session.startedAtMillis ||
+      (session.endedAtMillis != null && anchor.atMillis > session.endedAtMillis)
+    ) {
+      throw new DriveLogError(
+        'INVALID_TIME_RANGE',
+        `session.syncAnchor is outside ${session.startedAtMillis}..${session.endedAtMillis}`,
+      );
+    }
+  }
   if (!Array.isArray(data.samples)) {
     throw new DriveLogError('INVALID_JSON', 'samples must be an array');
   }
@@ -119,7 +139,42 @@ export function validateDriveLog(data) {
         );
       }
     }
+    if (sample.ohd != null && typeof sample.ohd !== 'boolean') {
+      throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} has a non-boolean ohd`);
+    }
   });
+
+  // The high-rate timeline is additive: a log without it (no adapter, or an older recording) is valid.
+  // When it is present the same windows apply as on a sample, because the values come from the same bus.
+  if (data.motion != null) {
+    if (!Array.isArray(data.motion)) {
+      throw new DriveLogError('INVALID_JSON', 'motion must be an array');
+    }
+    let previousMotionOffset = -Infinity;
+    data.motion.forEach((entry, index) => {
+      if (!entry || typeof entry !== 'object') {
+        throw new DriveLogError('INVALID_JSON', `motion ${index} is not an object`);
+      }
+      const offset = entry.t;
+      if (!isFiniteNumber(offset) || offset < 0 || offset < previousMotionOffset) {
+        throw new DriveLogError(
+          'INVALID_SAMPLE_ORDER',
+          `motion ${index} has offset ${offset} after ${previousMotionOffset}`,
+        );
+      }
+      previousMotionOffset = offset;
+      if (entry.rpm != null) requireTelemetry(index, 'motion rpm', entry.rpm, 0, MAX_RPM);
+      if (entry.okph != null) requireTelemetry(index, 'motion obd speed', entry.okph, 0, MAX_OBD_SPEED_KPH);
+      if (entry.str != null) requireTelemetry(index, 'motion steering', entry.str, MIN_STEERING_DEG, MAX_STEERING_DEG);
+      if (entry.brk != null) requireTelemetry(index, 'motion brake', entry.brk, 0, MAX_PERCENT);
+      if (entry.apd != null) requireTelemetry(index, 'motion accel pedal', entry.apd, 0, MAX_PERCENT);
+      if (entry.glat != null) requireTelemetry(index, 'motion lateral g', entry.glat, -MAX_G, MAX_G);
+      if (entry.glon != null) requireTelemetry(index, 'motion longitudinal g', entry.glon, -MAX_G, MAX_G);
+      if (entry.ohd != null && typeof entry.ohd !== 'boolean') {
+        throw new DriveLogError('INVALID_TELEMETRY', `motion ${index} has a non-boolean ohd`);
+      }
+    });
+  }
 
   return data;
 }

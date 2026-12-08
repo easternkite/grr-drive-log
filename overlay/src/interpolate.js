@@ -5,6 +5,13 @@
  * between fixes (fine at driving speed), heading follows the short arc so a turn through north does
  * not spin the marker the wrong way, and a long gap (tunnel, lost fix) holds the car in place instead
  * of sliding it across the map.
+ *
+ * The HUD channels are a different problem: interpolating the speed, the RPM or the brake between two
+ * fixes a second apart is why a hard stop arrived half a beat late. When the log carries the high-rate
+ * `motion` timeline, the entry in effect at the frame time supplies those channels (and the g values
+ * derived from them), so the needle steps with the adapter's own readings. A stationary dropout entry
+ * (`ohd`) also blocks interpolation, so a parked car's accelerator and RPM stay at the held zero
+ * instead of ramping back to life on the way to the next moving fix.
  */
 
 import { bearingDegrees, haversineMeters, lerpAngle, projectTrack } from './geo.js';
@@ -19,6 +26,7 @@ const STATIONARY_METERS = 1.5;
  */
 export function createTrack(log, options = {}) {
   const samples = log.samples;
+  const motion = Array.isArray(log.motion) ? log.motion : [];
   const count = samples.length;
   const cumulative = new Float64Array(count);
   for (let i = 1; i < count; i += 1) {
@@ -54,6 +62,7 @@ export function createTrack(log, options = {}) {
   return {
     log,
     samples,
+    motion,
     bearings,
     cumulative,
     points,
@@ -92,6 +101,47 @@ export function lerpLongitude(from, to, ratio) {
 }
 
 /**
+ * The newest motion entry at or before [timeMs], or `null` when the timeline does not reach back that
+ * far (or is absent).
+ */
+export function motionAt(motion, timeMs) {
+  if (!motion || motion.length === 0) return null;
+  let low = 0;
+  let high = motion.length - 1;
+  let result = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (motion[mid].t <= timeMs) {
+      result = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return result >= 0 ? motion[result] : null;
+}
+
+/**
+ * Layers the high-rate timeline over one frame state: a channel the timeline carries wins over the
+ * value interpolated between two fixes, and a channel it does not carry keeps what it had.
+ */
+export function withMotion(track, state, timeMs) {
+  const entry = motionAt(track.motion, timeMs);
+  if (!entry) return state;
+  return {
+    ...state,
+    speedKph: entry.okph != null ? entry.okph : state.speedKph,
+    rpm: entry.rpm != null ? entry.rpm : state.rpm,
+    steeringDeg: entry.str != null ? entry.str : state.steeringDeg,
+    brakePercent: entry.brk != null ? entry.brk : state.brakePercent,
+    accelPedalPercent: entry.apd != null ? entry.apd : state.accelPedalPercent,
+    lateralG: entry.glat != null ? entry.glat : state.lateralG,
+    longitudinalG: entry.glon != null ? entry.glon : state.longitudinalG,
+    obdHold: entry.ohd === true,
+  };
+}
+
+/**
  * Interpolated state at [timeMs]. Time is clamped to the session, so scrubbing past the end holds
  * the final frame instead of throwing.
  */
@@ -107,6 +157,13 @@ export function sampleAt(track, timeMs, options = {}) {
       headingDeg: 0,
       distanceMeters: 0,
       gear: null,
+      rpm: null,
+      steeringDeg: null,
+      brakePercent: null,
+      accelPedalPercent: null,
+      lateralG: null,
+      longitudinalG: null,
+      obdHold: false,
       index: -1,
       held: false,
     };
@@ -117,68 +174,80 @@ export function sampleAt(track, timeMs, options = {}) {
   const current = samples[index];
   const next = samples[index + 1];
 
-  if (!next) {
-    return {
-      timeMs: clamped,
-      elapsedMs: clamped,
-      lat: current.lat,
-      lon: current.lon,
-      speedKph: speedAt(current, 0),
-      headingDeg: bearings[index],
-      distanceMeters: cumulative[index],
-      gear: current.gear ?? null,
-      index,
-      held: false,
-    };
-  }
+  const flat = (held) =>
+    withMotion(
+      track,
+      {
+        timeMs: clamped,
+        elapsedMs: clamped,
+        lat: current.lat,
+        lon: current.lon,
+        speedKph: speedAt(current, 0),
+        headingDeg: bearings[index],
+        distanceMeters: cumulative[index],
+        gear: current.gear ?? null,
+        rpm: current.rpm ?? null,
+        steeringDeg: current.str ?? null,
+        brakePercent: current.brk ?? null,
+        accelPedalPercent: current.apd ?? null,
+        lateralG: current.glat ?? null,
+        longitudinalG: current.glon ?? null,
+        obdHold: current.ohd === true,
+        index,
+        held,
+      },
+      clamped,
+    );
+
+  if (!next) return flat(false);
 
   const span = next.t - current.t;
   const holdGapMillis = options.holdGapMillis ?? track.holdGapMillis;
-  if (span <= 0) {
-    return {
-      timeMs: clamped,
-      elapsedMs: clamped,
-      lat: current.lat,
-      lon: current.lon,
-      speedKph: speedAt(current, 0),
-      headingDeg: bearings[index],
-      distanceMeters: cumulative[index],
-      gear: current.gear ?? null,
-      index,
-      held: false,
-    };
-  }
+  if (span <= 0) return flat(false);
 
   if (span > holdGapMillis) {
-    // Long gap: keep the car where it was last seen until the next fix arrives.
-    return {
-      timeMs: clamped,
-      elapsedMs: clamped,
-      lat: current.lat,
-      lon: current.lon,
-      speedKph: 0,
-      headingDeg: bearings[index],
-      distanceMeters: cumulative[index],
-      gear: current.gear ?? null,
-      index,
-      held: true,
-    };
+    // Long gap: keep the car where it was last seen until the next fix arrives, and show the stop the
+    // HUD has always shown there rather than a speed nobody measured.
+    return { ...flat(true), speedKph: 0 };
   }
+
+  // A stationary dropout is a hold, not a ramp: interpolating across it lifted a parked car's
+  // accelerator and RPM back to life on the way to the next moving value.
+  if (current.ohd === true || next.ohd === true) return flat(false);
 
   const ratio = Math.min(1, Math.max(0, (clamped - current.t) / span));
   const currentSpeed = speedAt(current, next.kph ?? 0);
   const nextSpeed = speedAt(next, currentSpeed);
-  return {
-    timeMs: clamped,
-    elapsedMs: clamped,
-    lat: current.lat + (next.lat - current.lat) * ratio,
-    lon: lerpLongitude(current.lon, next.lon, ratio),
-    speedKph: currentSpeed + (nextSpeed - currentSpeed) * ratio,
-    headingDeg: lerpAngle(bearings[index], bearings[index + 1], ratio),
-    distanceMeters: cumulative[index] + (cumulative[index + 1] - cumulative[index]) * ratio,
-    // A gear is a discrete state: hold the current sample's gear across the span.
-    gear: current.gear ?? next.gear ?? null,
-    index,
-    held: false,
-  };
+  return withMotion(
+    track,
+    {
+      timeMs: clamped,
+      elapsedMs: clamped,
+      lat: current.lat + (next.lat - current.lat) * ratio,
+      lon: lerpLongitude(current.lon, next.lon, ratio),
+      speedKph: currentSpeed + (nextSpeed - currentSpeed) * ratio,
+      headingDeg: lerpAngle(bearings[index], bearings[index + 1], ratio),
+      distanceMeters: cumulative[index] + (cumulative[index + 1] - cumulative[index]) * ratio,
+      // A gear is a discrete state: hold the current sample's gear across the span.
+      gear: current.gear ?? next.gear ?? null,
+      rpm: lerpNullable(current.rpm, next.rpm, ratio),
+      steeringDeg: lerpNullable(current.str, next.str, ratio),
+      brakePercent: lerpNullable(current.brk, next.brk, ratio),
+      accelPedalPercent: lerpNullable(current.apd, next.apd, ratio),
+      lateralG: lerpNullable(current.glat, next.glat, ratio),
+      longitudinalG: lerpNullable(current.glon, next.glon, ratio),
+      obdHold: false,
+      index,
+      held: false,
+    },
+    clamped,
+  );
+}
+
+/** Linear interpolation of two optional numbers: a missing endpoint holds the other one. */
+function lerpNullable(from, to, ratio) {
+  if (typeof from === 'number' && typeof to === 'number') return from + (to - from) * ratio;
+  if (typeof from === 'number') return from;
+  if (typeof to === 'number') return to;
+  return null;
 }

@@ -5,7 +5,9 @@ import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.GForceEstimator
+import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.SessionMeta
+import com.easternkite.grrdrivelog.core.SyncAnchor
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import com.easternkite.grrdrivelog.core.VehicleProfile
@@ -96,9 +98,11 @@ public class DriveRecorder(
     public val snapshot: StateFlow<RecorderSnapshot> = mutableSnapshot.asStateFlow()
 
     private val samples: MutableList<DriveSample> = mutableListOf()
+    private val motion = MotionTimeline()
     private var current: SessionMeta? = null
     private var gpsJob: Job? = null
     private var checkpointJob: Job? = null
+    private var motionJob: Job? = null
     private var distanceMeters: Double = 0.0
     private var gpsSampleFilter: GpsSampleFilter? = null
     private val steeringFilter: SteeringAngleFilter = SteeringAngleFilter()
@@ -107,6 +111,9 @@ public class DriveRecorder(
 
     /** Set under [lock] at the start of [stop] so no fix can enter a log that is already being written. */
     private var stopping: Boolean = false
+
+    /** True once the adapter has answered in this session; a hold needs a reading to hold. */
+    private var sawObdReading: Boolean = false
 
     /** Starts a new session unless one is already running. */
     public fun start(trigger: TriggerInfo): Boolean = lock.withLock {
@@ -128,10 +135,12 @@ public class DriveRecorder(
             trigger = trigger,
         )
         samples.clear()
+        motion.reset()
         distanceMeters = 0.0
         steeringFilter.reset()
         gForces.reset()
         stopping = false
+        sawObdReading = false
         mutableSnapshot.value = RecorderSnapshot(
             session = ActiveSession(
                 id = id,
@@ -149,6 +158,7 @@ public class DriveRecorder(
         )
         gpsJob = scope.launch { collectLocations() }
         checkpointJob = scope.launch { checkpointLoop() }
+        motionJob = scope.launch { collectMotion() }
         true
     }
 
@@ -166,8 +176,10 @@ public class DriveRecorder(
     private suspend fun finishSession(): FinishedSession? {
         gpsJob?.cancel()
         checkpointJob?.cancel()
+        motionJob?.cancel()
         gpsJob = null
         checkpointJob = null
+        motionJob = null
 
         val endedAt = time.nowMillis()
         val pending = lock.withLock {
@@ -178,11 +190,15 @@ public class DriveRecorder(
                 stopping = true
                 val provisional = buildLog(meta.copy(endedAtMillis = endedAt))
                 // The notification and the discard rule both need a trace of the adapter, not just GPS.
+                // A held stationary sample is not a measurement, so it does not make a parked test into
+                // an OBD drive that is kept regardless of distance.
                 val hasObdTelemetry = samples.any { sample ->
-                    sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
-                        sample.coolantTempC != null || sample.engineLoadPct != null ||
-                        sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                        sample.accelPedalPercent != null || sample.gear != null
+                    sample.obdHold != true && (
+                        sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
+                            sample.coolantTempC != null || sample.engineLoadPct != null ||
+                            sample.steeringAngleDeg != null || sample.brakePercent != null ||
+                            sample.accelPedalPercent != null || sample.gear != null
+                        )
                 }
                 PendingStop(meta = meta, log = provisional, hasObdTelemetry = hasObdTelemetry)
             }
@@ -200,12 +216,14 @@ public class DriveRecorder(
         lock.withLock {
             current = null
             samples.clear()
+            motion.reset()
             distanceMeters = 0.0
             gpsSampleFilter?.reset()
             gpsSampleFilter = null
             steeringFilter.reset()
             gForces.reset()
             stopping = false
+            sawObdReading = false
         }
         mutableSnapshot.value = RecorderSnapshot.Idle.copy(
             lastDiscardReason = reason,
@@ -237,6 +255,25 @@ public class DriveRecorder(
         true
     }
 
+    /**
+     * Stamps the visual pre-drive anchor ([SyncAnchor]) onto the session that is recording.
+     *
+     * The controller's brake detector reports the release instant; this only guards it: a session must
+     * exist, must not already carry an anchor, must not be closing, and the instant must sit inside the
+     * session window the codec enforces. Anything outside is refused rather than clamped, because an
+     * anchor that is off by the clamp is worse for a video edit than a missing one.
+     */
+    public fun attachSyncAnchor(anchor: SyncAnchor): Boolean = lock.withLock {
+        val meta = current ?: return@withLock false
+        if (stopping || meta.syncAnchor != null) return@withLock false
+        val ended = meta.endedAtMillis
+        if (anchor.atMillis < meta.startedAtMillis || (ended != null && anchor.atMillis > ended)) {
+            return@withLock false
+        }
+        current = meta.copy(syncAnchor = anchor)
+        true
+    }
+
     private suspend fun collectLocations() {
         val config = settings()
         try {
@@ -249,9 +286,18 @@ public class DriveRecorder(
                     if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@withLock
 
                     val speedKph = location.speedMetersPerSecond?.let { it * 3.6 }?.coerceAtLeast(0.0)
-                    val reading = obdTelemetry()?.takeIf { timed ->
+                    val live = obdTelemetry()?.takeIf { timed ->
                         time.nowMillis() - timed.atMillis <= OBD_READING_MAX_AGE_MILLIS
-                    }?.telemetry
+                    }
+                    val reading = live?.telemetry
+                    if (live != null) sawObdReading = true
+                    // A stopped car whose adapter went quiet used to leave a plain gap, which the
+                    // overlay filled by interpolating between the moving values on either side. Hold
+                    // the last stationary reading instead and say so on the sample.
+                    val holding = reading == null && sawObdReading &&
+                        (speedKph == null || speedKph <= MotionTimeline.STATIONARY_SPEED_KPH)
+                    // The hold is stamped after the fix is screened: a synthesized zero must never tell
+                    // the filter that the car stood still, or the fix would be swallowed as drift.
                     val sampleSpeedKph = speedKph ?: reading?.speedKph
                     val bearing = location.bearingDegrees?.normalizeBearing()
                     val filter = gpsSampleFilter ?: return@withLock
@@ -297,10 +343,16 @@ public class DriveRecorder(
                         steeringAngleDeg = steeringAngleDeg,
                         atMillis = location.timestampMillis,
                     )
+                    val hold = if (holding) stationaryHoldReading() else null
                     val sample = candidate.copy(
+                        rpm = reading?.rpm ?: hold?.rpm,
+                        obdSpeedKph = reading?.speedKph ?: hold?.speedKph,
+                        throttlePct = reading?.throttlePct ?: hold?.throttlePct,
+                        accelPedalPercent = reading?.accelPedalPercent ?: hold?.accelPedalPercent,
                         steeringAngleDeg = steeringAngleDeg,
                         lateralG = load.lateralG,
                         longitudinalG = load.longitudinalG,
+                        obdHold = if (hold != null) true else null,
                     )
                     samples += sample
                     if (decision == GpsSampleDecision.Keep && last != null) {
@@ -348,6 +400,57 @@ public class DriveRecorder(
         }
     }
 
+    /**
+     * Records the high-rate telemetry timeline while a session runs.
+     *
+     * One entry per adapter reading, at the reading's own instant: the loop only checks whether a new
+     * answer arrived, so its cadence is the poll cadence (5 Hz and up) rather than a timer's. When the
+     * adapter goes quiet while the car stands still, one hold entry per
+     * [MOTION_HOLD_REPEAT_MILLIS] keeps the timeline covering the gap with a stated zero instead of a
+     * hole that a reader would fill by interpolating.
+     */
+    private suspend fun collectMotion() {
+        while (true) {
+            kotlinx.coroutines.delay(settings().motionSampleIntervalMillis.coerceAtLeast(MIN_MOTION_INTERVAL_MILLIS))
+            val meta = lock.withLock { current } ?: return
+            val reading = obdTelemetry()
+            val now = time.nowMillis()
+            lock.withLock {
+                if (stopping || current == null) return@withLock
+                val fresh = reading?.takeIf { timed -> now - timed.atMillis <= OBD_READING_HOLD_AFTER_MILLIS }
+                if (fresh != null) {
+                    sawObdReading = true
+                    motion.record(fresh, meta.startedAtMillis)
+                    return@withLock
+                }
+                // Nothing new from the adapter: only a car that is standing still gets a hold, so a
+                // dropout on the motorway stays a gap instead of inventing a stationary minute.
+                if (!sawObdReading || !isStandingStill()) return@withLock
+                val offset = (now - meta.startedAtMillis).coerceAtLeast(0L)
+                val lastEntry = motion.lastEntryOffset()
+                if (lastEntry != null && offset - lastEntry < MOTION_HOLD_REPEAT_MILLIS) return@withLock
+                motion.hold(offset)
+            }
+        }
+    }
+
+    /** True when the adapter's own last reading says the car is not moving. */
+    private fun isStandingStill(): Boolean {
+        val speed = motion.lastSpeedKph() ?: return false
+        return speed <= MotionTimeline.STATIONARY_SPEED_KPH
+    }
+
+    /**
+     * The telemetry a stopped car carries while the adapter is silent: the speed and the pedal are zero
+     * because the car is not moving, and the RPM repeats the last reading taken while it stood still.
+     */
+    private fun stationaryHoldReading(): ObdTelemetry = ObdTelemetry(
+        rpm = motion.idleRpm(),
+        speedKph = 0.0,
+        throttlePct = 0.0,
+        accelPedalPercent = 0.0,
+    )
+
     private suspend fun checkpointLoop() {
         while (true) {
             kotlinx.coroutines.delay(settings().checkpointIntervalMillis)
@@ -363,7 +466,11 @@ public class DriveRecorder(
         }
     }
 
-    private fun buildLog(meta: SessionMeta): DriveLog = DriveLog(session = meta, samples = samples.toList())
+    private fun buildLog(meta: SessionMeta): DriveLog = DriveLog(
+        session = meta,
+        samples = samples.toList(),
+        motion = motion.snapshot(),
+    )
 
     /** The state [stop] needs once it leaves [lock]; the file write happens after that. */
     private data class PendingStop(
@@ -380,5 +487,14 @@ public class DriveRecorder(
     private companion object {
         /** A reading older than this is not copied into a sample; the adapter stopped answering. */
         const val OBD_READING_MAX_AGE_MILLIS: Long = 5_000L
+
+        /** A reading older than this cannot extend the motion timeline, only a hold can. */
+        const val OBD_READING_HOLD_AFTER_MILLIS: Long = 1_000L
+
+        /** Shortest motion-collector tick; the entries themselves follow the adapter's own answers. */
+        const val MIN_MOTION_INTERVAL_MILLIS: Long = 40L
+
+        /** How often a stationary dropout is re-stated on the timeline. */
+        const val MOTION_HOLD_REPEAT_MILLIS: Long = 1_000L
     }
 }

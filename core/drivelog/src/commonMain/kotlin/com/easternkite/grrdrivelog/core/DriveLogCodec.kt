@@ -54,13 +54,25 @@ public object DriveLogCodec {
         }
         // A start-slate stamp outside the session window would flip the sign of the video offset without
         // any later step noticing, so both bounds are enforced here and in the overlay validator.
+        val started = log.session.startedAtMillis
         val beep = log.session.syncBeepAtMillis
         if (beep != null) {
-            val started = log.session.startedAtMillis
             if (beep < started || (ended != null && beep > ended)) {
                 throw DriveLogFormatException(
                     reason = DriveLogFormatException.Reason.INVALID_TIME_RANGE,
                     message = "Session sync beep $beep is outside $started..$ended",
+                )
+            }
+        }
+        // The visual anchor carries the same risk as the beep: one millisecond outside the window and
+        // an editor aligns the video to the wrong side of the drive.
+        val anchor = log.session.syncAnchor
+        if (anchor != null) {
+            val anchorAt = anchor.atMillis
+            if (anchorAt < started || (ended != null && anchorAt > ended)) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+                    message = "Session sync anchor ${anchor.kind} $anchorAt is outside $started..$ended",
                 )
             }
         }
@@ -100,6 +112,32 @@ public object DriveLogCodec {
                 )
             }
             validateTelemetry(index, sample)
+        }
+        var previousMotionOffset = Long.MIN_VALUE
+        log.motion.forEachIndexed { index, entry ->
+            if (entry.offsetMillis < 0L || entry.offsetMillis < previousMotionOffset) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_SAMPLE_ORDER,
+                    message = "Motion $index has offset ${entry.offsetMillis} after $previousMotionOffset",
+                )
+            }
+            previousMotionOffset = entry.offsetMillis
+            validateMotionTelemetry(index, entry)
+        }
+    }
+
+    /** A motion entry carries the same car-bus values as a sample, so the same windows apply. */
+    private fun validateMotionTelemetry(index: Int, entry: MotionSample) {
+        entry.rpm?.let { rpm -> requireTelemetry(index, "motion rpm", rpm, 0.0, MAX_RPM) }
+        entry.obdSpeedKph?.let { speed -> requireTelemetry(index, "motion obd speed", speed, 0.0, MAX_OBD_SPEED_KPH) }
+        entry.steeringAngleDeg?.let { steering ->
+            requireTelemetry(index, "motion steering", steering, MIN_STEERING_DEG, MAX_STEERING_DEG)
+        }
+        entry.accelPedalPercent?.let { pedal -> requireTelemetry(index, "motion accel pedal", pedal, 0.0, MAX_PERCENT) }
+        entry.brakePercent?.let { brake -> requireTelemetry(index, "motion brake", brake, 0.0, MAX_PERCENT) }
+        entry.lateralG?.let { lateral -> requireTelemetry(index, "motion lateral g", lateral, -MAX_G, MAX_G) }
+        entry.longitudinalG?.let { longitudinal ->
+            requireTelemetry(index, "motion longitudinal g", longitudinal, -MAX_G, MAX_G)
         }
     }
 

@@ -52,6 +52,15 @@ public class OverlayTimelineSampler(
     /** Ordered samples whose offset falls inside [startMs, endMs]. */
     public val slice: List<DriveSample> = log.samples.filter { it.offsetMillis in startMs..endMs }
 
+    /**
+     * Telemetry entries of the high-rate timeline inside the same window, oldest first.
+     *
+     * The location samples hold a fix every second or two; the adapter answered several times inside
+     * that interval, and that is where the HUD channels (speed, RPM, steering, pedals, g) come from
+     * when this log has them. Empty for a log recorded without an adapter.
+     */
+    public val motionSlice: List<MotionSample> = log.motion.filter { it.offsetMillis in startMs..endMs }
+
     /** True when no samples fall inside the requested window. */
     public val isEmpty: Boolean = slice.isEmpty()
 
@@ -88,42 +97,59 @@ public class OverlayTimelineSampler(
         val next = slice.getOrNull(index + 1)
 
         if (next == null || clamped < current.offsetMillis) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
+            return sampled {
+                heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
+            }
         }
 
         val span = next.offsetMillis - current.offsetMillis
         if (span <= 0L) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
+            return sampled {
+                heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
+            }
         }
 
         if (span > holdGapMillis) {
-            return heldFrame(clamped, elapsed, index, current, speedKph = current.obdSpeedKph ?: 0.0, held = true)
+            return sampled {
+                heldFrame(clamped, elapsed, index, current, speedKph = current.obdSpeedKph ?: 0.0, held = true)
+            }
+        }
+
+        // A stationary dropout is a hold, not a ramp: interpolating across it is what lifted a parked
+        // car's accelerator and RPM back to life on the way to the next moving value. The frame keeps
+        // the later fix's own values — the current sample up to the hold, the hold from then on.
+        if (current.obdHold == true || next.obdHold == true) {
+            return sampled {
+                heldFrame(clamped, elapsed, index, current, speedKph = current.effectiveSpeedKph(), held = false)
+            }
         }
 
         val ratio = ((clamped - current.offsetMillis).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
         val distance = lerp(cumulativeMeters[index], cumulativeMeters[index + 1], ratio)
-        return InterpolatedTelemetryFrame(
-            tMs = clamped,
-            elapsedMs = elapsed,
-            lat = lerp(current.lat, next.lat, ratio),
-            lon = lerpLongitude(current.lon, next.lon, ratio),
-            speedKph = lerpNullable(current.effectiveSpeedKphOrNull(), next.effectiveSpeedKphOrNull(), ratio) ?: 0.0,
-            headingDegrees = lerpNullableAngle(bearings[index], bearings[index + 1], ratio),
-            rpm = lerpNullable(current.rpm, next.rpm, ratio),
-            throttlePercent = lerpNullable(current.throttlePct, next.throttlePct, ratio),
-            steeringAngleDeg = lerpNullable(current.steeringAngleDeg, next.steeringAngleDeg, ratio),
-            brakePercent = lerpNullable(current.brakePercent, next.brakePercent, ratio),
-            accelPedalPercent = lerpNullable(current.accelPedalPercent, next.accelPedalPercent, ratio),
-            // A gear is a discrete state, not a number to average: hold the sample's gear across the span.
-            gear = current.gear ?: next.gear,
-            lateralG = lerpNullable(current.lateralG, next.lateralG, ratio),
-            longitudinalG = lerpNullable(current.longitudinalG, next.longitudinalG, ratio),
-            coolantTempC = lerpNullable(current.coolantTempC, next.coolantTempC, ratio),
-            distanceMeters = distance,
-            progress = progressFor(distance),
-            index = index,
-            held = false,
-        )
+        return sampled {
+            InterpolatedTelemetryFrame(
+                tMs = clamped,
+                elapsedMs = elapsed,
+                lat = lerp(current.lat, next.lat, ratio),
+                lon = lerpLongitude(current.lon, next.lon, ratio),
+                speedKph = lerpNullable(current.effectiveSpeedKphOrNull(), next.effectiveSpeedKphOrNull(), ratio) ?: 0.0,
+                headingDegrees = lerpNullableAngle(bearings[index], bearings[index + 1], ratio),
+                rpm = lerpNullable(current.rpm, next.rpm, ratio),
+                throttlePercent = lerpNullable(current.throttlePct, next.throttlePct, ratio),
+                steeringAngleDeg = lerpNullable(current.steeringAngleDeg, next.steeringAngleDeg, ratio),
+                brakePercent = lerpNullable(current.brakePercent, next.brakePercent, ratio),
+                accelPedalPercent = lerpNullable(current.accelPedalPercent, next.accelPedalPercent, ratio),
+                // A gear is a discrete state, not a number to average: hold the sample's gear across the span.
+                gear = current.gear ?: next.gear,
+                lateralG = lerpNullable(current.lateralG, next.lateralG, ratio),
+                longitudinalG = lerpNullable(current.longitudinalG, next.longitudinalG, ratio),
+                coolantTempC = lerpNullable(current.coolantTempC, next.coolantTempC, ratio),
+                distanceMeters = distance,
+                progress = progressFor(distance),
+                index = index,
+                held = false,
+            )
+        }
     }
 
     /** The slice's samples for a route map: first and last are always included. */
@@ -211,6 +237,49 @@ public class OverlayTimelineSampler(
         }
         return result
     }
+
+    /**
+     * Returns [frame] with the high-rate telemetry of [motionSlice] applied: the adapter's own
+     * reading at that instant wins over the value interpolated between two GPS fixes, which is the
+     * whole point of recording the timeline — a hard stop at 5 Hz is a step, not a one-second ramp.
+     *
+     * A channel the timeline does not carry keeps the interpolated value, so a log with only some
+     * signals recorded (or none) behaves exactly as before.
+     */
+    private fun applyMotion(frame: InterpolatedTelemetryFrame): InterpolatedTelemetryFrame {
+        if (motionSlice.isEmpty()) return frame
+        val entry = motionAt(frame.tMs) ?: return frame
+        return frame.copy(
+            speedKph = entry.obdSpeedKph ?: frame.speedKph,
+            rpm = entry.rpm ?: frame.rpm,
+            steeringAngleDeg = entry.steeringAngleDeg ?: frame.steeringAngleDeg,
+            brakePercent = entry.brakePercent ?: frame.brakePercent,
+            accelPedalPercent = entry.accelPedalPercent ?: frame.accelPedalPercent,
+            lateralG = entry.lateralG ?: frame.lateralG,
+            longitudinalG = entry.longitudinalG ?: frame.longitudinalG,
+        )
+    }
+
+    /** The newest timeline entry at or before [tMs], or `null` when the timeline starts later. */
+    private fun motionAt(tMs: Long): MotionSample? {
+        var low = 0
+        var high = motionSlice.lastIndex
+        var result = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (motionSlice[mid].offsetMillis <= tMs) {
+                result = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return if (result >= 0) motionSlice[result] else null
+    }
+
+    /** Builds a frame and layers the high-rate timeline over it. */
+    private inline fun sampled(build: () -> InterpolatedTelemetryFrame): InterpolatedTelemetryFrame =
+        applyMotion(build())
 
     private fun heldFrame(
         tMs: Long,

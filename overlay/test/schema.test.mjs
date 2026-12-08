@@ -162,3 +162,60 @@ test('rejects a start slate stamp outside the session window', () => {
     (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
   );
 });
+
+test('accepts an additive motion timeline and keeps its entries', () => {
+  const withMotion = log({
+    motion: [
+      { t: 0, rpm: 800, okph: 0, str: 0, apd: 0, brk: 0, glat: 0, glon: 0 },
+      { t: 180, rpm: 1200, okph: 8, str: 12.5, apd: 14 },
+    ],
+  });
+
+  const parsed = validateDriveLog(withMotion);
+
+  assert.equal(parsed.motion.length, 2);
+  assert.equal(parsed.motion[1].okph, 8);
+});
+
+test('rejects a motion timeline that runs backwards', () => {
+  assert.throws(
+    () => validateDriveLog(log({ motion: [{ t: 500 }, { t: 100 }] })),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_SAMPLE_ORDER',
+  );
+});
+
+test('rejects a motion value outside its window', () => {
+  assert.throws(
+    () => validateDriveLog(log({ motion: [{ t: 0, rpm: -5 }] })),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+});
+
+test('accepts a stationary hold flag on a sample and on a motion entry', () => {
+  const held = log({
+    samples: [
+      { t: 0, lat: 37.5, lon: 127.0, kph: 0, ohd: true },
+      { t: 1000, lat: 37.501, lon: 127.0, kph: 0, ohd: true },
+    ],
+    motion: [{ t: 0, okph: 0, rpm: 640, ohd: true }],
+  });
+
+  assert.equal(validateDriveLog(held).samples[0].ohd, true);
+  assert.throws(
+    () => validateDriveLog(log({ samples: [{ t: 0, lat: 37.5, lon: 127.0, ohd: 'yes' }] })),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+});
+
+test('accepts a brake-release anchor inside the session window and rejects one outside', () => {
+  const anchored = log();
+  anchored.session.syncAnchor = { kind: 'brake_release', atMillis: anchored.session.startedAtMillis + 1200 };
+  assert.equal(validateDriveLog(anchored).session.syncAnchor.atMillis, anchored.session.startedAtMillis + 1200);
+
+  const before = log();
+  before.session.syncAnchor = { kind: 'brake_release', atMillis: before.session.startedAtMillis - 1 };
+  assert.throws(
+    () => validateDriveLog(before),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
+  );
+});

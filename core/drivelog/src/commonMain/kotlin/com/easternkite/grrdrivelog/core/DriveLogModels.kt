@@ -39,6 +39,38 @@ public data class TriggerInfo(
     public val deviceAddress: String? = null,
 )
 
+/**
+ * What kind of deliberate pre-drive mark [SyncAnchor] records.
+ *
+ * The anchor is a moment the dash-camera video shows unmistakably, so an editor can lock the log's
+ * `t = 0` to it: the beep is heard on the audio track, the brake release is seen on the car itself.
+ */
+@Serializable
+public enum class SyncAnchorKind {
+    /**
+     * The instant the brake pedal was released after a deliberate full press while stationary: the
+     * brake lamps go out on the recorded video, at the same moment the ABS answer stops reporting the
+     * switch.
+     */
+    @SerialName("brake_release")
+    BRAKE_RELEASE,
+}
+
+/**
+ * A deliberate pre-drive mark that ties the log to a video frame.
+ *
+ * [atMillis] is the wall-clock instant it was observed, on the same clock as
+ * [SessionMeta.startedAtMillis] and [SessionMeta.syncBeepAtMillis], so
+ * `atMillis - startedAtMillis` is where the mark sits on the log's own timeline. Additive within
+ * schema v1: it is absent when no mark was performed or when the car does not report the signal the
+ * mark is read from, so an older log and a log recorded without one still load.
+ */
+@Serializable
+public data class SyncAnchor(
+    public val kind: SyncAnchorKind,
+    @SerialName("atMillis") public val atMillis: Long,
+)
+
 /** Session header: identity, wall-clock window, vehicle, and trigger. */
 @Serializable
 public data class SessionMeta(
@@ -63,6 +95,19 @@ public data class SessionMeta(
      * so a log recorded without a slate stays byte-identical and older logs still load.
      */
     public val syncBeepAtMillis: Long? = null,
+
+    /**
+     * A deliberate pre-drive mark the camera can see, recorded once per session.
+     *
+     * The beep above is the audio cue; this is the visual one. While the car stands still before the
+     * drive, a full brake press and release is something the dash-camera sees (the brake lamps go
+     * out) and the ABS controller reports, so an editor can align the video to it without audio at
+     * all — for example when the radio drowned the beep.
+     *
+     * Additive within schema v1: absent when the driver did not perform the mark, when the adapter
+     * did not answer the brake query, or in a log recorded before this feature.
+     */
+    public val syncAnchor: SyncAnchor? = null,
 )
 
 /**
@@ -110,14 +155,66 @@ public data class DriveSample(
     @SerialName("glat") public val lateralG: Double? = null,
     /** Longitudinal load transfer in g, positive while accelerating and negative while braking. */
     @SerialName("glon") public val longitudinalG: Double? = null,
+    /**
+     * True when the adapter had stopped answering while the car stood still, and the telemetry on
+     * this sample is a hold of the last stationary reading rather than a fresh measurement.
+     *
+     * A stationary dropout used to leave a gap that the overlay filled by interpolating between the
+     * moving values on either side, which is where a parked car's accelerator and RPM climbed in the
+     * finished video. A hold sample says "the car is stopped, these are the held idle values", so a
+     * reader can keep the frame still instead of inventing motion. It is recorded only when the car is
+     * stationary by GPS and the adapter's newest reading is older than the freshness window.
+     */
+    @SerialName("ohd") public val obdHold: Boolean? = null,
 )
 
-/** A complete drive log file: the header plus the ordered location samples. */
+/**
+ * One telemetry entry of the high-rate motion timeline.
+ *
+ * The location samples follow the GPS receiver at 1–2 Hz, which is all a route needs; the HUD
+ * needle, the pedal bars and the g-meter need the adapter's own answer rate (5 Hz and up), so they
+ * read them here instead of interpolating across a whole GPS interval. [DriveLog.motion] holds one
+ * entry per adapter reading, so its cadence is the live poll cadence, not a fixed grid.
+ *
+ * The keys mirror [DriveSample]'s so a reader that already understands a sample understands an
+ * entry: [obdSpeedKph] is `okph`, [steeringAngleDeg] is `str`, and the derived load pair keeps
+ * `glat`/`glon`. Everything is additive within schema v1: a log recorded without an adapter has no
+ * `motion` array at all, and every field is absent when the adapter did not supply it.
+ */
+@Serializable
+public data class MotionSample(
+    @SerialName("t") public val offsetMillis: Long,
+    /** Engine speed in RPM (`010C`). */
+    @SerialName("rpm") public val rpm: Double? = null,
+    /** ECU vehicle speed in km/h (`010D`). */
+    @SerialName("okph") public val obdSpeedKph: Double? = null,
+    /** Steering wheel angle in degrees clockwise (`7D4` `220101`). */
+    @SerialName("str") public val steeringAngleDeg: Double? = null,
+    /** Accelerator pedal, 0–100 % (`7E0` `014A`). */
+    @SerialName("apd") public val accelPedalPercent: Double? = null,
+    /** Brake pedal, 0–100 % (`7D1` `22C101`). */
+    @SerialName("brk") public val brakePercent: Double? = null,
+    /** Lateral load in g derived from the steering angle and the speed at this reading. */
+    @SerialName("glat") public val lateralG: Double? = null,
+    /** Longitudinal load in g derived from the speed change between readings. */
+    @SerialName("glon") public val longitudinalG: Double? = null,
+    /** Set on an entry that holds the last stationary reading while the adapter is silent. */
+    @SerialName("ohd") public val obdHold: Boolean? = null,
+)
+
+/**
+ * A complete drive log file: the header, the ordered location samples, and the optional high-rate
+ * telemetry timeline.
+ *
+ * [motion] is additive within schema v1 and absent in a log recorded without an adapter, so every
+ * reader that predates it keeps working on the shape it already knows.
+ */
 @Serializable
 public data class DriveLog(
     public val schemaVersion: Int = DRIVE_LOG_SCHEMA_VERSION,
     public val session: SessionMeta,
     public val samples: List<DriveSample> = emptyList(),
+    public val motion: List<MotionSample> = emptyList(),
 )
 
 /** A log that cannot be trusted: wrong schema, out-of-order samples, or impossible coordinates. */

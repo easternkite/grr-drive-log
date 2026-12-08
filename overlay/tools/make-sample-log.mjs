@@ -151,6 +151,7 @@ function buildSamples() {
   }
 
   const last = samples[samples.length - 1];
+  const derived = deriveLoadTransfer(samples);
   return {
     schemaVersion: 1,
     session: {
@@ -162,8 +163,29 @@ function buildSamples() {
       appVersion: '1.0.0',
     },
     // The overlay's G widget reads glat/glon; derive them the way the recorder does.
-    samples: deriveLoadTransfer(samples),
+    samples: derived,
+    // The recorder writes one motion entry per adapter reading (5 Hz and up); the sample drive stands
+    // in with a 5 Hz timeline, so the preview and the tests exercise the high-rate path as well.
+    motion: buildMotion(derived),
   };
+}
+
+/** A 5 Hz speed timeline interpolated from the one-second fixes. */
+function buildMotion(samples) {
+  const motion = [];
+  const stepMillis = 200;
+  const endMillis = samples[samples.length - 1].t;
+  let index = 0;
+  for (let t = 0; t <= endMillis; t += stepMillis) {
+    while (index + 1 < samples.length && samples[index + 1].t <= t) index += 1;
+    const current = samples[index];
+    const next = samples[index + 1];
+    const ratio = next ? (t - current.t) / (next.t - current.t) : 0;
+    const nextKph = next ? next.kph : current.kph;
+    const speed = current.kph + (nextKph - current.kph) * ratio;
+    motion.push({ t, okph: Number(speed.toFixed(1)) });
+  }
+  return motion;
 }
 
 function main() {

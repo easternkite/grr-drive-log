@@ -3,11 +3,12 @@
 ## Role / responsibility
 
 This module owns the data contract of a recorded drive and nothing else. It defines the schema v1
-models (`DriveLog`, `SessionMeta`, `DriveSample`, `DriveStats`, `DriveLogSummary`, `VehicleProfile`,
-`TriggerInfo`, `TriggerKind`), the JSON codec and its validation, the session-id format, the
+models (`DriveLog`, `SessionMeta`, `DriveSample`, `MotionSample`, `SyncAnchor`, `SyncAnchorKind`,
+`DriveStats`, `DriveLogSummary`, `VehicleProfile`, `TriggerInfo`, `TriggerKind`), the JSON codec and
+its validation, the session-id format, the
 `DriveLogStore` interface with an in-memory implementation, the ELM327/OBD-II protocol helpers
 (`Elm327Protocol`, `Elm327ResponseFramer`, `ObdPid`, `ObdTelemetry`, `ObdPollPlan`,
-`ObdPollScheduler`), the read-only diagnostic probe
+`ObdPollScheduler`, `ObdAdaptivePlanner`, `ObdSignalCadence`, `commandCost`), the read-only diagnostic probe
 (`UdsProbePlan`, `UdsProbeProtocol`, `udsProbeSteps`, `UdsProbeReport` and `UdsProbeReportCodec`), and
 the geometry/statistics helpers
 (haversine distance, initial bearing, effective bearing, track distance with a GPS-gap rule, and
@@ -34,9 +35,12 @@ contract between the app and the overlay rather than an internal detail of the U
   transport lives in `:feature:recording`'s `androidMain`.
 - `ObdPollPlan` is the live poll plan: `fast` holds the five driver signals over three controller
   headers, `slow` the housekeeping values on `7DF`, `steps(...)` expands either into the exact
-  command order with `ATSH`/`ATCRA` only on a real address change, and `decode(...)` turns one
-  answer into the telemetry fields it carries. `ObdPollScheduler` picks the plan of each round from
-  wall-clock time, which keeps the slow tick on a fixed 3 s cadence whatever a fast round costs.
+  command order with `ATSH`/`ATCRA` only on a real address change, `decode(...)` turns one answer
+  into the telemetry fields it carries, and `commandCost`/`roundCommandCost` price a request or a
+  round in the commands the adapter actually sees. `ObdPollScheduler` keeps the slow tick on a fixed
+  3 s cadence whatever a fast round costs; `ObdAdaptivePlanner.round(...)` composes each fast round
+  from the signals that are overdue inside a nine-command budget (brake, steering and speed first,
+  RPM and the pedal as the budget allows) and `observe(...)` backs off a signal that stays silent.
 - `UdsProbePlan` is the fixed read-only query walk (46 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then
@@ -56,7 +60,10 @@ contract between the app and the overlay rather than an internal detail of the U
   `uds-diff-YYYYMMDDTHHMMSS.json`.
 - `OverlayTimelineSampler` interpolates 1 Hz logs into smooth overlay frames, preferring ECU
   `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames; the
-  discrete transmission gear rides along unchanged instead of being averaged.
+  discrete transmission gear rides along unchanged instead of being averaged. When the log carries
+  the high-rate `motion` timeline, its entry at the frame time supplies the HUD channels (speed, RPM,
+  steering, brake, pedal, g) instead of the interpolated ones, and a span with `obdHold` on either
+  end is held rather than ramped.
 
 ## Dependencies and hierarchy
 
@@ -73,7 +80,10 @@ is [the repository AGENTS.md](../../AGENTS.md).
   overlay validator (`overlay/src/schema.js`), and update the fixture (`overlay/samples/sample-drive.json`)
   in the same change. The one exception is an additive optional key: the OBD-II fields (`rpm`, `okph`,
   `thr`, `clt`, `load`) were added inside v1 because they are absent without an adapter, every reader
-  ignores unknown keys, and a version bump would have made earlier logs unreadable. The
+  ignores unknown keys, and a version bump would have made earlier logs unreadable. The same argument
+  covers `syncBeepAtMillis`, `syncAnchor`, the per-sample `ohd` hold flag, and the optional `motion`
+  array of `MotionSample` entries; each is absent from a log that did not record it, so the shape of
+  an older log is unchanged and no reader has to know the new key. The
   session-level `SessionMeta.syncBeepAtMillis` start-slate stamp joined them under the same argument
   (absent without a beep), with `INVALID_TIME_RANGE` guarding both ends of the session window.
 - Statistics are deterministic and testable on the host; keep them free of wall-clock access and pass
