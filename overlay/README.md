@@ -58,9 +58,18 @@ same rules as the recorder's `SteeringAngleFilter`, and recomputes `glat` from t
 because that channel was derived from the same reading. The angle is already in degrees: never
 rescale the channel — dividing it by ten renders a real `±490°` parking turn as `±49°`.
 
+A fold keeps the angle it trusts, so it is only as good as that angle: one adopted while parking can
+be a torn pair itself, and at 20–60 km/h every honest reading a tier away from it would fold back
+onto it for as long as the drive lasts. Both filters therefore compare the last few readings with
+the receiver's course (`brg`, which is not derived from the steering angle) and **release** a fold
+that contradicts it. The window is the newest fixes covering at least 2000 ms — kept by coverage, so
+the recorder's 500 ms cadence still reaches it — and the reading being released has to fit the
+course change it produced, so an older stretch of honest readings cannot admit a new torn one. A
+log without a course is cleaned exactly as before.
+
 ```bash
 node tools/deglitch-steering.mjs --in grr-drive-20261206T063354-c4a5.json --out clean.json
-# wrote clean.json: 1256 samples, 1255 with str, 340 tier step(s) folded, 2 spike(s) held, ...
+# wrote clean.json: 1256 samples, 1255 with str, 293 tier step(s) folded, 2 spike(s) held, ...
 ```
 
 ### Browser preview
