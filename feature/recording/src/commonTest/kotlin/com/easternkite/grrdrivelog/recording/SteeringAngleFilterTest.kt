@@ -12,9 +12,12 @@ import kotlin.test.assertNull
 class SteeringAngleFilterTest {
     private fun filter() = SteeringAngleFilter()
 
-    private fun SteeringAngleFilter.run(readings: List<Pair<Double?, Double>>): List<Double?> =
+    private fun SteeringAngleFilter.run(
+        readings: List<Pair<Double?, Double>>,
+        course: (Int) -> Double? = { null },
+    ): List<Double?> =
         readings.mapIndexed { index, (raw, speedKph) ->
-            accept(rawDeg = raw, speedKph = speedKph, atMillis = index * 1_000L)
+            accept(rawDeg = raw, speedKph = speedKph, atMillis = index * 1_000L, courseDeg = course(index))
         }
 
     @Test
@@ -178,6 +181,74 @@ class SteeringAngleFilterTest {
         filter.reset()
 
         assertEquals(25.3, filter.accept(rawDeg = 25.3, speedKph = 80.0, atMillis = 2_000L))
+    }
+
+    @Test
+    fun releasesAFoldWhenTheTrustedAngleIsTheStaleOne() {
+        // 27° adopted while parking, then a straight 30 km/h stretch: the honest 1.6° readings are one
+        // tier below the stale angle and would fold onto it for as long as the drive lasts.
+        val readings = listOf(
+            27.0 to 30.0,
+            27.0 to 30.0,
+            1.6 to 30.0,
+            1.6 to 30.0,
+            1.6 to 30.0,
+            1.6 to 30.0,
+        )
+
+        val filtered = filter().run(readings) { 90.0 }
+
+        assertEquals(listOf(27.0, 27.0, 27.2, 1.6, 1.6, 1.6), filtered.map { it?.round() })
+    }
+
+    @Test
+    fun withoutACourseTheStaleAngleStillSticks() {
+        // The same readings with no course keep the old behaviour: nothing in the steering channel can
+        // tell the stale angle from the torn pair it keeps folding onto.
+        val readings = listOf(
+            27.0 to 30.0,
+            27.0 to 30.0,
+            1.6 to 30.0,
+            1.6 to 30.0,
+            1.6 to 30.0,
+        )
+
+        val filtered = filter().run(readings)
+
+        assertEquals(listOf(27.0, 27.0, 27.2, 27.2, 27.2), filtered.map { it?.round() })
+    }
+
+    @Test
+    fun keepsFoldingATornPairTheCourseSupports() {
+        // The wheel holds straight and the reading is a tier high: folding is the whole point, and the
+        // course must not release it.
+        val readings = listOf(
+            0.2 to 79.0,
+            25.8 to 79.0,
+            25.8 to 79.0,
+            0.4 to 79.0,
+        )
+        val course = listOf(200.0, 200.0, 200.4, 200.6)
+
+        val filtered = filter().run(readings) { course[it] }
+
+        assertEquals(listOf(0.2, 0.2, 0.2, 0.4), filtered.map { it?.round() })
+    }
+
+    @Test
+    fun followsARealTierSizedMovementTheCourseConfirms() {
+        // 26° at 60 km/h turns the car about 10°/s, so the course backs the reading, not the fold.
+        val readings = listOf(
+            0.2 to 60.0,
+            25.8 to 60.0,
+            25.8 to 60.0,
+            26.0 to 60.0,
+        )
+        val course = listOf(90.0, 100.4, 110.8, 121.0)
+
+        val filtered = filter().run(readings) { course[it] }
+
+        assertEquals(listOf(0.2, 0.2, 0.2, 26.0), filtered.map { it?.round() })
     }
 
     @Test

@@ -34,6 +34,58 @@ test('folds a torn byte pair back onto the straight-ahead angle', () => {
   assert.equal(folded, 3);
 });
 
+test('keeps folding a torn pair the recorded course supports', () => {
+  // The wheel holds straight and the reading is a tier high: folding is the whole point, and the
+  // course guard must not release it.
+  const inputs = [
+    { t: 0, kph: 79, str: 0.2, brg: 200 },
+    { t: 1000, kph: 79, str: 25.8, brg: 200 },
+    { t: 2000, kph: 79, str: 25.8, brg: 200.4 },
+    { t: 3000, kph: 79, str: 0.4, brg: 200.6 },
+  ];
+  const { samples, folded, released } = deglitchSamples(inputs);
+  assert.deepEqual(
+    samples.map((sample) => sample.str),
+    [0.2, 0.2, 0.2, 0.4],
+  );
+  assert.equal(folded, 2);
+  assert.equal(released, 0);
+});
+
+test('releases a fold when the trusted angle is the stale one', () => {
+  // 27° adopted while parking, then a straight 30 km/h stretch: the honest 1.6° readings are one
+  // tier below the stale angle and would fold onto it for as long as the drive lasts.
+  const straight = (angles) => angles.map((str, index) => ({ t: index * 1000, kph: 30, str, brg: 90 }));
+  const withCourse = deglitchSamples(straight([27, 27, 1.6, 1.6, 1.6, 1.6]));
+  assert.deepEqual(
+    withCourse.samples.map((sample) => sample.str),
+    [27, 27, 27.2, 1.6, 1.6, 1.6],
+  );
+  assert.equal(withCourse.released, 1);
+  assert.equal(withCourse.folded, 1);
+
+  // The same log without a course keeps the old rules, which cannot see the stale angle at all.
+  const withoutCourse = deglitchSamples(straight([27, 27, 1.6, 1.6, 1.6, 1.6]).map(({ brg, ...rest }) => rest));
+  assert.deepEqual(
+    withoutCourse.samples.map((sample) => sample.str),
+    [27, 27, 27.2, 27.2, 27.2, 27.2],
+  );
+  assert.equal(withoutCourse.released, 0);
+});
+
+test('follows a real tier-sized movement the recorded course confirms', () => {
+  // 26° at 60 km/h turns the car about 10°/s, so the course backs the reading, not the fold.
+  const inputs = [
+    { t: 0, kph: 60, str: 0.2, brg: 90 },
+    { t: 1000, kph: 60, str: 25.8, brg: 100.4 },
+    { t: 2000, kph: 60, str: 25.8, brg: 110.8 },
+    { t: 3000, kph: 60, str: 26.0, brg: 121 },
+  ];
+  const { samples, released } = deglitchSamples(inputs);
+  assert.equal(samples.at(-1).str, 26);
+  assert.equal(released, 1);
+});
+
 test('folds two tiers at highway speed but only one between 20 and 40 km/h', () => {
   const fast = deglitchSamples(samplesAt(79, [0.2, 51.4])).samples.map((s) => s.str);
   assert.deepEqual(fast, [0.2, 0.2]);

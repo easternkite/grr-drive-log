@@ -77,10 +77,14 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.
 - `SteeringAngleFilter` cleans the MDPS steering reading before it is stamped into a sample: at or
-  above 30 km/h a value one `±25.6°` (256-count) tier away from the trusted angle is unwrapped back
+  above 20 km/h a value one `±25.6°` (256-count) tier away from the trusted angle is unwrapped back
   toward it (torn byte pair), and a change faster than the speed allows (60 °/s at 40 km/h and up,
-  600 °/s below) repeats the trusted angle until three rejects in a row re-anchor. Below 30 km/h a
+  600 °/s below) repeats the trusted angle until three rejects in a row re-anchor. Below 20 km/h a
   `25.6°` step is kept, because a parking turn really does sweep hundreds of degrees between samples.
+  A fold only protects the angle it trusts, so each fold is also checked against the receiver's
+  course: when an angle adopted while parking was itself a torn pair, every honest reading a tier
+  away from it folds back onto it and nothing re-anchors at 20–60 km/h — the last few fixes are used
+  to show that the raw reading explains the recorded heading far better, and the fold is released.
 
 ## Dependencies and hierarchy
 

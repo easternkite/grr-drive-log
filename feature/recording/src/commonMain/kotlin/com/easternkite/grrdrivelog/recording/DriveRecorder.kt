@@ -234,10 +234,12 @@ public class DriveRecorder(
                     }?.telemetry
                     val sampleSpeedKph = speedKph ?: reading?.speedKph
                     // Torn MDPS bytes and one-frame adapter misreads must not reach the log or the G load.
+                    // The course lets the filter tell a stale trusted angle from a torn reading.
                     val steeringAngleDeg = steeringFilter.accept(
                         rawDeg = reading?.steeringAngleDeg,
                         speedKph = sampleSpeedKph,
                         atMillis = location.timestampMillis,
+                        courseDeg = location.bearingDegrees?.normalizeBearing(),
                     )
                     val load = gForces.sample(
                         speedKph = sampleSpeedKph,
