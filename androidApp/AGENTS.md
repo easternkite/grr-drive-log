@@ -22,9 +22,11 @@ about drive logic.
   all four definitions. `RecorderSettingsHolder` synchronously seeds the selected
   car before a cold Bluetooth broadcast can arrive, even when no screen exists.
 - `GrrAppModule` also publishes the process's `AndroidElm327TelemetrySource` (the BLE OBD-II reader
-  from `:feature:recording`) and `AndroidExhaustSynth` (the real-time `AudioTrack` virtual exhaust
-  engine backed by `ExhaustAssetBank` reading `assets/exhaust/<presetId>/`), handing the OBD source
-  to both the recorder and controller and the exhaust synth to the controller.
+  from `:feature:recording`), `AndroidExhaustSynth` (the real-time `AudioTrack` virtual exhaust
+  engine backed by `ExhaustAssetBank` reading `assets/exhaust/<presetId>/`) and `AndroidSyncSlatePlayer`
+  (`android/slate/`, the start slate beep: a `ToneGenerator` by default, or `SyncSlateBeep`'s PCM
+  samples on a low-latency `AudioTrack` when `Engine.PCM` is selected), handing the OBD source to both
+  the recorder and controller, and the exhaust synth and slate player to the controller.
 - `MainActivity` calls `enableEdgeToEdge()` before `super.onCreate()`, forwards `onStart()` /
   `onStop()` visibility to `DriveSessionController.setAppInForeground(...)` so the saved OBD-II
   adapter reconnects automatically while the app is open, hosts

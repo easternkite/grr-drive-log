@@ -63,6 +63,7 @@ public class SharedPreferencesSettingsStore(
             exhaustSoundEnabled = prefs.getBoolean("exhaustSoundEnabled", defaults.exhaustSoundEnabled),
             exhaustPreset = ExhaustPreset.fromId(prefs.getString("exhaustPreset", defaults.exhaustPreset.id)),
             exhaustVolume = prefs.getFloat("exhaustVolume", defaults.exhaustVolume),
+            syncSlateEnabled = prefs.getBoolean("syncSlateEnabled", defaults.syncSlateEnabled),
         )
     }
 
@@ -95,6 +96,7 @@ public class SharedPreferencesSettingsStore(
             .putBoolean("exhaustSoundEnabled", settings.exhaustSoundEnabled)
             .putString("exhaustPreset", settings.exhaustPreset.id)
             .putFloat("exhaustVolume", settings.exhaustVolume)
+            .putBoolean("syncSlateEnabled", settings.syncSlateEnabled)
             .apply()
     }
 }

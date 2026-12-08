@@ -73,7 +73,9 @@ is [the repository AGENTS.md](../../AGENTS.md).
   overlay validator (`overlay/src/schema.js`), and update the fixture (`overlay/samples/sample-drive.json`)
   in the same change. The one exception is an additive optional key: the OBD-II fields (`rpm`, `okph`,
   `thr`, `clt`, `load`) were added inside v1 because they are absent without an adapter, every reader
-  ignores unknown keys, and a version bump would have made earlier logs unreadable.
+  ignores unknown keys, and a version bump would have made earlier logs unreadable. The
+  session-level `SessionMeta.syncBeepAtMillis` start-slate stamp joined them under the same argument
+  (absent without a beep), with `INVALID_TIME_RANGE` guarding both ends of the session window.
 - Statistics are deterministic and testable on the host; keep them free of wall-clock access and pass
   timestamps in.
 - Keep every declaration `public` only when another module needs it; helpers stay internal.

@@ -57,6 +57,12 @@ public data class RecorderSettings(
     public val exhaustPreset: ExhaustPreset = ExhaustPreset.DEFAULT,
     /** Playback volume of the virtual exhaust, 0..1. */
     public val exhaustVolume: Float = 0.75f,
+    /**
+     * Play the 1 kHz start slate beep when a session begins, and stamp it into the log so the
+     * dash-camera video can be aligned with it. On by default: the alignment is the reason the field
+     * exists, and the beep only sounds for 120 ms.
+     */
+    public val syncSlateEnabled: Boolean = true,
 ) {
     /** True when [deviceAddress]/[deviceName] is the car the user picked. No selection means no car. */
     public fun matchesCarBluetoothDevice(deviceAddress: String?, deviceName: String?): Boolean {

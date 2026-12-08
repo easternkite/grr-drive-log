@@ -46,7 +46,8 @@ which keeps every screen renderable in a preview.
   exhaust ASD controls (`onToggleExhaustSound`, `onSelectExhaustPreset`, `onPlayExhaustTest`), the
   HUD simulator controls (`onOpenSimulator`, `onCloseSimulator`, `onSimulatorExhaustToggle`,
   `onSimulatorPresetSelected`, `onSimulatorTelemetry`, `onSimulatorStop`), the
-  `이동 없어도 저장` toggle, navigation, sharing, deletion, refresh and message dismissal.
+  `이동 없어도 저장` toggle, the start slate beep toggle (`onToggleSyncSlate` behind the
+  `시작 비프 (영상 싱크)` row), navigation, sharing, deletion, refresh and message dismissal.
 - `ObdAdapterSection` / `ObdAdapterRow` render the adapter picker from `ControllerState.obd` and
   `obdDevices`; `UdsProbeRow` sits under the adapter status while the adapter is connected or a probe
   report exists, and `UdsDiffRow` follows it with `기준(정지) 찍기` / `조작(핸들·페달) 찍기` /

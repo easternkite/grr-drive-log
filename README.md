@@ -181,6 +181,7 @@ background, foreground and monochrome layers as well as the legacy square and ro
     "id": "20261202T053000-7c1a",
     "startedAtMillis": 1796193000000,
     "endedAtMillis": 1796193640000,
+    "syncBeepAtMillis": 1796193000018,
     "vehicle": { "name": "Grandeur IG", "markerAsset": "grandeur-ig-marker-black-v2.png" },
     "trigger": { "kind": "car_bluetooth", "deviceName": "GRANDEUR" }
   },
@@ -205,6 +206,17 @@ The transmission gear is additive the same way: the slow tick's `01A4` answer is
 integer `gear` (`0` is neutral or park, `1`–`10` a forward gear), and a byte outside that range never
 reaches the log or the HUD. A log recorded without an adapter, or on a car that refuses `01A4`, has
 no `gear` key at all and renders exactly as before.
+
+The start slate is additive the same way. When the app plays its 1 kHz beep as a session begins, the
+session carries `syncBeepAtMillis`: the wall-clock instant the beep was handed to the platform, on the
+same clock as `startedAtMillis`. The key is absent when the setting is off, when the host has no
+player, when the platform refuses the tone, and for a log written before this feature, so nothing that
+reads a log has to change. To line a log up with a dash-camera video, read the beep's onset from the
+video's audio track (`beepVideoSec`) and compute
+`videoZeroSec = beepVideoSec - (syncBeepAtMillis - startedAtMillis) / 1000`, the video second of log
+`t = 0`; the speaker's own playback latency is a per-device constant applied on top of that, not
+something the log stores. The codec and the overlay validator reject a stamp outside
+`[startedAtMillis, endedAtMillis]`.
 
 ## Overlay
 

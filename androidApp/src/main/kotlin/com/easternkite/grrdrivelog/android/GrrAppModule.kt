@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.android
 
 import com.easternkite.grrdrivelog.android.exhaust.AndroidExhaustSynth
+import com.easternkite.grrdrivelog.android.slate.AndroidSyncSlatePlayer
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
@@ -162,6 +163,10 @@ public class GrrAppModule(private val application: GrrApplication) {
         scope: CoroutineScope,
     ): AndroidExhaustSynth = AndroidExhaustSynth(app, scope)
 
+    /** The start slate beep: the platform tone by default, `Engine.PCM` when a measurement asks for it. */
+    @Single
+    public fun syncSlatePlayer(): AndroidSyncSlatePlayer = AndroidSyncSlatePlayer()
+
     @Single
     public fun driveSessionController(
         recorder: DriveRecorder,
@@ -173,6 +178,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         liveActivity: LiveActivityPlugin,
         obd: AndroidElm327TelemetrySource,
         exhaustSynth: AndroidExhaustSynth,
+        syncSlate: AndroidSyncSlatePlayer,
     ): DriveSessionController = DriveSessionController(
         recorder = recorder,
         carLink = carLink,
@@ -184,5 +190,6 @@ public class GrrAppModule(private val application: GrrApplication) {
         liveActivity = liveActivity,
         obd = obd,
         exhaustSynth = exhaustSynth,
+        syncSlate = syncSlate,
     )
 }

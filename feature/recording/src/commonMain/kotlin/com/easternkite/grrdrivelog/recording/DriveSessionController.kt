@@ -14,6 +14,7 @@ import com.easternkite.grrdrivelog.core.UdsProbeReportCodec
 import com.easternkite.grrdrivelog.core.UdsProbeResult
 import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
 import com.easternkite.grrdrivelog.recording.exhaust.ExhaustSynth
+import com.easternkite.grrdrivelog.recording.slate.SyncSlatePlayer
 import run.thespot.weft.live.LiveActivityPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -151,6 +152,8 @@ public class DriveSessionController(
     private val liveActivity: LiveActivityPlugin? = null,
     private val obd: ObdTelemetrySource? = null,
     private val exhaustSynth: ExhaustSynth? = null,
+    /** The start slate beep, or `null` on a host that cannot play one. */
+    private val syncSlate: SyncSlatePlayer? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -263,6 +266,7 @@ public class DriveSessionController(
             ignitionPolicy.reset()
             startIgnitionMonitor()
             restartObdLinkForRecording()
+            playStartSyncSlate()
         }
         return started
     }
@@ -329,6 +333,27 @@ public class DriveSessionController(
     /** Enables or disables the real-time virtual exhaust synthesizer. */
     public suspend fun setExhaustSoundEnabled(enabled: Boolean) {
         updateSettings { it.copy(exhaustSoundEnabled = enabled) }
+    }
+
+    /** Enables or disables the start slate beep; the change applies from the next session. */
+    public suspend fun setSyncSlateEnabled(enabled: Boolean) {
+        updateSettings { it.copy(syncSlateEnabled = enabled) }
+    }
+
+    /**
+     * Plays the start slate beep for the session that just started, then stamps it onto the log.
+     *
+     * Runs outside [DriveRecorder.start] and its lock: the beep is scheduled by the platform and the
+     * GPS collector must never wait for audio. Every path that leaves no beep (no player, the setting
+     * off, a refused platform call) simply leaves `SessionMeta.syncBeepAtMillis` absent, so the log
+     * renders exactly as it did before this feature existed.
+     */
+    private fun playStartSyncSlate() {
+        val slate = syncSlate ?: return
+        if (!mutableState.value.settings.syncSlateEnabled) return
+        val emitted = runCatching { slate.emit() }.getOrDefault(false)
+        if (!emitted) return
+        recorder.attachSyncBeep(time.nowMillis())
     }
 
     /** Persists the chosen engine preset and restarts playback on it if currently running. */
@@ -890,6 +915,7 @@ public class DriveSessionController(
                     ignitionPolicy.reset()
                     startIgnitionMonitor()
                     restartObdLinkForRecording()
+                    playStartSyncSlate()
                     mutableState.update { it.copy(message = "차량 블루투스 연결로 기록을 시작했습니다") }
                 }
             }

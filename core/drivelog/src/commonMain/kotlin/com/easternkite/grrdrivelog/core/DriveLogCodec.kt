@@ -52,6 +52,18 @@ public object DriveLogCodec {
                 message = "Session ends before it starts: ${log.session.startedAtMillis} > $ended",
             )
         }
+        // A start-slate stamp outside the session window would flip the sign of the video offset without
+        // any later step noticing, so both bounds are enforced here and in the overlay validator.
+        val beep = log.session.syncBeepAtMillis
+        if (beep != null) {
+            val started = log.session.startedAtMillis
+            if (beep < started || (ended != null && beep > ended)) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+                    message = "Session sync beep $beep is outside $started..$ended",
+                )
+            }
+        }
         var previousOffset = Long.MIN_VALUE
         log.samples.forEachIndexed { index, sample ->
             if (sample.offsetMillis < 0L || sample.offsetMillis < previousOffset) {

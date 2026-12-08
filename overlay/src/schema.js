@@ -59,6 +59,20 @@ export function validateDriveLog(data) {
       throw new DriveLogError('INVALID_TIME_RANGE', 'session.endedAtMillis must not precede the start');
     }
   }
+  // A start-slate stamp outside the session window would flip the sign of the video offset without
+  // any later step noticing, so both bounds are checked here as well as in `DriveLogCodec.validate`.
+  if (session.syncBeepAtMillis != null) {
+    if (
+      !isFiniteNumber(session.syncBeepAtMillis) ||
+      session.syncBeepAtMillis < session.startedAtMillis ||
+      (session.endedAtMillis != null && session.syncBeepAtMillis > session.endedAtMillis)
+    ) {
+      throw new DriveLogError(
+        'INVALID_TIME_RANGE',
+        `session.syncBeepAtMillis ${session.syncBeepAtMillis} is outside ${session.startedAtMillis}..${session.endedAtMillis}`,
+      );
+    }
+  }
   if (!Array.isArray(data.samples)) {
     throw new DriveLogError('INVALID_JSON', 'samples must be an array');
   }

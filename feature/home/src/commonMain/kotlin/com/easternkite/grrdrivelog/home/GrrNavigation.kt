@@ -183,6 +183,9 @@ private fun grrActions(
     onToggleSaveStationary = { enabled ->
         scope.launch { controller.updateSettings { it.copy(saveStationarySessions = enabled) } }
     },
+    onToggleSyncSlate = { enabled ->
+        scope.launch { controller.setSyncSlateEnabled(enabled) }
+    },
     onToggleExhaustSound = { enabled ->
         scope.launch { controller.setExhaustSoundEnabled(enabled) }
     },

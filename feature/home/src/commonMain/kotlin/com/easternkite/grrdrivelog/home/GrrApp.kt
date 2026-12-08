@@ -122,6 +122,7 @@ public data class GrrActions(
     public val onCaptureUdsDiffAction: () -> Unit = {},
     public val onShareUdsDiff: () -> Unit = {},
     public val onToggleSaveStationary: (Boolean) -> Unit = {},
+    public val onToggleSyncSlate: (Boolean) -> Unit = {},
     public val onToggleExhaustSound: (Boolean) -> Unit = {},
     public val onSelectExhaustPreset: (ExhaustPreset) -> Unit = {},
     public val onPlayExhaustTest: () -> Unit = {},
@@ -579,6 +580,13 @@ private fun SettingsCard(
                 subtitle = "주차 중 OBD·엔진 테스트 기록도 저장합니다",
                 checked = state.settings.saveStationarySessions,
                 onCheckedChange = actions.onToggleSaveStationary,
+            )
+            WeftDivider()
+            ToggleRow(
+                title = "시작 비프 (영상 싱크)",
+                subtitle = "기록을 시작할 때 짧은 비프음을 내 영상과 로그를 맞춥니다",
+                checked = state.settings.syncSlateEnabled,
+                onCheckedChange = actions.onToggleSyncSlate,
             )
         }
     }

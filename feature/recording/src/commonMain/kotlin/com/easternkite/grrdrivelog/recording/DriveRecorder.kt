@@ -217,6 +217,26 @@ public class DriveRecorder(
     /** True while a session is active. */
     public val isRecording: Boolean get() = lock.withLock { current != null }
 
+    /**
+     * Stamps the start slate beep onto the session that is recording.
+     *
+     * The controller calls this immediately after it handed the beep to the platform, so the value is
+     * the request instant on the same wall clock as [SessionMeta.startedAtMillis]. It returns `false`
+     * when there is nothing sensible to stamp: no session (the request raced a stop), a session that
+     * already carries a stamp, or one that is being written out. A stamp below the start is clamped up
+     * to it, because the codec and the overlay reject a beep outside the session window; a stamp after
+     * a known end is refused for the same reason.
+     */
+    public fun attachSyncBeep(atMillis: Long): Boolean = lock.withLock {
+        val meta = current ?: return@withLock false
+        if (stopping || meta.syncBeepAtMillis != null) return@withLock false
+        val beepAt = atMillis.coerceAtLeast(meta.startedAtMillis)
+        val ended = meta.endedAtMillis
+        if (ended != null && beepAt > ended) return@withLock false
+        current = meta.copy(syncBeepAtMillis = beepAt)
+        true
+    }
+
     private suspend fun collectLocations() {
         val config = settings()
         try {

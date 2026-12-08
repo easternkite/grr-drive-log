@@ -9,7 +9,8 @@ the pure start/stop rules (`CarTriggerPolicy` and `IgnitionStopPolicy`), the orc
 (`RecorderSettings` with `SharedPreferencesSettingsStore`), the Android car-link detector
 (`AndroidCarLinkSource`), the OBD-II telemetry source (`ObdTelemetrySource` with the Android
 `AndroidElm327TelemetrySource`), and the platform-neutral virtual exhaust (ASD) contract and mixer
-(`ExhaustPreset`, `ExhaustBandMixer`, `ExhaustGain`, `ExhaustSynth`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
+(`ExhaustPreset`, `ExhaustBandMixer`, `ExhaustGain`, `ExhaustSynth`), and the start slate beep
+(`SyncSlatePlayer`, `SyncSlateBeep`). `DriveLiveActivityPresenter` publishes recording lifecycle updates through
 Weft's `weft-live` capability. The automatic behaviour is the point of the app, so the decision logic
 stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Android plumbing lives in
 `androidMain`.
@@ -73,6 +74,14 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   `stopSimulatorExhaust`), starts/stops playback as OBD-II
   connection and fresh readings (≤ 5 s) arrive (guarded while `simulatorActive` is true), and
   collects `ExhaustSynth.playing`.
+- Start slate: `SyncSlatePlayer` (`emit()` → `Boolean`) is the platform contract for the 1 kHz 120 ms
+  beep that lets a dash-camera video and a log find each other, and `SyncSlateBeep` is its waveform
+  (pure Kotlin: 48 kHz mono float, −6 dBFS peak, 10 ms raised-cosine fades). `DriveSessionController`
+  accepts an optional `SyncSlatePlayer` and, after `DriveRecorder.start()` returned `true` on either the
+  manual or the car-Bluetooth path, plays the beep outside the recorder lock and stamps the request
+  instant with `DriveRecorder.attachSyncBeep(atMillis)`. `RecorderSettings.syncSlateEnabled`
+  (default on) gates it, `setSyncSlateEnabled(enabled)` persists the toggle, and `SessionMeta.syncBeepAtMillis`
+  stays absent whenever no beep was accepted, so a session records normally on a host without audio.
 - `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
   the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
   after repeated rejected jumps.
@@ -140,6 +149,12 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   always finishes its restore walk (`ATSH 7DF`, `ATCRA`, `ATAR`, `ATH0`) so the next poll round sees
   header-free answers again. `probe()` holds the operation mutex for the whole walk and must not be
   called while polling is running.
+- The start slate is decoration like telemetry and virtual exhaust: `emit()` is wrapped in
+  `runCatching`, a `null` player is always safe, and nothing about recording depends on the beep. The
+  stamp is the instant the beep was requested (not when the speaker emitted it), it is taken right
+  after `DriveRecorder.start()` so it can never precede `startedAtMillis` unmapped, and `attachSyncBeep`
+  clamps or refuses a value outside the session window because the codec and the overlay validator
+  reject one.
 - Virtual exhaust synthesis is optional decoration like telemetry: `DriveSessionController` wraps
   every `ExhaustSynth` call in `runCatching` so a missing asset or audio error never interrupts
   recording, and a `null` synth is always safe for host tests. Only OBD-II readings younger than
@@ -158,6 +173,7 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 The host tests cover the trigger branches, the grace-period timer, discard rules, the controller's
 settings/selection flow with fakes, the OBD-II selection/scan/poll flow, the sample stamping, the
 probe run (polling paused and resumed, report stored, missing selection, failed run keeping the
-previous report and the active session), and the virtual exhaust mixer math plus controller
-playback/preset/test-sweep wiring. A behaviour change in the car-link source itself needs a phone
+previous report and the active session), the virtual exhaust mixer math plus controller
+playback/preset/test-sweep wiring, the start slate waveform and its controller wiring (beep after the
+start, setting off, refused platform call, absent player, one stamp per session). A behaviour change in the car-link source itself needs a phone
 test: pair two headsets, select one, and confirm only that one starts and stops a session.

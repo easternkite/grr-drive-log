@@ -49,6 +49,20 @@ public data class SessionMeta(
     public val trigger: TriggerInfo = TriggerInfo(TriggerKind.MANUAL),
     public val appVersion: String = "1.0.0",
     public val notes: String? = null,
+    /**
+     * The instant the start slate beep was handed to the platform, on the same wall clock as
+     * [startedAtMillis].
+     *
+     * The beep is how a dash-camera video and this log find each other: the sound leaves the phone and
+     * the camera records it, so `syncBeepAtMillis - startedAtMillis` is where the log's `t = 0` sits in
+     * the beep's onset. The stamp is the request instant, not the instant the speaker emitted the tone;
+     * that constant device latency is corrected by the offset tool, not by the log.
+     *
+     * Additive within schema v1 like the optional sample telemetry: it is absent when no beep was
+     * requested (setting off, no player, the platform refused, or a session that was already running),
+     * so a log recorded without a slate stays byte-identical and older logs still load.
+     */
+    public val syncBeepAtMillis: Long? = null,
 )
 
 /**

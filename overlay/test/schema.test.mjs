@@ -126,3 +126,39 @@ test('the committed sample log validates against the current schema', () => {
   assert.equal(sample.session.trigger.kind, 'car_bluetooth');
   assert.ok(sample.samples.every((point) => point.lat > 37 && point.lat < 38));
 });
+
+test('accepts an additive start slate stamp inside the session window', () => {
+  const beeped = log();
+  beeped.session.syncBeepAtMillis = beeped.session.startedAtMillis + 18;
+  const parsed = validateDriveLog(beeped);
+  assert.equal(parsed.session.syncBeepAtMillis, parsed.session.startedAtMillis + 18);
+
+  // A session still recording has no end, so only the lower bound applies.
+  const running = log();
+  delete running.session.endedAtMillis;
+  running.session.syncBeepAtMillis = running.session.startedAtMillis;
+  assert.equal(validateDriveLog(running).session.syncBeepAtMillis, running.session.startedAtMillis);
+});
+
+test('rejects a start slate stamp outside the session window', () => {
+  const beforeStart = log();
+  beforeStart.session.syncBeepAtMillis = beforeStart.session.startedAtMillis - 1;
+  assert.throws(
+    () => validateDriveLog(beforeStart),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
+  );
+
+  const afterEnd = log();
+  afterEnd.session.syncBeepAtMillis = afterEnd.session.endedAtMillis + 1;
+  assert.throws(
+    () => validateDriveLog(afterEnd),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
+  );
+
+  const notANumber = log();
+  notANumber.session.syncBeepAtMillis = '18';
+  assert.throws(
+    () => validateDriveLog(notANumber),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
+  );
+});

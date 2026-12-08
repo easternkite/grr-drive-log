@@ -7,16 +7,18 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DriveLogCodecTest {
-    private fun log(vararg samples: DriveSample, endedAtMillis: Long? = null): DriveLog = DriveLog(
-        session = SessionMeta(
-            id = "20261202T063000-4f2a",
-            startedAtMillis = 1_796_193_000_000L,
-            endedAtMillis = endedAtMillis,
-            vehicle = VehicleProfile(),
-            trigger = TriggerInfo(TriggerKind.CAR_BLUETOOTH, deviceName = "GRANDEUR", deviceAddress = "AA:BB"),
-        ),
-        samples = samples.toList(),
-    )
+    private fun log(vararg samples: DriveSample, endedAtMillis: Long? = null, syncBeepAtMillis: Long? = null): DriveLog =
+        DriveLog(
+            session = SessionMeta(
+                id = "20261202T063000-4f2a",
+                startedAtMillis = 1_796_193_000_000L,
+                endedAtMillis = endedAtMillis,
+                vehicle = VehicleProfile(),
+                trigger = TriggerInfo(TriggerKind.CAR_BLUETOOTH, deviceName = "GRANDEUR", deviceAddress = "AA:BB"),
+                syncBeepAtMillis = syncBeepAtMillis,
+            ),
+            samples = samples.toList(),
+        )
 
     private fun sample(offset: Long, kph: Double? = 42.0) = DriveSample(
         offsetMillis = offset,
@@ -294,5 +296,36 @@ class DriveLogCodecTest {
         assertEquals(newer, store.read("new"))
         assertTrue(store.delete("old"))
         assertNull(store.read("old"))
+    }
+
+    @Test
+    fun startSlateStampRoundTripsAndStaysOutOfTheOldShape() {
+        val beeped = log(sample(0), endedAtMillis = 1_796_193_002_000L, syncBeepAtMillis = 1_796_193_000_018L)
+        val text = DriveLogCodec.encode(beeped)
+        assertTrue(text.contains("\"syncBeepAtMillis\":1796193000018"), text)
+        assertEquals(beeped, DriveLogCodec.decode(text))
+
+        // A session recorded with the slate off carries no key at all, so its bytes are the old ones.
+        val plain = DriveLogCodec.encode(log(sample(0)))
+        assertTrue(!plain.contains("syncBeepAtMillis"), plain)
+    }
+
+    @Test
+    fun rejectsAStartSlateStampOutsideTheSessionWindow() {
+        val beforeStart = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(sample(0), syncBeepAtMillis = 1_796_192_999_999L))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TIME_RANGE, beforeStart.reason)
+
+        val afterEnd = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(
+                log(sample(0), endedAtMillis = 1_796_193_002_000L, syncBeepAtMillis = 1_796_193_002_001L),
+            )
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TIME_RANGE, afterEnd.reason)
+
+        // A session still in progress has no upper bound, so the same stamp is accepted there.
+        val running = log(sample(0), syncBeepAtMillis = 1_796_193_003_000L)
+        assertEquals(1_796_193_003_000L, DriveLogCodec.decode(DriveLogCodec.encode(running)).session.syncBeepAtMillis)
     }
 }
