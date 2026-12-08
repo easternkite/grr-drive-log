@@ -66,7 +66,9 @@ contract between the app and the overlay rather than an internal detail of the U
   discrete transmission gear rides along unchanged instead of being averaged. When the log carries
   the high-rate `motion` timeline, its entry at the frame time supplies the HUD channels (speed, RPM,
   steering, brake, pedal, g) instead of the interpolated ones, and a span with `obdHold` on either
-  end is held rather than ramped.
+  end is held rather than ramped. An entry older than `MOTION_STALE_AFTER_MILLIS` (2 s) no longer
+  speaks for the car: a timeline that stops is an adapter dropout, and the frame goes back to the
+  fixes instead of freezing the last reading.
 
 ## Dependencies and hierarchy
 

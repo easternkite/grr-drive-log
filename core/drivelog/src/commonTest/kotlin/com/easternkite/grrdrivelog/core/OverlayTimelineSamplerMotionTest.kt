@@ -101,6 +101,29 @@ class OverlayTimelineSamplerMotionTest {
     }
 
     @Test
+    fun aTimelineThatStopsIsNotHeldForTheRestOfTheDrive() {
+        // The adapter went quiet while the car kept moving, so no hold was written and the timeline
+        // simply ends. Past the freshness bound the frame must show what the fixes say.
+        val samples = (0..8).map { index ->
+            DriveSample(
+                offsetMillis = index * 1_000L,
+                lat = 37.5 + index * 1e-6,
+                lon = 127.0,
+                speedKph = 70.0 - index,
+                rpm = 1_200.0 + index * 10.0,
+            )
+        }
+        val motion = listOf(MotionSample(0L, rpm = 1_200.0, obdSpeedKph = 70.0))
+        val sampler = OverlayTimelineSampler(log(samples, motion))
+
+        assertEquals(70.0, sampler.sampleAt(500L).speedKph, absoluteTolerance = 0.001)
+
+        val stale = sampler.sampleAt(5_400L)
+        assertEquals(64.6, stale.speedKph, absoluteTolerance = 0.001, message = "the stale entry would freeze 70 km/h")
+        assertEquals(1_254.0, stale.rpm!!, absoluteTolerance = 0.5)
+    }
+
+    @Test
     fun aLogWithoutATimelineBehavesExactlyAsBefore() {
         val samples = listOf(
             DriveSample(offsetMillis = 0L, lat = 37.5, lon = 127.0, speedKph = 40.0, rpm = 1_500.0),

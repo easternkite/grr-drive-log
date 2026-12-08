@@ -18,6 +18,17 @@ import { bearingDegrees, haversineMeters, lerpAngle, projectTrack } from './geo.
 import { sessionDurationMs } from './schema.js';
 
 export const DEFAULT_HOLD_GAP_MS = 5000;
+
+/**
+ * How long a timeline entry may stand in for a channel after it was measured.
+ *
+ * The timeline normally has a new entry every 150 ms, so this only matters when it stops: the adapter
+ * went quiet while the car kept moving, and no hold was written (a hold would claim a stationary car).
+ * Without the bound the last entry would hold the speed and the RPM for the rest of the drive — the
+ * real 12/06 log slows 70 → 56 km/h inside an eight-second dropout, which the HUD would miss. A
+ * stationary hold is re-stated once a second by the recorder, so a stop keeps its held values.
+ */
+export const MOTION_STALE_AFTER_MS = 2000;
 const STATIONARY_METERS = 1.5;
 
 /**
@@ -124,10 +135,15 @@ export function motionAt(motion, timeMs) {
 /**
  * Layers the high-rate timeline over one frame state: a channel the timeline carries wins over the
  * value interpolated between two fixes, and a channel it does not carry keeps what it had.
+ *
+ * An entry older than [MOTION_STALE_AFTER_MS] no longer speaks for the car: the timeline stopped
+ * (the adapter went quiet while the car kept moving) and the frame keeps the interpolated value it
+ * would have shown before the timeline existed.
  */
 export function withMotion(track, state, timeMs) {
   const entry = motionAt(track.motion, timeMs);
   if (!entry) return state;
+  if (timeMs - entry.t > MOTION_STALE_AFTER_MS) return state;
   return {
     ...state,
     speedKph: entry.okph != null ? entry.okph : state.speedKph,

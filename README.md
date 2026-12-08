@@ -247,7 +247,11 @@ reads coolant, fuel, gear, load and throttle every three seconds.
 When the adapter goes quiet while the car stands still, the recorder writes a **hold** instead of a
 gap: the sample or motion entry carries a zero speed and pedal, the last RPM measured while the car
 stood still, and `"ohd": true`. An overlay or sampler that sees the flag keeps the frame still
-instead of interpolating the parked car back up to the next moving value.
+instead of interpolating the parked car back up to the next moving value. A hold is re-stated once a
+second, and a timeline entry stops standing in for the car two seconds after it was measured: an
+adapter that drops out while the car is *moving* leaves no hold — correctly, since the car is not
+standing still — and the HUD then follows the fixes instead of freezing the last speed for the rest
+of the drive.
 
 ### The visual start anchor
 

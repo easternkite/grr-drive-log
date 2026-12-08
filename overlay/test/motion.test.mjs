@@ -124,3 +124,36 @@ test('withMotion leaves a frame alone when the timeline starts later', () => {
 
   assert.equal(unchanged.speedKph, frame.speedKph);
 });
+
+test('a timeline that stops speaking does not freeze the channels for the rest of the drive', () => {
+  // The adapter goes quiet while the car keeps moving: no hold is written (that would claim a parked
+  // car), so the timeline simply ends while the GPS keeps fixing every second. Past the freshness
+  // bound the frame must go back to what the fixes say instead of holding 70 km/h while the car brakes.
+  const samples = [];
+  for (let t = 0; t <= 8000; t += 1000) {
+    samples.push({ t, lat: 37.5 + t / 1_000_000, lon: 127.0, kph: 70 - t / 1000, brg: 0, rpm: 1200 + t / 100 });
+  }
+  const motion = [{ t: 0, okph: 70, rpm: 1200, apd: 12 }];
+  const track = createTrack(makeLog(samples, motion));
+
+  const fresh = sampleAt(track, 500);
+  assert.equal(fresh.speedKph, 70, 'a fresh entry still speaks for the car');
+
+  const stale = sampleAt(track, 5_400);
+  assert.ok(Math.abs(stale.speedKph - 64.6) < 0.01, `expected the interpolated 64.6 km/h, got ${stale.speedKph}`);
+  assert.ok(Math.abs(stale.rpm - 1_254) < 0.5, `expected the interpolated RPM, got ${stale.rpm}`);
+});
+
+test('a hold that keeps being re-stated keeps holding', () => {
+  const samples = [
+    { t: 0, lat: 37.5, lon: 127.0, kph: 0, brg: 0 },
+    { t: 6000, lat: 37.5, lon: 127.0, kph: 0, brg: 0 },
+  ];
+  const motion = [1_000, 2_000, 3_000, 4_000, 5_000].map((t) => ({ t, okph: 0, rpm: 640, apd: 0, ohd: true }));
+  const track = createTrack(makeLog(samples, motion));
+
+  const frame = sampleAt(track, 5_400);
+
+  assert.equal(frame.rpm, 640);
+  assert.equal(frame.obdHold, true);
+});

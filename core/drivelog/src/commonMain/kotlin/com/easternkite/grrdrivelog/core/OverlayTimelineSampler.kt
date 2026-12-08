@@ -249,6 +249,10 @@ public class OverlayTimelineSampler(
     private fun applyMotion(frame: InterpolatedTelemetryFrame): InterpolatedTelemetryFrame {
         if (motionSlice.isEmpty()) return frame
         val entry = motionAt(frame.tMs) ?: return frame
+        // An entry every 150 ms is normal; one this old means the timeline stopped because the adapter
+        // went quiet while the car kept moving, and no hold was written for that (a hold would claim a
+        // stationary car). The frame then keeps the value the fixes give instead of the last reading.
+        if (frame.tMs - entry.offsetMillis > MOTION_STALE_AFTER_MILLIS) return frame
         return frame.copy(
             speedKph = entry.obdSpeedKph ?: frame.speedKph,
             rpm = entry.rpm ?: frame.rpm,
@@ -324,6 +328,14 @@ public class OverlayTimelineSampler(
     public companion object {
         /** Longest sample interval interpolated across before holding the earlier fix. */
         public const val DEFAULT_HOLD_GAP_MILLIS: Long = 5_000L
+
+        /**
+         * How long a timeline entry may stand in for a channel after it was measured.
+         *
+         * Only a timeline that stopped reaches this: a running one answers every ~150 ms, and a
+         * stationary hold is re-stated once a second while the car stands still.
+         */
+        public const val MOTION_STALE_AFTER_MILLIS: Long = 2_000L
 
         /** Window of the fading g-g trail drawn behind the current load point. */
         public const val DEFAULT_G_FORCE_TRAIL_WINDOW_MILLIS: Long = 1_500L
