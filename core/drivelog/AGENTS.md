@@ -40,7 +40,10 @@ contract between the app and the overlay rather than an internal detail of the U
   round in the commands the adapter actually sees. `ObdPollScheduler` keeps the slow tick on a fixed
   3 s cadence whatever a fast round costs; `ObdAdaptivePlanner.round(...)` composes each fast round
   from the signals that are overdue inside a nine-command budget (brake, steering and speed first,
-  RPM and the pedal as the budget allows) and `observe(...)` backs off a signal that stays silent.
+  RPM and the pedal riding along in the engine controller's visit, one command each) and
+  `observe(...)` backs off a signal that stays silent. A round starts on the controller the adapter is
+  already addressed to and takes a controller's queries together, because a second `ATSH`/`ATCRA`
+  pair costs more than the queries it would carry.
 - `UdsProbePlan` is the fixed read-only query walk (46 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then

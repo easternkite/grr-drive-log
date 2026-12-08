@@ -24,6 +24,13 @@ public data class ObdSignalCadence(
  * spend the round where it is felt: the round is composed here, within a command budget, and every
  * signal's cadence is a target the plan approaches as closely as the budget allows.
  *
+ * The address is what the budget is spent on. A round pays `ATSH` and a receive filter once per
+ * controller it visits, and every further query of a controller it has already addressed costs a
+ * single command, so the queries of one controller travel together and the round starts on the
+ * controller the adapter is already talking to. That is what fits rpm and the pedal — one command
+ * each once the engine header is up — into the same nine commands the brake, steering and speed
+ * round costs, instead of spending three of them re-addressing the engine for the speed value alone.
+ *
  * A signal that keeps going unanswered is backed off rather than paid for every round — an adapter
  * that does not expose `012F`, or a controller that is asleep, no longer costs the full serial timeout
  * in every round — and recovers its cadence as soon as one answer decodes.
@@ -59,30 +66,52 @@ public class ObdAdaptivePlanner(
                 val score = (age.toDouble() / target.toDouble()) * cadence.weight
                 Candidate(cadence, request, score)
             }
-            .sortedWith(
-                compareByDescending<Candidate> { it.score }
-                    .thenBy { it.request.signal.priority },
-            )
+
+        // The queries of one controller are one visit: taking the most overdue query of a group and
+        // leaving the rest behind pays a second `ATSH` to come back for them, which is exactly the
+        // three commands rpm and the pedal need once the engine header is up.
+        val groups = candidates.groupBy { Group(it.request.header, it.request.responder) }
+        val orderedGroups = groups.entries.sortedWith(
+            compareByDescending<Map.Entry<Group, List<Candidate>>> { it.key.matches(header, responder) }
+                .thenByDescending { (_, members) -> members.maxOfOrNull { it.score } ?: 0.0 },
+        )
 
         var cursorHeader = header
         var cursorResponder = responder
         var remaining = budgetCommands
         val chosen = ArrayList<ObdPollRequest>(candidates.size)
-        candidates.forEach { candidate ->
-            // A signal that is already fresh only rides along on a budget that would otherwise be
-            // wasted; the whole point of the budget is to spend the round on what the driver waits for.
-            if (candidate.score < 1.0 && chosen.isNotEmpty()) return@forEach
-            val cost = ObdPollPlan.commandCost(candidate.request, cursorHeader, cursorResponder)
-            if (cost > remaining) return@forEach
-            chosen += candidate.request
-            remaining -= cost
-            cursorHeader = candidate.request.header
-            cursorResponder = candidate.request.responder
+        for ((_, members) in orderedGroups) {
+            val ordered = members.sortedWith(
+                compareByDescending<Candidate> { it.score }
+                    .thenBy { it.request.signal.priority },
+            )
+            var entered = false
+            for (candidate in ordered) {
+                // Entering a group pays its `ATSH`/filter; every further query of it is one command.
+                val cost = ObdPollPlan.commandCost(candidate.request, cursorHeader, cursorResponder)
+                if (cost > remaining) break
+                if (candidate.score < 1.0) {
+                    val backingOff = (misses[candidate.cadence.signal] ?: 0) > 0
+                    // The leading query of a group is worth its switch only when it is due, so a round
+                    // with nothing due stays short; a query riding along inside a group the round has
+                    // already addressed costs one command and keeps its channel at the round's rate
+                    // instead of letting it age for tens of seconds. A controller that is not answering
+                    // waits for its backed-off target rather than costing the round a timeout every time.
+                    if (!entered && chosen.isNotEmpty()) break
+                    if (entered && backingOff) continue
+                }
+                chosen += candidate.request
+                remaining -= cost
+                cursorHeader = candidate.request.header
+                cursorResponder = candidate.request.responder
+                entered = true
+            }
+            if (remaining <= 0) break
         }
         if (chosen.isEmpty()) {
             // Nothing was due and the budget could not hold anything: read the most overdue signal so
             // a poll round always carries a query instead of spinning on an idle adapter.
-            candidates.firstOrNull()?.let { chosen += it.request }
+            candidates.maxByOrNull { it.score }?.let { chosen += it.request }
         }
         return chosen
     }
@@ -111,6 +140,12 @@ public class ObdAdaptivePlanner(
         return cadence.targetIntervalMillis * (1 + miss)
     }
 
+    /** One controller address: the `ATSH` header and the receive filter that goes with it. */
+    private data class Group(val header: String, val responder: String?) {
+        fun matches(otherHeader: String?, otherResponder: String?): Boolean =
+            header == otherHeader && responder == otherResponder
+    }
+
     private data class Candidate(
         val cadence: ObdSignalCadence,
         val request: ObdPollRequest,
@@ -132,8 +167,8 @@ public class ObdAdaptivePlanner(
 
         /**
          * Brake and steering first, then speed: the three signals whose late arrival is visible in the
-         * HUD, and the ones a hard stop or a corner is judged by. RPM and the pedal are smoother and
-         * ride along when the round has room.
+         * HUD, and the ones a hard stop or a corner is judged by. RPM and the pedal are smoother; they
+         * ride along in the engine group's visit, which is one command each.
          */
         public val DEFAULT_CADENCES: List<ObdSignalCadence> = listOf(
             ObdSignalCadence(ObdPollSignal.BRAKE, targetIntervalMillis = 150L, weight = 3),

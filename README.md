@@ -234,12 +234,15 @@ per reading, at the reading's instant, from the rounds the poller runs (see belo
 `motion` array.
 
 The live poll round is composed rather than fixed. `ObdAdaptivePlanner` reads what is overdue inside a
-command budget: brake, steering and speed first (150 ms targets), RPM and the accelerator pedal when
-the round has room (300 / 900 ms), and a signal that keeps going unanswered is backed off instead of
-costing the round a serial timeout every time. On the reference car a five-signal round was eleven
-commands and measured 3.6–6.1 Hz; the nine-command round of brake + steering + speed is what buys the
-extra refresh, and each answer is published as it arrives rather than at the end of the round. The
-fifteen-command slow tick still reads coolant, fuel, gear, load and throttle every three seconds.
+command budget: brake, steering and speed first (150 ms targets), RPM and the accelerator pedal behind
+them (300 / 900 ms), and a signal that keeps going unanswered is backed off instead of costing the
+round a serial timeout every time. The round also travels by controller: it starts on the address the
+adapter is already on and takes every query of a controller it visits, because the second
+`ATSH`/`ATCRA` pair that a separate visit costs is more than the RPM and pedal queries it would pay
+for. On the reference car a five-signal round was eleven commands and measured 3.6–6.1 Hz; the
+nine-command round fits all five signals and is what buys the extra refresh, and each answer is
+published as it arrives rather than at the end of the round. The fifteen-command slow tick still
+reads coolant, fuel, gear, load and throttle every three seconds.
 
 When the adapter goes quiet while the car stands still, the recorder writes a **hold** instead of a
 gap: the sample or motion entry carries a zero speed and pedal, the last RPM measured while the car
