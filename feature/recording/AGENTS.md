@@ -153,7 +153,12 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   again on a `START_STICKY` restart: it closes a checkpoint a killed process left open at the marker's
   heartbeat with `stopCause = PROCESS_LOST`, and applies the same discard rules as a normal stop. A
   recorder must never close a session without clearing its marker, and recovery must never promote a
-  log that already has an end time.
+  log that already has an end time, nor close a session a live recorder is still writing: it asks
+  `isSessionLive` first (the controller's `recorder.isRecording`, true when the state cannot be read)
+  and returns without touching the log or the marker while that is true. A marker that was never
+  written or is unreadable does not hide its checkpoint — the stored log with no end time is promoted
+  on its own — and a write that fails keeps the marker so the next launch retries instead of reporting
+  a close that never reached the disk.
 - `DriveRecorder` state (`samples`, `current`, `distanceMeters`, `gpsSampleFilter`, `steeringFilter`)
   is only touched inside its `RecorderLock`, because the GPS collector, the checkpoint loop and `stop()`
   run on the multi-threaded app scope; `checkpointLoop()` copies the log under the lock and writes the

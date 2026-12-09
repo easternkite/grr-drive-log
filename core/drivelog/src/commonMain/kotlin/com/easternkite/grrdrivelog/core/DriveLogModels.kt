@@ -315,7 +315,7 @@ public data class GpsDiag(
     /** Coarse (network/fused) fixes that were kept as an approximate anchor. */
     @SerialName("approx") public val approximateSamples: Int = 0,
 
-    /** Number of holes in the track longer than [GPS_GAP_MIN_MILLIS]. */
+    /** Number of holes in the fix stream longer than [GPS_GAP_MIN_MILLIS]. */
     @SerialName("gaps") public val gapCount: Int = 0,
 
     /** Total length of those holes, in milliseconds. */
@@ -330,7 +330,7 @@ public data class GpsDiag(
             approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0
 }
 
-/** A hole in the track shorter than this is ordinary 1 Hz jitter between fixes. */
+/** A gap between two incoming fixes shorter than this is ordinary 1 Hz jitter. */
 public const val GPS_GAP_MIN_MILLIS: Long = 2_000L
 
 /** Silence longer than this while recording re-registers the location listener. */

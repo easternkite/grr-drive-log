@@ -16,16 +16,20 @@ grr-drive-log/
   build-logic/           Included build with the weft.* convention plugins
   overlay/               Browser preview and headless 60 fps renderer (node + canvas + ffmpeg)
   gradle/                Wrapper and version catalog
-  settings.gradle.kts    Includes ../weft as a composite build (Weft main @ e3a58ea)
+  settings.gradle.kts    Builds ../weft as a composite build when present, otherwise the published weft
 ```
 
 ## Build and test
 
-Requirements: JDK 17, Android SDK platform **37.1**, and a Weft checkout at `../weft` (main @
-`e3a58ea`). The app consumes `weft-core`, `weft-designsystem-montage`, `weft-gps`, `weft-bluetooth`,
-`weft-live` and `weft-navigation` from that checkout through `includeBuild("../weft")`; nothing has to
-be published first. The one design system the app installs is the Montage leaf, so the UI stack is
-`WeftScaffold`/`WeftText`/`WeftButton`/… from `:weft-core` and no module declares Montage KMP directly.
+Requirements: JDK 17, Android SDK platform **37.1**, and a Weft checkout beside the repository at
+`../weft` (its `main` at the commit you want to test against). When that checkout is absent the build
+resolves the published Weft release pinned as `weft` in `gradle/libs.versions.toml` (`0.4.4`), so a
+clean clone builds without one; `-Pgrr.useLocalWeft=true` demands the source layout and fails instead
+of falling back. With the checkout present the app consumes `weft-core`, `weft-designsystem-montage`,
+`weft-gps`, `weft-bluetooth`, `weft-live` and `weft-navigation` from it through
+`includeBuild("../weft")`; nothing has to be published first. The one design system the app installs
+is the Montage leaf, so the UI stack is `WeftScaffold`/`WeftText`/`WeftButton`/… from `:weft-core` and
+no module declares Montage KMP directly.
 
 ```bash
 export JAVA_HOME=/workspace/.toolchains/jdk17
@@ -48,6 +52,13 @@ tests passed (81 in `:core:drivelog`, 68 in `:feature:recording`, 1 in `:android
 suppressions) and `verifyWeftDependencies` passed for all four modules.
 `npx --yes @google/design.md lint DESIGN.md` exits `0` with 0 errors, 3 contrast warnings on Montage's
 own button pairings and 1 token-summary info.
+
+That block is the last dated full run. On 2026-12-10 the v0.2.22 audit tree (`09666ad`, the tree that
+became `49f7d6e`) ran the host suites on the container toolchain (JDK 21, published `weft` 0.4.4):
+174 tests in `:core:drivelog` through `jvmTest` and again through `testAndroidHostTest`, 175 in
+`:feature:recording`, all passing. Release notes live one file per tag in `docs/releases/<tag>.md`;
+the `Release APK` workflow posts that file's first heading and body as the GitHub Release
+(`docs/releases/README.md`).
 
 ### Real-time virtual exhaust / ASD (v0.2.11)
 
