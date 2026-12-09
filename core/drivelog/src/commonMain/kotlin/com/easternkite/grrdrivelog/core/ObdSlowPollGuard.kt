@@ -4,8 +4,9 @@ package com.easternkite.grrdrivelog.core
  * How one slow-tick query ended, which decides how soon the same query is asked again.
  *
  * The three cases are kept apart on purpose: an answer is a value, a `NO DATA` is silence (an asleep
- * controller, a busy bus, a PID this car does not carry), and a `7F` is the controller itself saying
- * the request is not supported. Silence is worth retrying later; a rejection is not.
+ * controller, a busy bus, a PID this car does not carry), and a `7F 11`/`7F 12` is the controller itself
+ * saying the request is not implemented. Silence and a temporary rejection are worth retrying later; a
+ * not-implemented rejection is not.
  */
 public enum class ObdSlowPollOutcome {
     /** The answer decoded into a value. */
@@ -14,7 +15,10 @@ public enum class ObdSlowPollOutcome {
     /** The adapter printed `NO DATA`, nothing, or `SEARCHING...` before the timeout. */
     NO_DATA,
 
-    /** A controller answered `7F <service> <nrc>`; `0x12` is subFunctionNotSupported. */
+    /**
+     * A controller answered `7F <service> <nrc>` and will keep answering the same way for this
+     * connection; `0x11` is serviceNotSupported and `0x12` subFunctionNotSupported.
+     */
     REJECTED,
     ;
 
@@ -22,12 +26,20 @@ public enum class ObdSlowPollOutcome {
         /**
          * Classifies one adapter answer to [command]. [answered] is what the decoder made of it, so a
          * positive frame whose payload did not decode counts as [NO_DATA] rather than as an answer.
+         *
+         * Only a "this service does not exist" rejection is permanent. Every other negative code can be
+         * temporary — `0x78` responsePending (the controller asks for another read), `0x21` busyRepeat
+         * Request, `0x22` conditionsNotCorrect, `0x33` securityAccessDenied — and freezing one of those
+         * into [REJECTED] would drop a signal the car does answer for the rest of the drive.
          */
         public fun of(command: String, response: String?, answered: Boolean): ObdSlowPollOutcome {
             if (answered) return ANSWERED
             val negativeCode = response?.let { raw -> UdsProbeProtocol.answer(raw, command).negativeResponseCode }
-            return if (negativeCode != null) REJECTED else NO_DATA
+            return if (negativeCode != null && negativeCode in PERMANENT_REJECTION_CODES) REJECTED else NO_DATA
         }
+
+        /** Negative response codes that mean the request itself is not implemented on this controller. */
+        private val PERMANENT_REJECTION_CODES: Set<Int> = setOf(0x11, 0x12)
     }
 }
 
@@ -42,9 +54,11 @@ public enum class ObdSlowPollOutcome {
  * The guard holds one query back at a time instead: after a miss it waits [retryDelayMillis], after
  * the next miss twice that, and from [unansweredLimit] consecutive misses on it asks at most once per
  * [backoffLimitMillis]. An answer puts the query straight back on the three-second cadence, so a
- * single missed round never costs a value for long. A controller that *rejects* the query (`7F`) is
- * not asked again until [reset] (a new connection): retrying a service the controller says it does
- * not implement only wastes the round.
+ * single missed round never costs a value for long. A controller that *rejects* the query because the
+ * service does not exist (`7F 11`, `7F 12`) is not asked again until [reset] (a new connection) —
+ * retrying a service the controller does not implement only wastes the round — while a negative answer
+ * that can be temporary (`0x78` responsePending, `0x21` busy, `0x22` wrong conditions) stays on the
+ * normal backoff so a signal the car does answer is not lost for the drive.
  *
  * The class is pure Kotlin and takes the time as an argument, so backoff is host-tested.
  */

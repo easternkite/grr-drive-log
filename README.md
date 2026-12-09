@@ -32,8 +32,8 @@ export JAVA_HOME=/workspace/.toolchains/jdk17
 export ANDROID_HOME=/workspace/.toolchains/android-sdk
 
 ./gradlew :androidApp:assembleDebug                     # debug APK
-./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, UDS probe, track math (60 tests)
-./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD, probe (65 tests)
+./gradlew :core:drivelog:testAndroidHostTest            # log schema, ELM327 protocol, UDS probe, track math
+./gradlew :feature:recording:testAndroidHostTest        # recorder, filters, trigger policy, OBD, probe
 ./gradlew :androidApp:verifyWeftPlugins :androidApp:verifyWeftDependencies   # Weft policy checks
 ```
 
@@ -113,26 +113,45 @@ background, foreground and monochrome layers as well as the legacy square and ro
 
 - **Recording** — `DriveRecorder` subscribes to `weft-gps`, keeps one ordered sample list, checkpoints
   every 15 s so a crash does not lose the drive, and writes a versioned JSON file on stop.
-- **GPS filtering** — a fix that reports no accuracy, or one worse than 25 m, is not recorded, so the
-  first indoor/network-tower fix (37–46 m in a real parked session) never opens a route. Once a fix is
+- **GPS filtering** — a fix that reports no accuracy, or one worse than 25 m, is not recorded as a
+  position, so the first indoor/network-tower fix (37–46 m in a real parked session) never opens a
+  route. A fix between 25 m and 200 m is a coarse (network or fused) fix and is handled by movement:
+  while the car reports at least 10 km/h — its own speed or the engine controller's — it is kept as an
+  approximate anchor marked `apx` that keeps the route continuous and adds no distance (the tunnel and
+  overpass case), and while the car is parked or slow it is dropped exactly as before. Once a fix is
   recorded, a fix while the car stands still is held out of the track instead of being appended: either
   the OBD-II adapter reports 0 km/h, or the fix reports no speed (or under 1.8 km/h) and sits inside the
   larger of 15 m and its own accuracy radius. A held fix keeps the live duration and speed readout
   moving but adds no point and no distance, so a parked hour is a straight line, not a zigzag. A fix
   that implies a jump faster than 300 km/h from the last kept one is still treated as a spike, and gaps
-  longer than 30 s (a tunnel) are kept without a spike check.
+  longer than 30 s (a tunnel) are kept without a spike check. Thirty seconds without a single fix
+  re-registers the location listener, and `diag.gps` counts where the stream stalled.
 - **Automatic trigger & ignition-off stop** — a car Bluetooth link starts a session; a disconnect
-  schedules a stop after a 45 s grace period, and reconnecting inside that window cancels it. When
-  the engine that was running goes quiet (zero or absent OBD-II RPM for 45 s) while the head-unit
-  Bluetooth stays awake in ACC standby, `IgnitionStopPolicy` ends the session automatically. Sessions
-  shorter than 90 s or 500 m are discarded as false triggers (manual sessions are always kept).
+  schedules a stop after a two-minute grace period, a profile re-read every five seconds inside that
+  window (and once more at its end) cancels the stop when the link is really still up, and reconnecting
+  inside it cancels it as before. When the engine that was running goes quiet (zero or absent OBD-II
+  RPM for 45 s) while the head-unit Bluetooth stays awake in ACC standby, `IgnitionStopPolicy` ends the
+  session automatically. Automatic sessions shorter than 90 s or 500 m are discarded as false triggers,
+  except one that carried OBD-II telemetry (an engine or diagnostic test under the car's own ignition,
+  kept once it lasted 5 s); manual sessions are always kept.
 - **Car link detection** — classic `HEADSET`/`A2DP` profile broadcasts plus a profile-proxy query for
   the case where the app opens already connected, with `weft-bluetooth` as a second source: a BLE
   sighting of a device whose name starts with `GRANDEUR` marks the car present, and 45 s without a
   sighting clears it.
 - **Background recording** — `DriveSessionService` holds the `location` foreground-service type and an
-  ongoing notification with a stop action. `CarLinkReceiver` is manifest-declared so a Bluetooth
-  broadcast can start the session with no screen open.
+  ongoing notification with a stop action, and a partial wake lock (`grr:drive`, bounded to six hours)
+  spans the session so an OEM power manager cannot freeze the process between fixes. The home settings
+  card shows whether the app is exempt from battery optimisation and asks for it in one dialog.
+  `CarLinkReceiver` is manifest-declared so a Bluetooth broadcast can start the session with no screen
+  open. A notification stop, a car-link stop, an ignition stop and a service destroy each stamp their
+  own `stopCause` into the log, so a closed drive says how it ended.
+- **Process-death recovery** — while a session records, the recorder rewrites a marker beside the logs
+  (`files/drive-logs/.active-session.marker`) and its header with a heartbeat every 5 s. If the process
+  is killed, the next launch (or a `START_STICKY` service restart) closes the checkpoint the dead
+  process left open at the last heartbeat, stamps `stopCause: "process_lost"`, and applies the usual
+  discard rules — so a cut drive is saved where it really stopped instead of looking like a drive that
+  never ended. A marker that was lost does not hide the checkpoint: a stored log with no end time is
+  closed on its own. A session a live recorder is still writing is never closed under it.
 - **OBD-II & live UDS telemetry** — an ELM327-style BLE adapter (vendor service `0xFFF0`, notify
   `0xFFF1`, write `0xFFF2`) is reset and configured on connect (`ATZ`, `ATE0`, `ATL0`, `ATS0`,
   `ATH0`, `ATAT2`, `ATST 19`, `ATSP6`, with `ATSP0` as the fallback), then polled on two ticks. The
@@ -216,7 +235,9 @@ and load `0..100`, coolant `-40..250`).
 The transmission gear is additive the same way: the slow tick's `01A4` answer is written as an
 integer `gear` (`0` is neutral or park, `1`–`10` a forward gear), and a byte outside that range never
 reaches the log or the HUD. A log recorded without an adapter, or on a car that refuses `01A4`, has
-no `gear` key at all and renders exactly as before.
+no `gear` key at all and renders exactly as before. **The Grandeur IG refuses `01A4`** (`7DF NO DATA`,
+`7E1 7F 01 12`, 2026-12-09 scan), so the HUD gear chip stays empty on this car until the TCM DID
+`22 01A0` is decoded; its selector and gear bytes are only captured by the probe for now.
 
 The start slate is additive the same way. When the app plays its 1 kHz beep as a session begins, the
 session carries `syncBeepAtMillis`: the wall-clock instant the beep was handed to the platform, on the
@@ -228,6 +249,22 @@ video's audio track (`beepVideoSec`) and compute
 `t = 0`; the speaker's own playback latency is a per-device constant applied on top of that, not
 something the log stores. The codec and the overlay validator reject a stamp outside
 `[startedAtMillis, endedAtMillis]`.
+
+The close-out is additive the same way. A session the recorder itself ended carries
+`stopCause` — one of `manual`, `bt_grace`, `ignition`, `service_destroy` — and a session a later
+process closed after a death carries `process_lost`; both sit on the same clock as
+`startedAtMillis`, so a reader can tell a finished drive from a killed one without reconstructing the
+window. While a session runs, `heartbeatAtMillis` is refreshed every 5 s and is the last instant the
+recorder proved it was alive; a recovered log closes exactly on it. A `stopCause` without
+`endedAtMillis`, or a heartbeat outside `[startedAtMillis, endedAtMillis]`, is rejected by the codec,
+and both keys are absent in older logs.
+
+`diag.gps` is the recorder's own account of the GPS pipeline: fixes dropped for accuracy (`dropAcc`) or
+as an impossible jump (`dropJump`), fixes held out of the track while the car stood still
+(`dropParked`), coarse fixes kept as approximate anchors (`approx`), holes in the fix stream longer than
+2 s (`gaps`, `gapMillis` — measured on the incoming fixes, so a red light is not a hole), and how often
+the listener was re-registered after 30 s of silence (`reacquire`). It is written only when something
+was counted, so an ordinary log keeps its shape.
 
 ### Sampling: the fix rate and the adapter rate are separate
 
@@ -305,3 +342,10 @@ npm test
   would need tile caching for offline rendering.
 - **Session list cost.** `FileDriveLogStore.list()` decodes every JSON file; a sidecar summary index is
   the next step once logs grow past a few hundred sessions.
+- **Log retention.** Nothing prunes `files/drive-logs/`: a session keeps its samples and its 5–10 Hz
+  `motion` timeline forever (roughly 1–2 MB per driving hour), and every 15 s checkpoint rewrites that
+  whole file, so the bytes written grow with the square of the drive length. A retention policy (keep
+  the newest N sessions or M megabytes, with a warning before anything is dropped) and an append-only
+  checkpoint are the natural next steps. `android:allowBackup` is on, so a device that backs up to
+  Google also carries the recorded GPS trails; excluding `drive-logs/` from backup is a one-line
+  decision to make deliberately.

@@ -115,6 +115,7 @@ public class GrrAppModule(private val application: GrrApplication) {
     /** Closes a session a dead process left open; runs once per launch and on a sticky service restart. */
     @Single
     public fun sessionRecovery(
+        app: GrrApplication,
         store: DriveLogStore,
         markers: SessionMarkerStore,
         settings: RecorderSettingsHolder,
@@ -124,6 +125,13 @@ public class GrrAppModule(private val application: GrrApplication) {
         markers = markers,
         settings = { settings.current },
         time = time,
+        // Read lazily: the recovery singleton is built during the application's own start, and this
+        // is only asked when a pass runs. A sticky service restart can happen in a process whose
+        // recorder never stopped, and that session's checkpoint must not be closed under it. An
+        // unreadable controller counts as live, so a pass never closes a session it cannot rule out.
+        isSessionLive = {
+            runCatching { app.controller.state.value.recorder.isRecording }.getOrDefault(true)
+        },
     )
 
     /** Exposes the concrete store for synchronous seeding and the interface for the controller. */

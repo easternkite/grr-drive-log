@@ -64,8 +64,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ASSET="grr-drive-log-${TAG_NAME}-debug.apk"
+          # A curated body lives in docs/releases/<tag>.md, with its first heading as the title. The
+          # generated notes only list merged PRs, and this repository has been released by fast-forward
+          # pushes with no PR at all (v0.2.20, v0.2.21), which left both releases with a bare
+          # "Full Changelog" line while a Korean body sat unused in the working tree.
+          NOTES="docs/releases/${TAG_NAME}.md"
+          TITLE="$TAG_NAME"
+          if [ -f "$NOTES" ]; then
+            TITLE="$(head -n 1 "$NOTES" | sed 's/^# *//')"
+          fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            if [ -f "$NOTES" ]; then
+              gh release edit "$TAG_NAME" --title "$TITLE" --notes-file "$NOTES"
+            fi
             gh release upload "$TAG_NAME" "$ASSET" --clobber
+          elif [ -f "$NOTES" ]; then
+            gh release create "$TAG_NAME" "$ASSET" --title "$TITLE" --notes-file "$NOTES"
           else
             gh release create "$TAG_NAME" "$ASSET" --title "$TAG_NAME" --generate-notes
           fi

@@ -45,7 +45,9 @@ contract between the app and the overlay rather than an internal detail of the U
   already addressed to and takes a controller's queries together, because a second `ATSH`/`ATCRA`
   pair costs more than the queries it would carry. `ObdSlowPollGuard` does the same for the slow
   tick: a housekeeping PID that goes unanswered is retried at 6 s, 12 s, then at most once a minute,
-  and one a controller rejects (`7F …`) is skipped until the next connection.
+  and one a controller rejects as not implemented (`7F 11`, `7F 12`) is skipped until the next
+  connection, while a temporary negative answer (`0x78` responsePending, `0x21`, `0x22`) keeps the
+  normal backoff.
 - `UdsProbePlan` is the fixed read-only query walk (58 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then

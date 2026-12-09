@@ -126,6 +126,15 @@ public class DriveRecorder(
     /** Last instant any fix arrived, accepted or not: a fix proves the stream is alive. */
     private var lastFixAtMillis: Long = 0L
 
+    /**
+     * Offset of the last fix the stream delivered, in the session clock.
+     *
+     * Holes are measured here and not on the kept samples: a traffic light holds every fix out of the
+     * track, so the kept list jumps from the stop to the next movement and used to report the wait as
+     * a GPS hole. A fix that arrives proves the receiver is alive even when the fix itself is dropped.
+     */
+    private var lastFixOffsetMillis: Long? = null
+
     /** Set under [lock] at the start of [stop] so no fix can enter a log that is already being written. */
     private var stopping: Boolean = false
 
@@ -161,6 +170,7 @@ public class DriveRecorder(
         gForces.reset()
         diag.reset()
         lastFixAtMillis = now
+        lastFixOffsetMillis = null
         stopping = false
         sawObdReading = false
         mutableSnapshot.value = RecorderSnapshot(
@@ -330,6 +340,13 @@ public class DriveRecorder(
                     // A fix arrived, accepted or not: the stream is alive, so the no-fix watchdog stands down.
                     lastFixAtMillis = time.nowMillis()
                     val offset = (location.timestampMillis - meta.startedAtMillis).coerceAtLeast(0L)
+                    // Screen the stream for a hole before the fix is judged: a fix the filter drops is
+                    // still proof that the receiver is answering, so only silence counts as a hole.
+                    lastFixOffsetMillis?.let { previousFix ->
+                        val hole = offset - previousFix
+                        if (hole > GPS_GAP_MIN_MILLIS) diag.recordGap(hole)
+                    }
+                    lastFixOffsetMillis = offset
                     val last = samples.lastOrNull()
                     if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@withLock
 
@@ -595,7 +612,7 @@ public class DriveRecorder(
         session = meta,
         samples = samples.toList(),
         motion = motion.snapshot(),
-        diag = diag.snapshot(samples).takeUnless { it.isEmpty }?.let { gps -> DriveLogDiag(gps = gps) },
+        diag = diag.snapshot().takeUnless { it.isEmpty }?.let { gps -> DriveLogDiag(gps = gps) },
     )
 
     /** The state [stop] needs once it leaves [lock]; the file write happens after that. */
@@ -636,6 +653,8 @@ public class DriveRecorder(
         var droppedImplausibleJump: Int = 0
         var swallowedStationary: Int = 0
         var approximateSamples: Int = 0
+        var gapCount: Int = 0
+        var gapMillis: Long = 0L
         var noFixReacquireCount: Int = 0
 
         fun reset() {
@@ -643,26 +662,25 @@ public class DriveRecorder(
             droppedImplausibleJump = 0
             swallowedStationary = 0
             approximateSamples = 0
+            gapCount = 0
+            gapMillis = 0L
             noFixReacquireCount = 0
         }
 
-        /** Counts the holes in [samples] and returns the block the log carries. */
-        fun snapshot(samples: List<DriveSample>): GpsDiag {
-            var gaps = 0
-            var gapMillis = 0L
-            samples.zipWithNext { previous, next ->
-                val hole = next.offsetMillis - previous.offsetMillis
-                if (hole > GPS_GAP_MIN_MILLIS) {
-                    gaps += 1
-                    gapMillis += hole
-                }
-            }
+        /** Records one hole in the fix stream: no fix at all arrived for [holeMillis]. */
+        fun recordGap(holeMillis: Long) {
+            gapCount += 1
+            gapMillis += holeMillis
+        }
+
+        /** Returns the block the log carries. */
+        fun snapshot(): GpsDiag {
             return GpsDiag(
                 droppedLowAccuracy = droppedLowAccuracy,
                 droppedImplausibleJump = droppedImplausibleJump,
                 swallowedStationary = swallowedStationary,
                 approximateSamples = approximateSamples,
-                gapCount = gaps,
+                gapCount = gapCount,
                 gapMillis = gapMillis,
                 noFixReacquireCount = noFixReacquireCount,
             )

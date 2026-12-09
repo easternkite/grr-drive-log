@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.recording
 
+import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.StopCause
@@ -34,16 +35,42 @@ public data class RecoveredSession(
  * discarded here too, so a recovered file list matches what a clean stop would have produced. A
  * session with no saved checkpoint yet (the process died inside the first checkpoint interval) has no
  * log to promote; its marker is simply cleared.
+ *
+ * Two guards keep the pass from doing harm, because it runs twice in one launch — once from the
+ * application and once from a `START_STICKY` service restart:
+ *
+ * - [isSessionLive] stops it from closing a session a live recorder is still writing. The service can
+ *   be recreated in a process whose recorder never stopped, and promoting the open checkpoint then
+ *   would stamp an end time into a drive that is still running and clear the marker that protects it.
+ * - A failed write keeps the marker. Reporting a close that never reached the disk would leave an open
+ *   checkpoint that no marker points at again, so the next launch could no longer find it.
+ *
+ * A marker that was lost or is unreadable does not hide the checkpoint it guarded: the stored log with
+ * no end time is promoted on its own, with the same close and the same rules.
  */
 public class SessionRecovery(
     private val store: DriveLogStore,
     private val markers: SessionMarkerStore,
     private val settings: () -> RecorderSettings,
     private val time: TimeSource,
+    /** True while this process is recording; a live session's checkpoint is not a lost one. */
+    private val isSessionLive: () -> Boolean = { false },
 ) {
     /** Runs one recovery pass; `null` when no session was left open. */
     public suspend fun recover(): RecoveredSession? {
-        val marker = markers.read() ?: return null
+        if (isSessionLive()) return null
+        val marker = markers.read()
+        if (marker == null) {
+            // No marker to point at the checkpoint — it was never written, or it was lost with the
+            // process. The open log itself is still the evidence of a drive that never closed.
+            val orphan = store.list()
+                .filter { summary -> summary.endedAtMillis == null }
+                .maxByOrNull { summary -> summary.startedAtMillis }
+                ?: return null
+            val log = store.read(orphan.id) ?: return null
+            val promotion = promote(log, markerHeartbeat = null)
+            return if (promotion.persisted) promotion.recovered else null
+        }
         val log = store.read(marker.id)
         if (log == null) {
             // The process died before the first checkpoint (or the file was removed by hand): there is
@@ -56,11 +83,33 @@ public class SessionRecovery(
             markers.clear(marker.id)
             return null
         }
+        val promotion = promote(log, markerHeartbeat = marker.heartbeatAtMillis)
+        if (!promotion.persisted) {
+            // The close did not reach the disk. Keeping the marker is what lets the next launch retry
+            // instead of leaving an open checkpoint that nothing points at.
+            return null
+        }
+        markers.clear(marker.id)
+        return promotion.recovered
+    }
+
+    /** The close the pass would write, and whether it reached the store. */
+    private data class Promotion(
+        val recovered: RecoveredSession,
+        val persisted: Boolean,
+    )
+
+    /**
+     * Closes [log] at the last heartbeat either copy knew, clamped to the wall clock, and applies the
+     * automatic-session rules exactly as a normal stop would.
+     */
+    private suspend fun promote(log: DriveLog, markerHeartbeat: Long?): Promotion {
         val now = time.nowMillis()
+        val startedAt = log.session.startedAtMillis
         val endedAt = maxOf(
-            marker.heartbeatAtMillis,
-            log.session.heartbeatAtMillis ?: log.session.startedAtMillis,
-            log.session.startedAtMillis,
+            markerHeartbeat ?: startedAt,
+            log.session.heartbeatAtMillis ?: startedAt,
+            startedAt,
         ).coerceAtMost(now)
         val recovered = log.copy(
             session = log.session.copy(
@@ -81,18 +130,20 @@ public class SessionRecovery(
         val reason = CarTriggerPolicy(settings)
             .discardReason(recovered.session.trigger.kind, stats, hasObdTelemetry)
         val kept = reason == null
-        if (kept) {
-            runCatching { store.save(recovered) }
+        val persisted = if (kept) {
+            runCatching { store.save(recovered) }.isSuccess
         } else {
-            runCatching { store.delete(marker.id) }
+            runCatching { store.delete(log.session.id) }.isSuccess
         }
-        markers.clear(marker.id)
-        return RecoveredSession(
-            id = marker.id,
-            endedAtMillis = endedAt,
-            stats = stats,
-            kept = kept,
-            discardReason = reason,
+        return Promotion(
+            recovered = RecoveredSession(
+                id = log.session.id,
+                endedAtMillis = endedAt,
+                stats = stats,
+                kept = kept,
+                discardReason = reason,
+            ),
+            persisted = persisted,
         )
     }
 }
