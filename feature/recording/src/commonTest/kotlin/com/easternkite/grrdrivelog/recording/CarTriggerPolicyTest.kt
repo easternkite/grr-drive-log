@@ -160,4 +160,13 @@ class CarTriggerPolicyTest {
         assertTrue(decision is TriggerDecision.ScheduleStop)
         assertEquals(7_000L, (decision as TriggerDecision.ScheduleStop).atMillis)
     }
+
+    @Test
+    fun aBellatelyConnectedCarCancelsTheGraceStop() {
+        // The re-read of the real link is what saves a drive the events said had ended.
+        assertEquals(TriggerDecision.CancelScheduledStop, policy.onGraceElapsed(stillConnected = true))
+        // A host that cannot tell (a fake, or a refused profile query) leaves the stop to the events.
+        assertEquals(TriggerDecision.None, policy.onGraceElapsed(stillConnected = null))
+        assertEquals(TriggerDecision.None, policy.onGraceElapsed(stillConnected = false))
+    }
 }

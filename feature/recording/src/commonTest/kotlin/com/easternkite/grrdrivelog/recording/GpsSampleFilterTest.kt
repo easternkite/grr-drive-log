@@ -155,4 +155,50 @@ class GpsSampleFilterTest {
         }
         assertEquals(GpsSampleDecision.Reanchor, filter.decide(sample(5_000, 37.51, speedKph = 40.0), previous))
     }
+
+    @Test
+    fun keepsACoarseFixAsAnApproximateAnchorWhileTheCarMoves() {
+        val filter = filter()
+        val previous = sample(0, 37.5, speedKph = 60.0)
+
+        // A network fix under a tunnel: 90 m of accuracy at highway speed is a route point, not a hole.
+        assertEquals(
+            GpsSampleDecision.KeepApprox,
+            filter.decide(sample(1_000, 37.5, accuracyMeters = 90.0, speedKph = 60.0), previous),
+        )
+        // The engine controller's speed is movement too, even when the fix carries no speed of its own.
+        assertEquals(
+            GpsSampleDecision.KeepApprox,
+            filter.decide(sample(1_000, 37.5, accuracyMeters = 90.0, obdSpeedKph = 55.0), previous),
+        )
+    }
+
+    @Test
+    fun dropsACoarseFixBeyondTheBandOrWhileTheCarStands() {
+        val filter = filter()
+
+        // 250 m is not a position, whichever provider reported it.
+        assertEquals(
+            GpsSampleDecision.Drop(GpsSampleRejection.LOW_ACCURACY),
+            filter.decide(sample(1_000, 37.5, accuracyMeters = 250.0, speedKph = 60.0), sample(0, 37.5, speedKph = 60.0)),
+        )
+        // A parked car keeps its track: a 90 m tower fix is the receiver being wrong, not a movement.
+        assertEquals(
+            GpsSampleDecision.Drop(GpsSampleRejection.LOW_ACCURACY),
+            filter.decide(sample(1_000, 37.5, accuracyMeters = 90.0, speedKph = 0.0), sample(0, 37.5, speedKph = 0.0)),
+        )
+        // A slow crawl is not enough evidence to trust a coarse fix either.
+        assertEquals(
+            GpsSampleDecision.Drop(GpsSampleRejection.LOW_ACCURACY),
+            filter.decide(sample(1_000, 37.5, accuracyMeters = 90.0, speedKph = 4.0), sample(0, 37.5, speedKph = 4.0)),
+        )
+        // The engine controller reporting zero wins outright, even with a fast GPS speed.
+        assertEquals(
+            GpsSampleDecision.Stationary,
+            filter.decide(
+                sample(1_000, 37.5, accuracyMeters = 90.0, speedKph = 30.0, obdSpeedKph = 0.0),
+                sample(0, 37.5, speedKph = 30.0),
+            ),
+        )
+    }
 }

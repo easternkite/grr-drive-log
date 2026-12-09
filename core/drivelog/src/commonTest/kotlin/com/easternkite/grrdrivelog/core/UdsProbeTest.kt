@@ -22,6 +22,7 @@ class UdsProbeTest {
             "7E0" to listOf("2101", "2102", "2103", "22E013", "22E001", "22E002", "22F40C", "22F40D", "22F449"),
             "7E1" to listOf(
                 "01A4",
+                "2201A0",
                 "2101",
                 "2102",
                 "220101",
@@ -34,7 +35,7 @@ class UdsProbeTest {
             ),
         )
 
-        assertEquals(57, UdsProbePlan.queries.size)
+        assertEquals(58, UdsProbePlan.queries.size)
         assertEquals(
             listOf("7DF", "7C6", "7D1", "7D4", "7D0", "7B3", "7B0", "7E0", "7E1"),
             UdsProbePlan.searchedHeaders,
@@ -254,6 +255,7 @@ class UdsProbeTest {
                 "7E0" to listOf("22E013", "22E001", "22E002"),
                 "7E1" to listOf(
                     "01A4",
+                    "2201A0",
                     "2101",
                     "2102",
                     "220101",
@@ -272,13 +274,28 @@ class UdsProbeTest {
             UdsDiffProbePlan.searchedHeaders,
             UdsDiffProbePlan.queries.map { it.header }.distinct(),
         )
-        assertEquals(29, UdsDiffProbePlan.queries.size)
+        assertEquals(30, UdsDiffProbePlan.queries.size)
         assertEquals("738", UdsProbeProtocol.responderHeader("730"))
         assertEquals("7D9", UdsProbeProtocol.responderHeader("7D1"))
         assertEquals("7DC", UdsProbeProtocol.responderHeader("7D4"))
         assertEquals("7A8", UdsProbeProtocol.responderHeader("7A0"))
         assertEquals("7E8", UdsProbeProtocol.responderHeader("7E0"))
         assertEquals("7E9", UdsProbeProtocol.responderHeader("7E1"))
+    }
+
+    @Test
+    fun bothPlansAskTheTcmSelectorBlockOnceOnTheTransmission() {
+        listOf(UdsProbePlan.queries, UdsDiffProbePlan.queries).forEach { queries ->
+            val selector = queries.filter { query -> query.command == "2201A0" }
+            assertEquals(1, selector.size)
+            assertEquals("7E1", selector.single().header)
+            assertEquals("7E9", UdsProbeProtocol.responderHeader(selector.single().header))
+        }
+        // `7A0 22B008` is the body controller's brake switch, not a steering identifier.
+        assertEquals(
+            "body controller identifier B008 (brake switch)",
+            UdsDiffProbePlan.queries.single { query -> query.command == "22B008" }.description,
+        )
     }
 
     @Test
@@ -364,6 +381,92 @@ class UdsProbeTest {
         assertEquals("uds-diff-20261201T231200.json", UdsDiffReportCodec.fileName(report.createdAtMillis))
         val encoded = UdsDiffReportCodec.encode(report)
         assertTrue("\"schemaVersion\"" !in encoded)
+        assertEquals(report, UdsDiffReportCodec.decode(encoded))
+    }
+
+    @Test
+    fun uncomparedKeepsAnIdentifierNeitherPassAnswered() {
+        val baseline = listOf(UdsProbeResult("7DF", "01A4", "NO DATA", false, 1L))
+        val action = listOf(UdsProbeResult("7DF", "01A4", "NO DATA", false, 1L))
+
+        assertTrue(UdsDiff.compare(baseline, action).isEmpty())
+        val uncompared = UdsDiff.uncompared(baseline, action).single()
+        assertEquals("7DF", uncompared.header)
+        assertEquals("01A4", uncompared.command)
+        assertEquals("transmission actual gear", uncompared.description)
+        assertEquals("NO DATA", uncompared.baseline)
+        assertEquals("NO DATA", uncompared.action)
+        assertTrue(uncompared.unansweredInBothPasses)
+        assertFalse(uncompared.answeredInOnePassOnly)
+    }
+
+    @Test
+    fun uncomparedNamesANegativeAnswerAndAPassThatNeverAsked() {
+        val baseline = listOf(
+            UdsProbeResult("7E1", "01A4", "7E9 03 7F 01 12", false, 1L, "7E9", 0x12),
+            UdsProbeResult("7D4", "22F010", "7DC 04 62 F0 10 00", true, 1L, "7DC"),
+        )
+        val action = listOf(UdsProbeResult("7D4", "22F010", "7DC 04 62 F0 10 07", true, 1L, "7DC"))
+
+        val uncompared = UdsDiff.uncompared(baseline, action)
+        assertEquals(1, uncompared.size)
+        val tcm = uncompared.single()
+        assertEquals("7E1", tcm.header)
+        assertEquals("7F 01 12", tcm.baseline)
+        assertEquals(UdsDiffNote.NOT_ASKED, tcm.action)
+        assertTrue(tcm.unansweredInBothPasses)
+        // The answered query is compared instead, so it is not listed here.
+        assertEquals(1, UdsDiff.compare(baseline, action).size)
+    }
+
+    @Test
+    fun uncomparedFlagsAQueryOnlyOnePassAnswered() {
+        val baseline = listOf(UdsProbeResult("7E0", "22E001", "NO DATA", false, 1L))
+        val action = listOf(UdsProbeResult("7E0", "22E001", "7E8 06 62 E0 01 0C 40 00", true, 1L, "7E8"))
+
+        val uncompared = UdsDiff.uncompared(baseline, action).single()
+        assertEquals(UdsDiffNote.ANSWERED, uncompared.action)
+        assertEquals("NO DATA", uncompared.baseline)
+        assertTrue(uncompared.answeredInOnePassOnly)
+        assertFalse(uncompared.unansweredInBothPasses)
+    }
+
+    @Test
+    fun uncomparedReportsATimeoutAndATruncatedRawLine() {
+        val baseline = listOf(
+            UdsProbeResult("7D1", "2101", "", false, 1L),
+            UdsProbeResult("7B0", "2101", "SEARCHING...\r\r>", false, 1L),
+        )
+        val uncompared = UdsDiff.uncompared(baseline, emptyList())
+
+        assertEquals(UdsDiffNote.TIMEOUT, uncompared.first { it.command == "2101" && it.header == "7D1" }.baseline)
+        assertEquals("SEARCHING...", uncompared.first { it.header == "7B0" }.baseline)
+        assertTrue(uncompared.all { it.action == UdsDiffNote.NOT_ASKED })
+    }
+
+    @Test
+    fun diffReportCarriesUnansweredQueriesThroughJson() {
+        val baseline = listOf(
+            UdsProbeResult("7DF", "01A4", "NO DATA", false, 1L),
+            UdsProbeResult("7E1", "2201A0", "7E9 05 62 01 A0 0B 01", true, 1L, "7E9"),
+        )
+        val action = listOf(
+            UdsProbeResult("7DF", "01A4", "7E8 03 7F 01 12", false, 1L, "7E8", 0x12),
+            UdsProbeResult("7E1", "2201A0", "7E9 05 62 01 A0 08 02", true, 1L, "7E9"),
+        )
+        val report = UdsDiffReport(
+            createdAtMillis = 1L,
+            entries = UdsDiff.compare(baseline, action),
+            uncompared = UdsDiff.uncompared(baseline, action),
+            baseline = baseline,
+            action = action,
+        )
+
+        assertEquals(1, report.comparedCount)
+        assertEquals(1, report.uncomparedCount)
+        assertEquals(1, report.unansweredInBothPassesCount)
+        val encoded = UdsDiffReportCodec.encode(report)
+        assertTrue("\"uncompared\"" in encoded)
         assertEquals(report, UdsDiffReportCodec.decode(encoded))
     }
 

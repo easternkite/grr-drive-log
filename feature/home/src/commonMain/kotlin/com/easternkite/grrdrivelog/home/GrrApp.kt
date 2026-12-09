@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -61,6 +62,7 @@ import com.easternkite.grrdrivelog.core.VehicleProfile
 import com.easternkite.grrdrivelog.core.stats
 import com.easternkite.grrdrivelog.core.summary
 import com.easternkite.grrdrivelog.recording.ActiveSession
+import com.easternkite.grrdrivelog.recording.BatteryOptimizationState
 import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
 import com.easternkite.grrdrivelog.recording.CarDevicePresenceState
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
@@ -110,6 +112,7 @@ public data class GrrActions(
     public val onRefreshCarBluetooth: () -> Unit = {},
     public val onRequestCarDeviceAccess: () -> Unit = {},
     public val onOpenBatteryOptimization: () -> Unit = {},
+    public val onRequestBatteryExemption: () -> Unit = {},
     public val onRequestBluetoothPermission: () -> Unit = {},
     public val onToggleObdTelemetry: (Boolean) -> Unit = {},
     public val onRefreshObdAdapters: () -> Unit = {},
@@ -570,9 +573,14 @@ private fun SettingsCard(
             WeftDivider()
             ToggleRow(
                 title = "연결이 끊기면 자동 종료",
-                subtitle = "45초 안에 다시 연결되면 기록을 이어갑니다",
+                subtitle = "${state.settings.stopGraceMillis / 1_000}초 안에 다시 연결되면 기록을 이어갑니다",
                 checked = state.settings.autoStopOnCarDisconnect,
                 onCheckedChange = actions.onToggleAutoStop,
+            )
+            WeftDivider()
+            BatteryOptimizationRow(
+                battery = state.batteryOptimization,
+                onRequestExemption = actions.onRequestBatteryExemption,
             )
             WeftDivider()
             ToggleRow(
@@ -588,6 +596,46 @@ private fun SettingsCard(
                 checked = state.settings.syncSlateEnabled,
                 onCheckedChange = actions.onToggleSyncSlate,
             )
+        }
+    }
+}
+
+/**
+ * The battery-optimization exemption, as a settings row.
+ *
+ * A foreground service is what keeps a screen-off drive recording, and an OEM power manager can still
+ * destroy it. The row states whether the exemption is on, because the previous build only offered a link
+ * into the system list and the exemption stayed off invisibly.
+ */
+@Composable
+private fun BatteryOptimizationRow(
+    battery: BatteryOptimizationState,
+    onRequestExemption: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            WeftText(
+                "배터리 최적화 예외",
+                role = WeftTextRole.Label,
+                color = colors.onSurface,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(
+                when (battery.exempt) {
+                    true -> "적용됨 · 화면이 꺼져도 기록이 유지됩니다"
+                    false -> "화면이 꺼진 주행에서 기록이 끊길 수 있습니다"
+                    null -> "이 기기에서는 상태를 읽을 수 없습니다"
+                },
+                role = WeftTextRole.Caption,
+                color = if (battery.exempt == false) colors.error else colors.onSurfaceVariant,
+            )
+        }
+        if (battery.exempt == false) {
+            Spacer(Modifier.width(theme.spacing.sm))
+            InlineTextAction(label = "허용", onClick = onRequestExemption)
         }
     }
 }
@@ -961,7 +1009,10 @@ private fun UdsDiffRow(
     val theme = LocalWeftTheme.current
     val caption = when {
         diff.running -> "비교 스캔 ${diff.completed}/${diff.total} 진행 중 · 화면을 끄지 마세요"
-        diff.hasReport -> "변경 바이트 ${diff.changedBytes}곳 감지 · ${diff.changedEntries}개 항목 / ${diff.compared}개 비교"
+        diff.hasReport -> buildString {
+            append("변경 바이트 ${diff.changedBytes}곳 감지 · ${diff.changedEntries}개 항목 / ${diff.compared}개 비교")
+            if (diff.unanswered > 0) append(" · 미응답 ${diff.unanswered}건")
+        }
         diff.hasBaseline -> "기준(정지) 기록됨 · 핸들·페달을 조작한 뒤 2단계를 누르세요"
         else -> "정지 상태와 조작 상태의 응답 바이트를 비교합니다"
     }
@@ -1864,6 +1915,19 @@ private fun previewRouteLog(): DriveLog {
         ),
         samples = samples,
     )
+}
+
+@Preview(name = "배터리 최적화 예외 · 미적용", showBackground = true, widthDp = 412)
+@Composable
+private fun BatteryOptimizationRowPreview() {
+    WeftApp(previewWeft) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            BatteryOptimizationRow(
+                battery = BatteryOptimizationState(exempt = false),
+                onRequestExemption = {},
+            )
+        }
+    }
 }
 
 @Preview(name = "HomeScreen · 대기 (연결됨)", showBackground = true, widthDp = 412, heightDp = 915)

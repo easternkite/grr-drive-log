@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         app.controller.setAppInForeground(true)
         app.onAppVisibilityChanged(true)
         refreshCarPresence()
+        refreshBatteryExemption()
     }
 
     override fun onStop() {
@@ -222,6 +224,28 @@ class MainActivity : ComponentActivity(), GrrHostActions {
                 )
             }
         }
+    }
+
+    /**
+     * Asks the platform to exempt this app from battery optimization, directly.
+     *
+     * The old row only opened the list and left the driver to find the app in it, which is why the
+     * exemption stayed off and an OEM kill could end a drive. `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
+     * shows the one dialog that grants it; when the platform refuses that intent (some OEM builds do),
+     * the list is opened instead so the manual path is still one tap away.
+     */
+    override fun requestBatteryOptimizationExemption() {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(Uri.fromParts("package", packageName, null))
+        val shown = runCatching { startActivity(direct) }.isSuccess
+        if (!shown) openBatteryOptimizationSettings()
+    }
+
+    /** Reads whether Android may freeze the app in the background; the row and its button follow it. */
+    private fun refreshBatteryExemption() {
+        val power = getSystemService(PowerManager::class.java)
+        val exempt = runCatching { power?.isIgnoringBatteryOptimizations(packageName) }.getOrNull()
+        app.controller.updateBatteryOptimizationExemption(exempt)
     }
 
     override fun shareSession(sessionId: String) {

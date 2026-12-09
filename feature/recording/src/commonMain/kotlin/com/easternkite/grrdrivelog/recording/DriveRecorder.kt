@@ -1,12 +1,17 @@
 package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLog
+import com.easternkite.grrdrivelog.core.DriveLogDiag
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.GForceEstimator
+import com.easternkite.grrdrivelog.core.GPS_GAP_MIN_MILLIS
+import com.easternkite.grrdrivelog.core.GPS_STALL_MIN_MILLIS
+import com.easternkite.grrdrivelog.core.GpsDiag
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.SessionMeta
+import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.SyncAnchor
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
@@ -93,6 +98,11 @@ public class DriveRecorder(
      * failing adapter leaves the GPS sample untouched and the recording runs on.
      */
     private val obdTelemetry: () -> TimedObdTelemetry? = { null },
+    /**
+     * The crash marker a later process reads when this one is killed. Hosts inject the file-backed
+     * store; a host that injects nothing keeps the marker in memory, which is all a test needs.
+     */
+    private val markers: SessionMarkerStore = InMemorySessionMarkerStore(),
 ) {
     private val mutableSnapshot = MutableStateFlow(RecorderSnapshot.Idle)
     public val snapshot: StateFlow<RecorderSnapshot> = mutableSnapshot.asStateFlow()
@@ -103,11 +113,18 @@ public class DriveRecorder(
     private var gpsJob: Job? = null
     private var checkpointJob: Job? = null
     private var motionJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var watchdogJob: Job? = null
     private var distanceMeters: Double = 0.0
     private var gpsSampleFilter: GpsSampleFilter? = null
     private val steeringFilter: SteeringAngleFilter = SteeringAngleFilter()
     private val gForces: GForceEstimator = GForceEstimator()
     private val lock = RecorderLock()
+    /** What the GPS pipeline rejected and where it stalled; copied into the log at every write. */
+    private val diag: MutableGpsDiag = MutableGpsDiag()
+
+    /** Last instant any fix arrived, accepted or not: a fix proves the stream is alive. */
+    private var lastFixAtMillis: Long = 0L
 
     /** Set under [lock] at the start of [stop] so no fix can enter a log that is already being written. */
     private var stopping: Boolean = false
@@ -127,18 +144,23 @@ public class DriveRecorder(
             maxJumpCheckGapMillis = config.maxJumpCheckGapMillis,
             stationarySpeedKph = config.stationarySpeedKph,
             stationaryDriftFloorMeters = config.stationaryDriftFloorMeters,
+            approxAccuracyMeters = config.approxAccuracyMeters,
+            approxMinSpeedKph = config.approxMinSpeedKph,
         ).also { it.reset() }
         current = SessionMeta(
             id = id,
             startedAtMillis = now,
             vehicle = VehicleProfile(name = config.vehicleName, markerAsset = config.markerAsset),
             trigger = trigger,
+            heartbeatAtMillis = now,
         )
         samples.clear()
         motion.reset()
         distanceMeters = 0.0
         steeringFilter.reset()
         gForces.reset()
+        diag.reset()
+        lastFixAtMillis = now
         stopping = false
         sawObdReading = false
         mutableSnapshot.value = RecorderSnapshot(
@@ -159,6 +181,13 @@ public class DriveRecorder(
         gpsJob = scope.launch { collectLocations() }
         checkpointJob = scope.launch { checkpointLoop() }
         motionJob = scope.launch { collectMotion() }
+        heartbeatJob = scope.launch { heartbeatLoop(id) }
+        watchdogJob = scope.launch { gpsWatchdogLoop() }
+        // Written from the coroutine, not under the lock: start() is called on the UI thread and the file
+        // write is the only part of a start that may touch the disk.
+        scope.launch {
+            runCatching { markers.write(SessionMarker(id = id, startedAtMillis = now, heartbeatAtMillis = now)) }
+        }
         true
     }
 
@@ -170,16 +199,24 @@ public class DriveRecorder(
      * after asking (its own scope is cancelled in `onDestroy`). Without this, a cancellation between
      * the snapshot and the write left a two-hour log with no end time and everything after the last
      * checkpoint missing.
+     *
+     * [cause] is stamped into the header so the next reader knows which of the five close-out paths ran;
+     * `null` leaves the field absent, as it was before the field existed.
      */
-    public suspend fun stop(): FinishedSession? = withContext(NonCancellable) { finishSession() }
+    public suspend fun stop(cause: StopCause? = null): FinishedSession? =
+        withContext(NonCancellable) { finishSession(cause) }
 
-    private suspend fun finishSession(): FinishedSession? {
+    private suspend fun finishSession(cause: StopCause?): FinishedSession? {
         gpsJob?.cancel()
         checkpointJob?.cancel()
         motionJob?.cancel()
+        heartbeatJob?.cancel()
+        watchdogJob?.cancel()
         gpsJob = null
         checkpointJob = null
         motionJob = null
+        heartbeatJob = null
+        watchdogJob = null
 
         val endedAt = time.nowMillis()
         val pending = lock.withLock {
@@ -188,7 +225,13 @@ public class DriveRecorder(
                 null
             } else {
                 stopping = true
-                val provisional = buildLog(meta.copy(endedAtMillis = endedAt))
+                val provisional = buildLog(
+                    meta.copy(
+                        endedAtMillis = endedAt,
+                        stopCause = cause,
+                        heartbeatAtMillis = maxOf(meta.heartbeatAtMillis ?: meta.startedAtMillis, endedAt),
+                    ),
+                )
                 // The notification and the discard rule both need a trace of the adapter, not just GPS.
                 // A held stationary sample is not a measurement, so it does not make a parked test into
                 // an OBD drive that is kept regardless of distance.
@@ -213,6 +256,9 @@ public class DriveRecorder(
         } else {
             runCatching { store.delete(meta.id) }.isSuccess
         }
+        // The marker goes only after the final write, so a death between the two leaves a marker whose
+        // log already carries an end time — and recovery clears it without touching the log.
+        runCatching { markers.clear(meta.id) }
         lock.withLock {
             current = null
             samples.clear()
@@ -281,6 +327,8 @@ public class DriveRecorder(
                 lock.withLock {
                     if (stopping) return@withLock
                     val meta = current ?: return@withLock
+                    // A fix arrived, accepted or not: the stream is alive, so the no-fix watchdog stands down.
+                    lastFixAtMillis = time.nowMillis()
                     val offset = (location.timestampMillis - meta.startedAtMillis).coerceAtLeast(0L)
                     val last = samples.lastOrNull()
                     if (last != null && offset - last.offsetMillis < config.minimumSampleIntervalMillis) return@withLock
@@ -323,12 +371,26 @@ public class DriveRecorder(
                         gear = reading?.gear,
                     )
                     val decision = filter.decide(candidate, last)
-                    if (decision is GpsSampleDecision.Drop) return@withLock
-                    // A parked car keeps its clock and speed readout live; its track does not move.
-                    if (decision == GpsSampleDecision.Stationary) {
-                        publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
-                        return@withLock
+                    when (decision) {
+                        is GpsSampleDecision.Drop -> {
+                            when (decision.reason) {
+                                GpsSampleRejection.LOW_ACCURACY -> diag.droppedLowAccuracy += 1
+                                GpsSampleRejection.IMPLAUSIBLE_JUMP -> diag.droppedImplausibleJump += 1
+                            }
+                            return@withLock
+                        }
+
+                        GpsSampleDecision.Stationary -> {
+                            // A parked car keeps its clock and speed readout live; its track does not move.
+                            diag.swallowedStationary += 1
+                            publishLive(offsetMillis = offset, sample = null, speedKph = 0.0)
+                            return@withLock
+                        }
+
+                        GpsSampleDecision.Keep, GpsSampleDecision.Reanchor, GpsSampleDecision.KeepApprox -> Unit
                     }
+                    val approximate = decision == GpsSampleDecision.KeepApprox
+                    if (approximate) diag.approximateSamples += 1
 
                     // Torn MDPS bytes and one-frame adapter misreads must not reach the log or the G load.
                     // The course lets the filter tell a stale trusted angle from a torn reading.
@@ -353,6 +415,7 @@ public class DriveRecorder(
                         lateralG = load.lateralG,
                         longitudinalG = load.longitudinalG,
                         obdHold = if (hold != null) true else null,
+                        approx = if (approximate) true else null,
                     )
                     samples += sample
                     if (decision == GpsSampleDecision.Keep && last != null) {
@@ -466,10 +529,73 @@ public class DriveRecorder(
         }
     }
 
+    /**
+     * Proves the process is alive to a later run: the header's heartbeat and the on-disk marker.
+     *
+     * The marker is what makes a process death recoverable. A 15 s checkpoint alone bounds the loss at
+     * 15 s, but it cannot tell a later run *when* the process died; the 5 s heartbeat can, and it is the
+     * instant the recovered log closes at.
+     */
+    private suspend fun heartbeatLoop(id: String) {
+        while (true) {
+            kotlinx.coroutines.delay(settings().heartbeatIntervalMillis.coerceAtLeast(MIN_HEARTBEAT_INTERVAL_MILLIS))
+            val now = time.nowMillis()
+            var running = false
+            lock.withLock {
+                val meta = current
+                if (meta != null) {
+                    current = meta.copy(heartbeatAtMillis = now)
+                    running = true
+                }
+            }
+            if (!running) return
+            runCatching { markers.touch(id, now) }
+        }
+    }
+
+    /**
+     * Re-registers the location listener when no fix arrives at all for a while.
+     *
+     * Weft's location stream has no provider-status callback, so a provider that is restarted or
+     * temporarily disabled mid-drive leaves a stream that never emits again; the 12/09 log's 181 s hole
+     * has this shape. Cancelling the collection and starting it again is the only recovery the app can
+     * do on its own, and the attempt is counted in the log's diagnostics.
+     */
+    private suspend fun gpsWatchdogLoop() {
+        while (true) {
+            kotlinx.coroutines.delay(GPS_WATCHDOG_TICK_MILLIS)
+            val stallMillis = settings().noFixReacquireMillis.coerceAtLeast(GPS_STALL_MIN_MILLIS / 2)
+            val now = time.nowMillis()
+            var running = false
+            var restart = false
+            lock.withLock {
+                running = current != null
+                if (running && !stopping && now - lastFixAtMillis >= stallMillis) {
+                    // Reset the clock first: the re-registered collection needs a full window before another
+                    // restart, or a device that is genuinely out of signal would be torn down every tick.
+                    lastFixAtMillis = now
+                    diag.noFixReacquireCount += 1
+                    restart = true
+                }
+            }
+            if (!running) return
+            if (!restart) continue
+            gpsJob?.cancel()
+            gpsJob = scope.launch { collectLocations() }
+            mutableSnapshot.update {
+                it.copy(
+                    gpsState = GpsState.WAITING_FOR_FIX,
+                    gpsMessage = "위치 신호가 끊겼습니다 · 위치 수신을 다시 시작했습니다",
+                )
+            }
+        }
+    }
+
     private fun buildLog(meta: SessionMeta): DriveLog = DriveLog(
         session = meta,
         samples = samples.toList(),
         motion = motion.snapshot(),
+        diag = diag.snapshot(samples).takeUnless { it.isEmpty }?.let { gps -> DriveLogDiag(gps = gps) },
     )
 
     /** The state [stop] needs once it leaves [lock]; the file write happens after that. */
@@ -496,5 +622,50 @@ public class DriveRecorder(
 
         /** How often a stationary dropout is re-stated on the timeline. */
         const val MOTION_HOLD_REPEAT_MILLIS: Long = 1_000L
+
+        /** Floor of the heartbeat period; a shorter one only wakes the process for nothing. */
+        const val MIN_HEARTBEAT_INTERVAL_MILLIS: Long = 1_000L
+
+        /** How often the no-fix watchdog looks at the clock. */
+        const val GPS_WATCHDOG_TICK_MILLIS: Long = 5_000L
+    }
+
+    /** Mutable counters for one session, copied into the log at every write. */
+    private class MutableGpsDiag {
+        var droppedLowAccuracy: Int = 0
+        var droppedImplausibleJump: Int = 0
+        var swallowedStationary: Int = 0
+        var approximateSamples: Int = 0
+        var noFixReacquireCount: Int = 0
+
+        fun reset() {
+            droppedLowAccuracy = 0
+            droppedImplausibleJump = 0
+            swallowedStationary = 0
+            approximateSamples = 0
+            noFixReacquireCount = 0
+        }
+
+        /** Counts the holes in [samples] and returns the block the log carries. */
+        fun snapshot(samples: List<DriveSample>): GpsDiag {
+            var gaps = 0
+            var gapMillis = 0L
+            samples.zipWithNext { previous, next ->
+                val hole = next.offsetMillis - previous.offsetMillis
+                if (hole > GPS_GAP_MIN_MILLIS) {
+                    gaps += 1
+                    gapMillis += hole
+                }
+            }
+            return GpsDiag(
+                droppedLowAccuracy = droppedLowAccuracy,
+                droppedImplausibleJump = droppedImplausibleJump,
+                swallowedStationary = swallowedStationary,
+                approximateSamples = approximateSamples,
+                gapCount = gaps,
+                gapMillis = gapMillis,
+                noFixReacquireCount = noFixReacquireCount,
+            )
+        }
     }
 }

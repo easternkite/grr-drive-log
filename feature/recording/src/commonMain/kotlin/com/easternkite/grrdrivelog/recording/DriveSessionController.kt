@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
+import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import com.easternkite.grrdrivelog.core.UdsDiff
@@ -48,6 +49,8 @@ public data class ControllerState(
     public val obdDevices: List<ObdAdapterDevice> = emptyList(),
     public val obdScanning: Boolean = false,
     public val obdPermissionGranted: Boolean = true,
+    /** Whether Android may freeze or kill the app in the background, read by the host. */
+    public val batteryOptimization: BatteryOptimizationState = BatteryOptimizationState(),
     public val udsProbe: UdsProbeState = UdsProbeState(),
     public val udsDiff: UdsDiffState = UdsDiffState(),
     /** Virtual exhaust (ASD) playback state for the home screen. */
@@ -72,6 +75,18 @@ public data class CarDevicePresenceState(
     public val requesting: Boolean = false,
     /** The association prompt or the observation request failed; [message] says why. */
     public val message: String? = null,
+)
+
+/**
+ * Whether the OS is allowed to freeze the app in the background.
+ *
+ * The drive is recorded by a foreground service, and an OEM power manager (Samsung `잠자는 앱`, Xiaomi
+ * `배터리 절약`) can still destroy that service mid-drive. The 12/09 log stopped 11 minutes in with no
+ * wake lock held and no battery exemption granted, which is exactly what that looks like. [exempt] is
+ * `null` until the host reads it, so a preview or a non-Android host shows no row.
+ */
+public data class BatteryOptimizationState(
+    public val exempt: Boolean? = null,
 )
 
 /** What the home screen shows about the virtual exhaust. */
@@ -122,6 +137,10 @@ public data class UdsDiffState(
     public val baselineAtMillis: Long? = null,
     /** Queries both passes answered, whether or not their bytes moved. */
     public val compared: Int = 0,
+    /** Queries the two passes could not compare: `NO DATA`, a `7F` rejection, or one pass only. */
+    public val uncompared: Int = 0,
+    /** Queries neither pass answered, i.e. identifiers this car does not expose (`01A4`). */
+    public val unanswered: Int = 0,
     /** Payload bytes that moved between the two passes. */
     public val changedBytes: Int = 0,
     /** Queries whose answer changed at all. */
@@ -275,7 +294,8 @@ public class DriveSessionController(
     }
 
     /** Ends the active session now. */
-    public suspend fun stopRecording(): FinishedSession? = stopRecordingInternal(overrideMessage = null)
+    public suspend fun stopRecording(cause: StopCause = StopCause.MANUAL): FinishedSession? =
+        stopRecordingInternal(overrideMessage = null, cause = cause)
 
     /**
      * The stop runs under [NonCancellable]. Every caller is either the screen, the disconnect grace
@@ -283,17 +303,19 @@ public class DriveSessionController(
      * of that caller's scope; the finished state and the adapter hand-back afterwards are part of the
      * same close-out.
      */
-    private suspend fun stopRecordingInternal(overrideMessage: String?): FinishedSession? =
-        withContext(NonCancellable) { closeSession(overrideMessage) }
+    private suspend fun stopRecordingInternal(
+        overrideMessage: String?,
+        cause: StopCause = StopCause.MANUAL,
+    ): FinishedSession? = withContext(NonCancellable) { closeSession(overrideMessage, cause) }
 
-    private suspend fun closeSession(overrideMessage: String?): FinishedSession? {
+    private suspend fun closeSession(overrideMessage: String?, cause: StopCause): FinishedSession? {
         cancelPendingStop()
         stopIgnitionMonitor()
         ignitionPolicy.reset()
         // The probe owns the adapter link while it runs, and stopping releases that link.
         cancelUdsProbe()
         stopObdLink()
-        val finished = recorder.stop()
+        val finished = recorder.stop(cause)
         if (finished != null) livePresenter.onFinished(finished)
         // Disconnecting hands the adapter back to other diagnostic apps on the phone, but the virtual
         // exhaust still needs live RPM with the screen off, so the link is re-evaluated afterwards.
@@ -851,6 +873,7 @@ public class DriveSessionController(
                         adapterIdentity = source.status.value.adapterIdentity,
                         vehicleName = mutableState.value.settings.vehicleName,
                         entries = UdsDiff.compare(baseline, results),
+                        uncompared = UdsDiff.uncompared(baseline, results),
                         baseline = baseline,
                         action = results,
                     )
@@ -865,12 +888,19 @@ public class DriveSessionController(
                                 baselineAtMillis = udsDiffBaselineAtMillis,
                                 baselineAnswered = baseline.count(UdsProbeResult::isPositiveResponse),
                                 compared = report.comparedCount,
+                                uncompared = report.uncomparedCount,
+                                unanswered = report.unansweredInBothPassesCount,
                                 changedBytes = report.changedByteCount,
                                 changedEntries = report.changedEntryCount,
                                 reportJson = json,
                                 reportFileName = UdsDiffReportCodec.fileName(createdAtMillis),
                             ),
-                            message = "비교 스캔 완료 · 변경 바이트 ${report.changedByteCount}곳 / ${report.changedEntryCount}개 항목",
+                            message = buildString {
+                                append("비교 스캔 완료 · 변경 바이트 ${report.changedByteCount}곳 / ${report.changedEntryCount}개 항목")
+                                if (report.uncomparedCount > 0) {
+                                    append(" · 미응답 ${report.uncomparedCount}건(양쪽 모두 ${report.unansweredInBothPassesCount}건)")
+                                }
+                            },
                         )
                     }
                 }
@@ -930,9 +960,21 @@ public class DriveSessionController(
                 stopJob?.cancel()
                 stopJob = scope.launch {
                     delay(delayMillis)
-                    if (recorder.isRecording) {
-                        stopRecording()
+                    if (!recorder.isRecording) return@launch
+                    // The grace window is about to end. One event said DISCONNECTED, but the platform's
+                    // presence callback and the profile broadcasts disagree often enough that a false
+                    // disconnect used to end the drive silently; re-read the real link before closing.
+                    val stillConnected = runCatching { carLink.confirmConnected() }.getOrNull()
+                    val verdict = CarTriggerPolicy { mutableState.value.settings }
+                        .onGraceElapsed(stillConnected)
+                    if (verdict == TriggerDecision.CancelScheduledStop) {
+                        cancelPendingStop()
+                        mutableState.update {
+                            it.copy(message = "차량 블루투스가 실제로는 연결되어 있어 종료를 취소했습니다")
+                        }
+                        return@launch
                     }
+                    stopRecordingInternal(overrideMessage = CAR_LINK_STOP_MESSAGE, cause = StopCause.BT_GRACE)
                 }
             }
 
@@ -1150,10 +1192,25 @@ public class DriveSessionController(
         if (ignitionPolicy.observe(rpm, now) == IgnitionStopDecision.STOP) {
             scope.launch {
                 if (recorder.isRecording) {
-                    stopRecordingInternal(overrideMessage = IGNITION_OFF_STOP_MESSAGE)
+                    stopRecordingInternal(overrideMessage = IGNITION_OFF_STOP_MESSAGE, cause = StopCause.IGNITION)
                 }
             }
         }
+    }
+
+    /**
+     * Publishes whether Android may freeze the app, read by the Android host on resume.
+     *
+     * The host is the only side that can ask the platform, and the answer changes outside the app (the
+     * driver grants the exemption in system settings), so it is pushed in rather than polled here.
+     */
+    public fun updateBatteryOptimizationExemption(exempt: Boolean?) {
+        mutableState.update { it.copy(batteryOptimization = BatteryOptimizationState(exempt = exempt)) }
+    }
+
+    /** Shows [message] on the home screen snackbar; used by close-out work that runs outside the UI. */
+    public fun postMessage(message: String) {
+        mutableState.update { it.copy(message = message) }
     }
 
     /**
@@ -1296,6 +1353,9 @@ public class DriveSessionController(
 
         /** Status notice shown when the session ends automatically because the engine stopped. */
         const val IGNITION_OFF_STOP_MESSAGE: String = "시동이 꺼진 것으로 보여 기록을 종료했습니다"
+
+        /** Status notice shown when the car link stayed down through the grace window. */
+        const val CAR_LINK_STOP_MESSAGE: String = "차량 블루투스 연결이 끊겨 기록을 종료했습니다"
 
         /** Readings older than this are treated as stale so the exhaust falls back to idle. */
         const val EXHAUST_READING_MAX_AGE_MILLIS: Long = 5_000L

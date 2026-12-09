@@ -41,4 +41,15 @@ public interface CarBluetoothDeviceCatalog {
 /** A stream of car-link changes. Android implementation: BluetoothProfile broadcasts + BLE watch. */
 public interface CarLinkSource {
     public val events: Flow<CarLinkEvent>
+
+    /**
+     * Re-reads the platform's own link state, right now.
+     *
+     * Events are what the system reported, not what is true: a presence callback that fires late, a
+     * single profile dropping while the other stays up, or a head unit that reconnects without a
+     * broadcast all leave the last event wrong. Called just before a grace-window stop, this answers
+     * whether the selected car is really connected, and `null` says the host cannot tell (a fake, or a
+     * platform that refused the query), in which case the stop proceeds on the event.
+     */
+    public suspend fun confirmConnected(): Boolean? = null
 }

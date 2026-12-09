@@ -99,9 +99,13 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   session, and `DriveSessionController.observeBrakeAnchor()` stamps it with
   `DriveRecorder.attachSyncAnchor(SyncAnchor(BRAKE_RELEASE, …))` once per session. A press shorter
   than 300 ms, a reading that is not fresh, or a car that has started moving never produces an anchor.
-- `GpsSampleFilter` rejects fixes with no or poor reported accuracy, holds stationary drift out of
-  the track, rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor
-  after repeated rejected jumps.
+- `GpsSampleFilter` rejects fixes with no reported accuracy, holds stationary drift out of the track,
+  rejects implausible jumps, exempts jumps after long GPS gaps, and accepts a new anchor after
+  repeated rejected jumps. A fix worse than `maxAccuracyMeters` (25 m) but inside
+  `approxAccuracyMeters` (200 m) is a coarse (network or fused) fix: while the car reports at least
+  `approxMinSpeedKph` of movement it is kept as `KeepApprox` — recorded with `apx` and no leg added to
+  the distance — because a tunnel gap tears the route, while a parked or slow car still drops it, which
+  is what keeps a 40 m tower fix out of a parked session.
 - `SteeringAngleFilter` cleans the MDPS steering reading before it is stamped into a sample: at or
   above 20 km/h a value one `±25.6°` (256-count) tier away from the trusted angle is unwrapped back
   toward it (torn byte pair), and a change faster than the speed allows (60 °/s at 40 km/h and up,
@@ -134,13 +138,22 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 - Automatic sessions are discarded when they are shorter than `discardShorterThanMillis` or moved less
   than `discardShorterThanMeters`; manual sessions are always kept.
 - `DriveRecorder` filters fixes before appending them. A fix that reports no accuracy, or one above
-  `maxAccuracyMeters` (25 m), is dropped, so a parked phone no longer opens a route with a 40 m
-  network-tower fix. Once a fix is recorded, a fix while the car stands still is held out of the track:
-  the OBD speed is exactly 0, or the reported speed is missing or under `stationarySpeedKph` and the
+  `approxAccuracyMeters` (200 m), is dropped, so a parked phone no longer opens a route with a 40 m
+  network-tower fix. A coarse fix inside that band is kept only while the car moves, as an approximate
+  anchor that adds no distance (see `GpsSampleFilter`). Once a fix is recorded, a fix while the car
+  stands still is held out of the track: the OBD speed is exactly 0, or the reported speed is missing or under `stationarySpeedKph` and the
   leg stays inside the larger of `stationaryDriftFloorMeters` and the fix's accuracy radius. A held
   fix still advances the live duration and speed readout, it just adds no point and no distance. An
   implausible short-gap jump is dropped, repeated jumps re-anchor, and long gaps are recorded without
   spike checking.
+- `DriveRecorder.stop()` also stamps `SessionMeta.stopCause` and closes the crash marker. Every
+  close-out path names itself (`MANUAL`/`BT_GRACE`/`IGNITION`/`SERVICE_DESTROY`), and the recorder
+  writes `files/drive-logs/.active-session.marker` with a 5 s heartbeat for as long as a session runs.
+  `SessionRecovery` runs at process start — before the car link and controller start listening — and
+  again on a `START_STICKY` restart: it closes a checkpoint a killed process left open at the marker's
+  heartbeat with `stopCause = PROCESS_LOST`, and applies the same discard rules as a normal stop. A
+  recorder must never close a session without clearing its marker, and recovery must never promote a
+  log that already has an end time.
 - `DriveRecorder` state (`samples`, `current`, `distanceMeters`, `gpsSampleFilter`, `steeringFilter`)
   is only touched inside its `RecorderLock`, because the GPS collector, the checkpoint loop and `stop()`
   run on the multi-threaded app scope; `checkpointLoop()` copies the log under the lock and writes the

@@ -7,6 +7,7 @@ import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.DriveSessionController
+import com.easternkite.grrdrivelog.recording.SessionRecovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -41,6 +42,8 @@ class GrrApplication : Application() {
         private set
     lateinit var store: DriveLogStore
         private set
+    lateinit var recovery: SessionRecovery
+        private set
 
     /** True while an activity is visible, which is when a foreground service may be started freely. */
     @Volatile
@@ -63,6 +66,7 @@ class GrrApplication : Application() {
         store = koin.get<DriveLogStore>()
         carLinkSource = koin.get<AndroidCarLinkSource>()
         controller = koin.get<DriveSessionController>()
+        recovery = koin.get<SessionRecovery>()
         appScope = koin.get<CoroutineScope>()
         val settings = koin.get<RecorderSettingsHolder>()
 
@@ -72,8 +76,17 @@ class GrrApplication : Application() {
                 syncDriveService(state)
             }
         }
-        carLinkSource.start()
-        controller.start()
+        appScope.launch {
+            // Before the listeners come up: a killed process left its last checkpoint open, and the
+            // marker says where the drive really stopped. Closing it first means the recovery pass can
+            // never mistake a session that just started for the one the last process left behind.
+            val recovered = runCatching { recovery.recover() }.getOrNull()
+            if (recovered != null && recovered.kept) {
+                controller.postMessage("이전 주행 기록을 복구했습니다 · ${recovered.stats.sampleCount}개 지점")
+            }
+            carLinkSource.start()
+            controller.start()
+        }
     }
 
     /** Records whether a screen is visible; the app may start its foreground service only then. */
@@ -112,7 +125,12 @@ class GrrApplication : Application() {
 
     /** Called by the CompanionDeviceManager service when the associated car disappears. */
     fun onCompanionDeviceDisappeared(deviceAddress: String?) {
-        onSystemCarEvent(connected = false, deviceName = null, deviceAddress = deviceAddress)
+        // Advisory only: the callback also fires on a momentary presence loss, and freezing it into
+        // DISCONNECTED is how a parked car ended a live drive. The link source re-reads the profiles and
+        // only accepts the disconnect when they agree.
+        appScope.launch {
+            runCatching { carLinkSource.confirmDisconnected() }
+        }
     }
 
     /** Called by the manifest-declared [CarLinkReceiver] before any screen exists. */

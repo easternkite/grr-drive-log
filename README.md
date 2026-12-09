@@ -64,10 +64,11 @@ selectable in the `엔진 선택` bottom sheet (`BMW M52B28 직렬 6기통`, `6.
 
 The settings card carries two OBD actions next to the read-only probe:
 
-- `UDS 프로브` — the full plan, 46 read-only queries over `7DF`/`7C6`/`7D1`/`7D4`/`7D0`/`7B3`/`7B0`/`7E0`/`7E1`.
-- `기준(정지) 찍기` → `조작(핸들·페달) 찍기` — the short `UdsDiffProbePlan` (16 queries over
-  `7DF`/`7D1`/`7D4`/`7A0`/`730`/`7E1`) run twice, once parked and once with the wheel, brake and accelerator
-  held; `UdsDiff.compare` reports every payload byte that moved and `비교 결과 공유` hands over
+- `UDS 프로브` — the full plan, 58 read-only queries over `7DF`/`7C6`/`7D1`/`7D4`/`7D0`/`7B3`/`7B0`/`7E0`/`7E1`.
+- `기준(정지) 찍기` → `조작(핸들·페달) 찍기` — the short `UdsDiffProbePlan` (30 queries over
+  `7DF`/`7D1`/`7D4`/`7A0`/`730`/`7E0`/`7E1`) run twice, once parked and once with the wheel, brake and accelerator
+  held; `UdsDiff.compare` reports every payload byte that moved, `UdsDiff.uncompared` names the
+  queries the two passes could not compare (`NO DATA`, `7F …`, one pass only), and `비교 결과 공유` hands over
   `uds-diff-YYYYMMDDTHHMMSS.json` with the byte changes plus both raw passes.
 
 ## Overlay HUD (video + in-app)
@@ -140,7 +141,10 @@ background, foreground and monochrome layers as well as the legacy square and ro
   headers with one `ATSH`/`ATCRA` pair per group and ELM327's one-response hint (`010C1`) on the
   standard PIDs. Every third second a slow tick swaps in coolant (`0105`), fuel (`012F`), gear
   (`01A4`), engine load (`0104`) and throttle (`0111`) on the `7DF` broadcast, so a missing
-  housekeeping PID never stalls a driver round. The settings card scans for nearby BLE peripherals —
+  housekeeping PID never stalls a driver round; a slow query that keeps going unanswered is retried
+  on a backoff (6 s, 12 s, then once a minute) instead of every tick, and a controller that rejects
+  one (`7F …`) is not asked again until the next connection — so an unsupported `01A4` costs one
+  timeout a minute rather than one every three seconds. The settings card scans for nearby BLE peripherals —
   every device is listed and the ones advertising the `0xFFF0` service are marked `OBD` — and the
   picked adapter is persisted by address and reconnected automatically (with 5 s / 10 s / 15 s
   backoff) whenever the app is foregrounded, the car is linked, or a session records, unless the user
@@ -161,10 +165,12 @@ background, foreground and monochrome layers as well as the legacy square and ro
   presets against either a looping Seoul riverside mock drive (`Mock 주행 재생`) or five manual
   sliders (`엔진 RPM`, `속도`, `엑셀`, `브레이크`, `핸들 조향각`) without connecting to a car.
 - **Read-only UDS probe** — while an ELM327 adapter is connected, the settings card offers `UDS
-  프로브`. It turns CAN headers on (`ATH1`), clears the receive filter (`ATCRA`), walks the 35
+  프로브`. It turns CAN headers on (`ATH1`), clears the receive filter (`ATCRA`), walks the 58
   read-only queries of `UdsProbePlan` — standard OBD (`0100`, `0120`, `0140`, `0111`, `0149`, `014A` on
   `7DF`), cluster/steering/vehicle (`7C6`), ABS/brake (`7D1`, `7D0`), MDPS/steering-angle (`7B3`,
-  `7B0`) and engine/accelerator (`7E0`) with mode `21`/`22` identifiers — and captures
+  `7B0`), engine/accelerator (`7E0`) and transmission (`7E1`, including the `22 01A0` selector and
+  gear block that stays a candidate once `01A4` answers `NO DATA`) with mode `21`/`22` identifiers —
+  and captures
   `(header, command, rawResponse, isPositiveResponse, elapsedMs)` for each answer, including the
   controller address that answered and the `0x7F` negative code when one rejected the request. It then
   restores `ATSH 7DF`, `ATCRA`, `ATAR` and `ATH0` so normal polling keeps working, saves

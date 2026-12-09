@@ -19,6 +19,9 @@ public interface GrrHostActions {
 
     /** Opens the system battery-optimization list so the driver can exempt this app. */
     public fun openBatteryOptimizationSettings()
+
+    /** Asks the platform to exempt this app from battery optimization in one system dialog. */
+    public fun requestBatteryOptimizationExemption()
 }
 
 /** Host actions for previews and other contexts without Android behavior. */
@@ -34,6 +37,8 @@ public object NoOpGrrHostActions : GrrHostActions {
     override fun requestCarDeviceAccess(): Unit = Unit
 
     override fun openBatteryOptimizationSettings(): Unit = Unit
+
+    override fun requestBatteryOptimizationExemption(): Unit = Unit
 }
 
 /** Host-specific actions available to the feature screens. */

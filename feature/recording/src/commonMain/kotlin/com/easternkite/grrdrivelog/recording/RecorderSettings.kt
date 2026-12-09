@@ -8,8 +8,15 @@ public data class RecorderSettings(
     public val autoStartOnCarBluetooth: Boolean = true,
     /** End the session when the car link drops, after [stopGraceMillis]. */
     public val autoStopOnCarDisconnect: Boolean = true,
-    /** Ignore a disconnect that reconnects within this window (fuel stop, phone call hand-off). */
-    public val stopGraceMillis: Long = 45_000L,
+    /**
+     * Ignore a disconnect that reconnects within this window (fuel stop, phone call hand-off).
+     *
+     * A head unit drops the hands-free profile for more than 45 s in ordinary use — pulling into a
+     * petrol station, a call handed back to the phone, a car wash — and a false disconnect ends the
+     * drive silently. The grace window is therefore two minutes, and the link source re-reads the real
+     * profile state inside it instead of trusting the one event that said `DISCONNECTED`.
+     */
+    public val stopGraceMillis: Long = 120_000L,
     /** Sessions shorter than this are not saved; the app treats them as a false trigger. */
     public val discardShorterThanMillis: Long = 90_000L,
     /** Sessions that moved less than this are not saved. */
@@ -35,6 +42,23 @@ public data class RecorderSettings(
     public val minimumSampleIntervalMillis: Long = 500L,
     /** Fixes that report no horizontal accuracy, or one worse than this, are dropped. */
     public val maxAccuracyMeters: Double = 25.0,
+    /**
+     * Ceiling of the coarse band: a fix worse than [maxAccuracyMeters] but inside this is kept as an
+     * approximate anchor while the car moves (a network fix under a tunnel), and dropped otherwise.
+     */
+    public val approxAccuracyMeters: Double = 200.0,
+    /** The car must report at least this speed for a coarse fix to be kept as an approximation. */
+    public val approxMinSpeedKph: Double = 10.0,
+    /**
+     * Silence longer than this while recording re-registers the location listener.
+     *
+     * The Weft location stream has no provider-status callbacks, so a provider that is restarted or
+     * disabled mid-drive leaves a stream that will never emit again. Tearing the collection down and
+     * starting it again is the only recovery the app can perform on its own.
+     */
+    public val noFixReacquireMillis: Long = 30_000L,
+    /** How often the live session proves it is alive, in the header and in the crash marker. */
+    public val heartbeatIntervalMillis: Long = 5_000L,
     /** Fixes below this speed can be stationary drift when they stay inside the drift radius. */
     public val stationarySpeedKph: Double = 1.8,
     /** A slow fix closer than this (or than its accuracy radius) while parked is not a movement. */

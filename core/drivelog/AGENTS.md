@@ -43,8 +43,10 @@ contract between the app and the overlay rather than an internal detail of the U
   RPM and the pedal riding along in the engine controller's visit, one command each) and
   `observe(...)` backs off a signal that stays silent. A round starts on the controller the adapter is
   already addressed to and takes a controller's queries together, because a second `ATSH`/`ATCRA`
-  pair costs more than the queries it would carry.
-- `UdsProbePlan` is the fixed read-only query walk (46 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
+  pair costs more than the queries it would carry. `ObdSlowPollGuard` does the same for the slow
+  tick: a housekeeping PID that goes unanswered is retried at 6 s, 12 s, then at most once a minute,
+  and one a controller rejects (`7F …`) is skipped until the next connection.
+- `UdsProbePlan` is the fixed read-only query walk (58 queries over `7DF`, `7C6`, `7D1`, `7D4`, `7D0`,
   `7B3`, `7B0`, `7E0`, `7E1`); `udsProbeSteps(...)` expands it into the exact command order the adapter sees
   (`ATH1`, a pinned `ATSH 7DF`, `ATCRA`, one `ATSH <header>` per controller group, then
   `ATSH 7DF`/`ATCRA`/`ATAR`/`ATH0`). `UdsProbeProtocol.answer(...)` reads a headered answer
@@ -55,11 +57,13 @@ contract between the app and the overlay rather than an internal detail of the U
 - `HyundaiUdsTelemetry` decodes the verified Grandeur IG live UDS and pedal responses (`7D4`/`7DC`
   `220101` steering angle, `7A0`/`7A8` `22B008` brake switch bit `0x10`, `7E0`/`7E8` `014A`
   accelerator pedal raw/normalized %) on top of `UdsProbeProtocol.payloadBytes(...)`.
-- `UdsDiffProbePlan` is the short two-pass walk (16 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`, `7E1`)
-  that the in-car comparison scan runs twice; `UdsProbeProtocol.positiveResponsePayload(...)` reads
+- `UdsDiffProbePlan` is the short two-pass walk (30 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`,
+  `7E0`, `7E1`) that the in-car comparison scan runs twice; `UdsProbeProtocol.positiveResponsePayload(...)` reads
   one answer's value bytes (identifier bytes included, consecutive ISO-TP frames joined) and
-  `UdsDiff.compare(...)` aligns two passes by `(header, command)` into `UdsDiffEntry`/`UdsByteChange`.
-  `UdsDiffReport`/`UdsDiffReportCodec` carry both raw passes plus the changes as
+  `UdsDiff.compare(...)` aligns two passes by `(header, command)` into `UdsDiffEntry`/`UdsByteChange`,
+  while `UdsDiff.uncompared(...)` keeps the queries the diff cannot settle (`NO DATA`, `7F <nrc>`, one
+  pass only) so an unsupported PID still shows up in the report.
+  `UdsDiffReport`/`UdsDiffReportCodec` carry both raw passes plus the changes and the uncompared list as
   `uds-diff-YYYYMMDDTHHMMSS.json`.
 - `OverlayTimelineSampler` interpolates 1 Hz logs into smooth overlay frames, preferring ECU
   `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames; the

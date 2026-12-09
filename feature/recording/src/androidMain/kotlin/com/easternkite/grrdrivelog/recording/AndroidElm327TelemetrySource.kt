@@ -12,6 +12,8 @@ import com.easternkite.grrdrivelog.core.ObdPid
 import com.easternkite.grrdrivelog.core.ObdPollPlan
 import com.easternkite.grrdrivelog.core.ObdPollScheduler
 import com.easternkite.grrdrivelog.core.ObdPollTick
+import com.easternkite.grrdrivelog.core.ObdSlowPollGuard
+import com.easternkite.grrdrivelog.core.ObdSlowPollOutcome
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.UdsProbePlan
 import com.easternkite.grrdrivelog.core.UdsProbeProtocol
@@ -83,6 +85,8 @@ public class AndroidElm327TelemetrySource(
     private val pollScheduler = ObdPollScheduler()
     /** Composes each fast round from what is overdue; a signal that never answers is backed off. */
     private val planner = ObdAdaptivePlanner()
+    /** Keeps the slow tick from re-asking a housekeeping PID the car does not answer. */
+    private val slowGuard = ObdSlowPollGuard()
     private var lastFuelLevelPct: Double? = null
     private var lastGear: Int? = null
     private var lastCoolantTempC: Double? = null
@@ -395,7 +399,9 @@ public class AndroidElm327TelemetrySource(
         val fast = tick == ObdPollTick.FAST
         val requests = when (tick) {
             ObdPollTick.FAST -> planner.round(nowMillis, currentTxHeader, currentResponder)
-            ObdPollTick.SLOW -> ObdPollPlan.slow
+            // Housekeeping PIDs that went unanswered wait out their backoff instead of costing the
+            // round a serial timeout every three seconds (`01A4` on this car never answers).
+            ObdPollTick.SLOW -> slowGuard.requests(nowMillis)
         }
         var fresh = ObdTelemetry()
         var answered = false
@@ -410,9 +416,20 @@ public class AndroidElm327TelemetrySource(
                     currentTxHeader = step.request.header
                     currentResponder = step.request.responder
                 }
-                val response = request(step.request.wireCommand, LIVE_PID_TIMEOUT_MILLIS) ?: continue
-                val value = ObdPollPlan.decode(step.request, response)
-                if (fast) planner.observe(step.request, answered = value != null, atMillis = System.currentTimeMillis())
+                val response = request(step.request.wireCommand, LIVE_PID_TIMEOUT_MILLIS)
+                val value = response?.let { answer -> ObdPollPlan.decode(step.request, answer) }
+                val observedAtMillis = System.currentTimeMillis()
+                if (fast) {
+                    // A timeout counts as a miss too: the planner only backs a signal off when the
+                    // round tells it the query went unanswered, whether or not a line came back.
+                    planner.observe(step.request, answered = value != null, atMillis = observedAtMillis)
+                } else {
+                    slowGuard.observe(
+                        step.request,
+                        ObdSlowPollOutcome.of(step.request.command, response, answered = value != null),
+                        atMillis = observedAtMillis,
+                    )
+                }
                 if (value == null) continue
                 fresh = fresh.merge(value)
                 answered = true
@@ -721,6 +738,7 @@ public class AndroidElm327TelemetrySource(
         currentResponder = null
         pollScheduler.reset()
         planner.reset()
+        slowGuard.reset()
         reactiveRound = 0
         reactiveMaintenanceStep = 0
         reactiveAtstApplied = false

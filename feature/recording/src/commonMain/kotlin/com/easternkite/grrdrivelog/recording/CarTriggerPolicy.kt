@@ -63,6 +63,15 @@ public class CarTriggerPolicy(
     }
 
     /**
+     * The decision when the grace window has elapsed.
+     *
+     * [stillConnected] is the platform's re-read of the real link (`null` when it cannot tell): a link
+     * that is actually up cancels the stop, because the event that scheduled it was wrong.
+     */
+    public fun onGraceElapsed(stillConnected: Boolean?): TriggerDecision =
+        if (stillConnected == true) TriggerDecision.CancelScheduledStop else TriggerDecision.None
+
+    /**
      * Returns why [stats] from an automatic session should be dropped, or `null` to keep it.
      *
      * A parked OBD or engine test is worth keeping: when the session carried OBD telemetry (or the

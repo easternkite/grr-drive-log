@@ -64,6 +64,23 @@ public object DriveLogCodec {
                 )
             }
         }
+        // A close-out cause without a close-out is a contradiction: a reader would report "stopped by
+        // the car link" for a log that never ended. The heartbeat, when present, must sit inside the
+        // window the same way the beep does, because a recovered log closes exactly on it.
+        val cause = log.session.stopCause
+        if (cause != null && ended == null) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+                message = "Session carries stopCause $cause without an endedAtMillis",
+            )
+        }
+        val heartbeat = log.session.heartbeatAtMillis
+        if (heartbeat != null && (heartbeat < started || (ended != null && heartbeat > ended))) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+                message = "Session heartbeat $heartbeat is outside $started..$ended",
+            )
+        }
         // The visual anchor carries the same risk as the beep: one millisecond outside the window and
         // an editor aligns the video to the wrong side of the drive.
         val anchor = log.session.syncAnchor
@@ -76,6 +93,7 @@ public object DriveLogCodec {
                 )
             }
         }
+        log.diag?.let { validateDiag(it) }
         var previousOffset = Long.MIN_VALUE
         log.samples.forEachIndexed { index, sample ->
             if (sample.offsetMillis < 0L || sample.offsetMillis < previousOffset) {
@@ -123,6 +141,31 @@ public object DriveLogCodec {
             }
             previousMotionOffset = entry.offsetMillis
             validateMotionTelemetry(index, entry)
+        }
+    }
+
+    /** Diagnostics are counters: a negative value means the payload was not written by the recorder. */
+    private fun validateDiag(diag: DriveLogDiag) {
+        val gps = diag.gps
+        val counters = listOf(
+            "dropAcc" to gps.droppedLowAccuracy,
+            "dropJump" to gps.droppedImplausibleJump,
+            "dropParked" to gps.swallowedStationary,
+            "approx" to gps.approximateSamples,
+            "gaps" to gps.gapCount,
+            "reacquire" to gps.noFixReacquireCount,
+        )
+        counters.firstOrNull { (_, value) -> value < 0 }?.let { (name, value) ->
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag $name is negative: $value",
+            )
+        }
+        if (gps.gapMillis < 0L) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag gapMillis is negative: ${gps.gapMillis}",
+            )
         }
     }
 

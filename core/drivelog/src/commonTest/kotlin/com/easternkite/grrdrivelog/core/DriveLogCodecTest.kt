@@ -328,4 +328,88 @@ class DriveLogCodecTest {
         val running = log(sample(0), syncBeepAtMillis = 1_796_193_003_000L)
         assertEquals(1_796_193_003_000L, DriveLogCodec.decode(DriveLogCodec.encode(running)).session.syncBeepAtMillis)
     }
+
+    @Test
+    fun stopCauseAndHeartbeatRoundTripWithinTheWindow() {
+        val closed = log(sample(0), endedAtMillis = 1_796_193_120_000L).let { log ->
+            log.copy(session = log.session.copy(stopCause = StopCause.BT_GRACE, heartbeatAtMillis = 1_796_193_119_500L))
+        }
+        val text = DriveLogCodec.encode(closed)
+        assertTrue(text.contains("\"stopCause\":\"bt_grace\""), text)
+        assertTrue(text.contains("\"heartbeatAtMillis\":1796193119500"), text)
+        assertEquals(closed, DriveLogCodec.decode(text))
+
+        // A log written before the fields existed decodes with both absent.
+        val plain = DriveLogCodec.decode(DriveLogCodec.encode(log(sample(0))))
+        assertNull(plain.session.stopCause)
+        assertNull(plain.session.heartbeatAtMillis)
+    }
+
+    @Test
+    fun rejectsACauseWithoutAnEndAndAHeartbeatOutsideTheWindow() {
+        val causeWithoutEnd = log(sample(0)).let { log ->
+            log.copy(session = log.session.copy(stopCause = StopCause.MANUAL))
+        }
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(causeWithoutEnd) }.reason,
+        )
+
+        val earlyHeartbeat = log(sample(0), endedAtMillis = 1_796_193_002_000L).let { log ->
+            log.copy(session = log.session.copy(heartbeatAtMillis = 1_796_192_999_000L))
+        }
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(earlyHeartbeat) }.reason,
+        )
+
+        val lateHeartbeat = log(sample(0), endedAtMillis = 1_796_193_002_000L).let { log ->
+            log.copy(session = log.session.copy(heartbeatAtMillis = 1_796_193_002_001L))
+        }
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_TIME_RANGE,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(lateHeartbeat) }.reason,
+        )
+    }
+
+    @Test
+    fun aCoarseFixIsMarkedAndAnOrdinaryLogKeepsItsShape() {
+        val coarse = log(sample(0).copy(approx = true))
+        val text = DriveLogCodec.encode(coarse)
+        assertTrue(text.contains("\"apx\":true"), text)
+        assertTrue(DriveLogCodec.decode(text).samples.single().approx == true)
+
+        val precise = DriveLogCodec.encode(log(sample(0)))
+        assertTrue(!precise.contains("apx"), precise)
+    }
+
+    @Test
+    fun diagnosticsRoundTripAndRejectNegativeCounters() {
+        val diagnosed = log(sample(0), sample(30_000)).let { log ->
+            log.copy(
+                diag = DriveLogDiag(
+                    gps = GpsDiag(
+                        droppedLowAccuracy = 3,
+                        droppedImplausibleJump = 1,
+                        swallowedStationary = 12,
+                        approximateSamples = 4,
+                        gapCount = 1,
+                        gapMillis = 28_000L,
+                        noFixReacquireCount = 2,
+                    ),
+                ),
+            )
+        }
+        val decoded = DriveLogCodec.decode(DriveLogCodec.encode(diagnosed))
+        assertEquals(diagnosed.diag, decoded.diag)
+
+        val negative = diagnosed.copy(diag = DriveLogDiag(gps = GpsDiag(gapMillis = -1L)))
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_DIAG,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(negative) }.reason,
+        )
+
+        // A log without any rejected fix carries no diag block at all.
+        assertNull(DriveLogCodec.decode(DriveLogCodec.encode(log(sample(0)))).diag)
+    }
 }

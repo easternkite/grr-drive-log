@@ -3,6 +3,7 @@ package com.easternkite.grrdrivelog.recording
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
+import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -78,6 +79,7 @@ class DriveRecorderTest {
         clock: Clock,
         settings: RecorderSettings,
         obd: () -> TimedObdTelemetry? = { null },
+        markers: SessionMarkerStore = InMemorySessionMarkerStore(),
     ) = DriveRecorder(
         gps = gps,
         store = store,
@@ -86,6 +88,7 @@ class DriveRecorderTest {
         settings = { settings },
         sessionIdFactory = { "session-1" },
         obdTelemetry = obd,
+        markers = markers,
     )
 
     @Test
@@ -453,12 +456,135 @@ class DriveRecorderTest {
         runCurrent()
 
         gps.source.emit(location(clock, 0, accuracyMeters = 3.0))
-        gps.source.emit(location(clock, 1_000, lat = 37.5001, accuracyMeters = 80.0))
+        // 250 m is beyond every accepted band, so the fix is still thrown away while moving.
+        gps.source.emit(location(clock, 1_000, lat = 37.5001, accuracyMeters = 250.0))
         runCurrent()
 
         assertEquals(1, recorder.snapshot.value.session?.sampleCount)
         clock.now += 1_000
         recorder.stop()
+    }
+
+    @Test
+    fun keepsACoarseFixWhileMovingAsAnApproximateAnchor() = runTest {
+        val gps = FakeGps()
+        val clock = Clock()
+        val store = InMemoryDriveLogStore()
+        val recorder = recorder(backgroundScope, gps, store, clock, RecorderSettings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, lat = 37.5000, accuracyMeters = 3.0))
+        // A network fix under a tunnel at 40 km/h: coarse, but the route should not tear here.
+        gps.source.emit(location(clock, 1_000, lat = 37.5010, accuracyMeters = 120.0))
+        // The next precise fix measures its leg from the coarse anchor.
+        gps.source.emit(location(clock, 2_000, lat = 37.5011, accuracyMeters = 3.0))
+        runCurrent()
+
+        val active = assertNotNull(recorder.snapshot.value.session)
+        assertEquals(3, active.sampleCount)
+        // The coarse leg (1.1 km in a second) never reaches the distance; the precise leg does.
+        assertTrue(active.distanceMeters in 10.0..12.0, "distance ${active.distanceMeters}")
+
+        clock.now += 2_000
+        recorder.stop()
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(listOf(null, true, null), saved.samples.map { it.approx })
+        assertEquals(1, saved.diag?.gps?.approximateSamples)
+    }
+
+    @Test
+    fun stampsTheStopCauseIntoTheHeader() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        clock.now += 1_000
+        recorder.stop(StopCause.BT_GRACE)
+
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(StopCause.BT_GRACE, saved.session.stopCause)
+        assertEquals(clock.now, saved.session.endedAtMillis)
+        assertEquals(clock.now, saved.session.heartbeatAtMillis)
+    }
+
+    @Test
+    fun writesTheMarkerHeartbeatAndClearsItOnStop() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val markers = InMemorySessionMarkerStore()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings(), markers = markers)
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        val marker = assertNotNull(markers.read(), "a started session must leave a marker behind")
+        assertEquals("session-1", marker.id)
+        assertEquals(clock.now, marker.startedAtMillis)
+
+        clock.now += 6_000L
+        advanceTimeBy(6_001L)
+        runCurrent()
+        assertEquals(clock.now, assertNotNull(markers.read()).heartbeatAtMillis)
+
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+        recorder.stop()
+
+        assertNull(markers.read(), "a closed session must not leave a marker for the next launch")
+    }
+
+    @Test
+    fun reRegistersTheLocationListenerAfterSilence() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+        gps.source.emit(location(clock, 0))
+        runCurrent()
+
+        // Nothing arrives for 35 s: the collection is torn down and started again.
+        clock.now += 35_000L
+        advanceTimeBy(35_001L)
+        runCurrent()
+
+        gps.source.emit(location(clock, 0, lat = 37.5100))
+        runCurrent()
+        assertEquals(2, recorder.snapshot.value.session?.sampleCount)
+
+        recorder.stop()
+        val saved = assertNotNull(store.read("session-1"))
+        assertEquals(1, saved.diag?.gps?.noFixReacquireCount)
+        assertEquals(1, saved.diag?.gps?.gapCount)
+        assertEquals(35_000L, saved.diag?.gps?.gapMillis)
+    }
+
+    @Test
+    fun countsRejectedFixesInTheDiagnostics() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        gps.source.emit(location(clock, 0))
+        gps.source.emit(location(clock, 1_000, lat = 37.5100, accuracyMeters = 250.0))
+        gps.source.emit(location(clock, 2_000, lat = 37.5101))
+        runCurrent()
+
+        clock.now += 3_000
+        recorder.stop()
+        val diag = assertNotNull(assertNotNull(store.read("session-1")).diag)
+        assertEquals(1, diag.gps.droppedLowAccuracy)
+        assertEquals(1, diag.gps.droppedImplausibleJump)
     }
 
     @Test

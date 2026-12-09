@@ -21,7 +21,14 @@ public data class UdsProbeQuery(
     public val description: String,
 )
 
-/** Ordered read-only query plan for standard PIDs and selected Hyundai/Kia ECU identifiers. */
+/**
+ * Ordered read-only query plan for standard PIDs and selected Hyundai/Kia ECU identifiers.
+ *
+ * `7E1 2201A0` is the transmission controller's DID `01A0`, the Hyundai/Kia block that carries the
+ * selector position and the current and commanded gear. It is in the plan because the standard
+ * `01A4` gear PID turned out to be unsupported on the car (`7DF NO DATA`, `7E1 7F 01 12`), which
+ * leaves that block as the one read-only contender for a gear value.
+ */
 public object UdsProbePlan {
     /** Functional broadcast header used by the normal poller. */
     public const val STANDARD_HEADER: String = "7DF"
@@ -76,6 +83,7 @@ public object UdsProbePlan {
         UdsProbeQuery("7E0", "22F40D", "engine identifier F40D"),
         UdsProbeQuery("7E0", "22F449", "engine identifier F449"),
         UdsProbeQuery("7E1", "01A4", "transmission actual gear"),
+        UdsProbeQuery("7E1", "2201A0", "transmission selector and gear (DID 01A0)"),
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
@@ -94,11 +102,13 @@ public object UdsProbePlan {
 /**
  * Short read-only plan for the two-step diff scan.
  *
- * The full probe walks 57 queries and takes far too long to hold a steering wheel, a brake pedal and
+ * The full probe walks 58 queries and takes far too long to hold a steering wheel, a brake pedal and
  * an accelerator at the same time, so the scan asks only the identifiers that a 2017 Grandeur IG is
- * known to answer and that carry steering, brake and pedal state: `7DF 0149`/`014A` (pedal), the ABS
- * block at `7D1`, the EPS/MDPS controllers at `7D4` and `7A0`, the engine at `7E0`, and the
- * transmission at `730`. Two passes of this list fit in a couple of seconds each.
+ * known to answer and that carry steering, brake, pedal and selector state: `7DF 0149`/`014A`
+ * (pedal), the ABS block at `7D1`, the EPS controller at `7D4`, the body controller at `7A0` (whose
+ * `22B008` is the brake switch bit, not a steering identifier), the engine at `7E0`, the transmission
+ * at `730`, and the engine controller's TCM block at `7E1`. Two passes of this list fit in a couple
+ * of seconds each.
  *
  * `7D1 22C101` turned out to carry the analog brake pressure (payload byte 34, with the pedal switch
  * in bit `0x04` of byte 21), so the live poller reads the brake from that one answer and no longer
@@ -109,6 +119,11 @@ public object UdsProbePlan {
  * 2026-12-06 gear scan then had `7E1` refuse `2101`/`2102` (`7F 21 11`) and `220101`/`22C101`/
  * `22E001` (`7F 22 31`), so the scan now also asks the standard `01A4` gear PID on both `7DF` and
  * `7E1`, and the neighbouring TCU identifiers `22E002`/`22E003`.
+ *
+ * The 2026-12-09 car scan settled `01A4` as unsupported (`7DF NO DATA`, `7E1 7F 01 12`), so the plan
+ * now asks the TCM DID `22 01A0` as well: one answer carries the selector (`payload[22]`) together
+ * with the current and commanded gear (`payload[23]`, `[24]`), which makes it the remaining
+ * read-only candidate for a gear value once `01A4` is out.
  */
 public object UdsDiffProbePlan {
     /** Every query in the exact order the scan sends it, grouped by transmit header. */
@@ -127,12 +142,13 @@ public object UdsDiffProbePlan {
         UdsProbeQuery("7D4", "220101", "EPS identifier 0101"),
         UdsProbeQuery("7D4", "22C101", "EPS identifier C101"),
         UdsProbeQuery("7D4", "22F010", "EPS identifier F010"),
-        UdsProbeQuery("7A0", "22B008", "MDPS identifier B008"),
+        UdsProbeQuery("7A0", "22B008", "body controller identifier B008 (brake switch)"),
         UdsProbeQuery("730", "22F010", "transmission identifier F010"),
         UdsProbeQuery("7E0", "22E013", "brake booster pressure"),
         UdsProbeQuery("7E0", "22E001", "engine identifier E001"),
         UdsProbeQuery("7E0", "22E002", "engine identifier E002"),
         UdsProbeQuery("7E1", "01A4", "transmission actual gear"),
+        UdsProbeQuery("7E1", "2201A0", "transmission selector and gear (DID 01A0)"),
         UdsProbeQuery("7E1", "2101", "transmission local identifier 01"),
         UdsProbeQuery("7E1", "2102", "transmission local identifier 02"),
         UdsProbeQuery("7E1", "220101", "transmission identifier 0101"),
@@ -571,6 +587,44 @@ public data class UdsByteChange(
     public val after: String,
 )
 
+/** Values [UdsDiffUncompared] writes where a pass has no raw answer line to quote. */
+public object UdsDiffNote {
+    /** That pass answered positively and the payload decoded; listed only when the other pass did not. */
+    public const val ANSWERED: String = "ANSWERED"
+
+    /** The query was not part of that pass at all. */
+    public const val NOT_ASKED: String = "NOT ASKED"
+
+    /** The adapter returned nothing before the timeout. */
+    public const val TIMEOUT: String = "TIMEOUT"
+}
+
+/**
+ * One diff-scan query the two passes could not compare, with what each pass answered instead.
+ *
+ * This is where an unsupported identifier shows up: `01A4` on this car answers `NO DATA` on the
+ * broadcast and `7F 01 12` to the transmission, and neither answer produces a payload to diff, so the
+ * query would otherwise disappear from the report entirely.
+ */
+@Serializable
+public data class UdsDiffUncompared(
+    public val header: String,
+    public val command: String,
+    public val description: String? = null,
+    /** Resting pass: a short raw answer line (`NO DATA`), `7F 22 31`, or a [UdsDiffNote] value. */
+    public val baseline: String,
+    /** Operated pass, in the same form as [baseline]. */
+    public val action: String,
+) {
+    /** True when neither pass answered, so the obstacle is the car's support, not the operated state. */
+    public val unansweredInBothPasses: Boolean
+        get() = baseline != UdsDiffNote.ANSWERED && action != UdsDiffNote.ANSWERED
+
+    /** True when exactly one pass answered, which is the case a diff can never settle. */
+    public val answeredInOnePassOnly: Boolean
+        get() = (baseline == UdsDiffNote.ANSWERED) != (action == UdsDiffNote.ANSWERED)
+}
+
 /** Comparison of the resting and the operated answer to one query. */
 @Serializable
 public data class UdsDiffEntry(
@@ -595,8 +649,19 @@ public data class UdsDiffReport(
     public val baselineAtMillis: Long? = null,
     public val adapterIdentity: String? = null,
     public val vehicleName: String? = null,
-    /** One entry per query both passes answered; a query only one pass answered is left out. */
+    /**
+     * One entry per query both passes answered; a query only one pass answered is listed in
+     * [UdsDiffReport.uncompared] instead.
+     */
     public val entries: List<UdsDiffEntry>,
+    /**
+     * Queries the two passes could not compare, with what each pass answered instead.
+     *
+     * Unlike [entries] this keeps the negative cases: a `NO DATA`, a `7F <service> <nrc>` rejection,
+     * a query one pass never asked, and an identifier neither pass answered (which is how an
+     * unsupported PID such as `01A4` becomes visible in a shared report).
+     */
+    public val uncompared: List<UdsDiffUncompared> = emptyList(),
     /** Resting answers, exactly as the probe captured them. */
     public val baseline: List<UdsProbeResult> = emptyList(),
     /** Operated answers, exactly as the probe captured them. */
@@ -610,6 +675,13 @@ public data class UdsDiffReport(
 
     /** Queries both passes answered, whether or not their bytes moved. */
     public val comparedCount: Int get() = entries.size
+
+    /** Queries the two passes could not compare, whatever the reason. */
+    public val uncomparedCount: Int get() = uncompared.size
+
+    /** Queries neither pass answered: the car does not expose them, whatever the operated state. */
+    public val unansweredInBothPassesCount: Int
+        get() = uncompared.count(UdsDiffUncompared::unansweredInBothPasses)
 }
 
 /** Compares two passes of the diff scan byte by byte. */
@@ -646,6 +718,7 @@ public object UdsDiff {
                 UdsDiffEntry(
                     header = operated.header,
                     command = operated.command,
+                    description = describe(operated.header, operated.command),
                     baselineHex = beforeBytes.joinToString(" ") { byte -> byte.toHexByte() },
                     actionHex = afterBytes.joinToString(" ") { byte -> byte.toHexByte() },
                     changes = changes,
@@ -653,9 +726,66 @@ public object UdsDiff {
             }
     }
 
+    /**
+     * The queries of [baseline] and [action] that [compare] could not compare, in capture order, with
+     * what each pass answered instead.
+     *
+     * A query neither pass answered is kept, which is the difference between "nothing moved" and
+     * "this identifier is not supported": the shared report names it instead of staying silent.
+     */
+    public fun uncompared(
+        baseline: List<UdsProbeResult>,
+        action: List<UdsProbeResult>,
+    ): List<UdsDiffUncompared> {
+        val resting = baseline.associateBy { result -> result.header to result.command }
+        val operated = action.associateBy { result -> result.header to result.command }
+        val keys = (baseline.map { result -> result.header to result.command } +
+            action.map { result -> result.header to result.command }).distinct()
+        return keys.mapNotNull { key ->
+            val before = resting[key]
+            val after = operated[key]
+            if (before.isComparable() && after.isComparable()) return@mapNotNull null
+            UdsDiffUncompared(
+                header = key.first,
+                command = key.second,
+                description = describe(key.first, key.second),
+                baseline = noteOf(before),
+                action = noteOf(after),
+            )
+        }
+    }
+
+    /** True when [this] is a positive answer whose payload decodes, which is what a diff needs. */
+    private fun UdsProbeResult?.isComparable(): Boolean =
+        this != null && isPositiveResponse &&
+            UdsProbeProtocol.positiveResponsePayload(rawResponse, command) != null
+
+    /** Short, quotable statement of what one pass did with a query. */
+    private fun noteOf(result: UdsProbeResult?): String {
+        if (result == null) return UdsDiffNote.NOT_ASKED
+        if (result.isComparable()) return UdsDiffNote.ANSWERED
+        val negativeCode = result.negativeResponseCode
+        if (negativeCode != null) {
+            return "7F ${result.command.take(2).uppercase()} ${negativeCode.toHexByte()}"
+        }
+        val line = result.rawResponse.lines()
+            .map { line -> line.replace(">", "").trim() }
+            .lastOrNull { line -> line.isNotEmpty() }
+        return line?.take(RAW_NOTE_LIMIT) ?: UdsDiffNote.TIMEOUT
+    }
+
+    /** What the diff plan says the query is about, for a report a reader can follow without the plan. */
+    private fun describe(header: String, command: String): String? =
+        UdsDiffProbePlan.queries
+            .firstOrNull { query -> query.header == header && query.command == command }
+            ?.description
+
     private fun Int?.toHexOrEmpty(): String = this?.toHexByte().orEmpty()
 
     private fun Int.toHexByte(): String = toString(16).uppercase().padStart(2, '0')
+
+    /** Longest raw answer line kept in a report: enough to recognise `NO DATA`, not a whole dump. */
+    private const val RAW_NOTE_LIMIT: Int = 48
 }
 
 /** JSON codec and file naming for a two-step diff scan report. */

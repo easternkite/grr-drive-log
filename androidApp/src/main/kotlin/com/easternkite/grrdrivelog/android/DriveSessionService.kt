@@ -10,10 +10,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.home.formatDistance
 import com.easternkite.grrdrivelog.home.formatDuration
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
@@ -51,6 +53,8 @@ class DriveSessionService : Service() {
     private var startedFromCarLink = false
     /** The current foreground notification already carries the `mediaPlayback` type. */
     private var mediaTypeApplied = false
+    /** Held for exactly the length of a session; see [acquireWakeLock]. */
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -72,12 +76,21 @@ class DriveSessionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent == null) {
+            // START_STICKY restart: the system killed this process and brought the service back. Any
+            // session it was recording is gone, and its last checkpoint is still open on disk.
+            app.appScope.launch {
+                runCatching { app.recovery.recover() }
+            }
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 scope.launch {
                     // The notification's stop action is the last chance to write the session: run the
                     // close-out uncancellable so a stopSelf() or a cancelled scope cannot cut it short.
-                    val finished = withContext(NonCancellable) { app.controller.stopRecording() }
+                    val finished = withContext(NonCancellable) {
+                        app.controller.stopRecording(StopCause.MANUAL)
+                    }
                     postFinishedNotification(finished)
                     stopSelf()
                 }
@@ -138,12 +151,44 @@ class DriveSessionService : Service() {
         // and uncancellable, because this service scope is cancelled on the next line.
         if (::app.isInitialized && app.controller.state.value.recorder.isRecording) {
             app.appScope.launch {
-                withContext(NonCancellable) { app.controller.stopRecording() }
+                withContext(NonCancellable) { app.controller.stopRecording(StopCause.SERVICE_DESTROY) }
             }
         }
+        releaseWakeLock()
         observer?.cancel()
         scope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Keeps the CPU awake for the length of a session.
+     *
+     * A foreground service is not enough on its own: with the screen off, an OEM power manager can still
+     * destroy it, and the 12/09 log ended 11 minutes into a drive with no wake lock held anywhere in the
+     * app (`WAKE_LOCK` was not even declared). A partial wake lock does not keep the screen on — it only
+     * keeps the process from being frozen between GPS fixes. The timeout bounds a leaked lock to one long
+     * drive rather than to the rest of the day.
+     */
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val power = getSystemService(PowerManager::class.java) ?: return
+        val lock = runCatching {
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+                setReferenceCounted(false)
+            }
+        }.getOrNull() ?: return
+        val acquired = runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MILLIS) }.isSuccess
+        if (!acquired) {
+            Log.w(TAG, "partial wake lock refused; check the WAKE_LOCK permission")
+            return
+        }
+        wakeLock = lock
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        wakeLock = null
+        runCatching { if (lock.isHeld) lock.release() }
     }
 
     private fun observeSession() {
@@ -155,6 +200,7 @@ class DriveSessionService : Service() {
                 val exhaustPlaying = state.exhaust.playing
                 if (recording) {
                     wasRecording = true
+                    acquireWakeLock()
                     val session = state.recorder.session
                     val manager = getSystemService(NotificationManager::class.java)
                     runCatching {
@@ -175,6 +221,7 @@ class DriveSessionService : Service() {
                 } else if (wasRecording) {
                     postFinishedNotification(state.lastFinished)
                     wasRecording = false
+                    releaseWakeLock()
                     if (!exhaustPlaying) stopSelf()
                 } else if (exhaustPlaying) {
                     // The exhaust started after the service did (the recording ended, or the user
@@ -335,6 +382,12 @@ class DriveSessionService : Service() {
 
         /** 5 s steps of the idle shutdown check. */
         private const val IDLE_CHECK_MILLIS: Long = 5_000L
+
+        /** Tag that names the holder in `dumpsys power`. */
+        private const val WAKE_LOCK_TAG: String = "grr:drive"
+
+        /** Bound on a leaked partial wake lock: longer than any single drive, shorter than a day. */
+        private const val WAKE_LOCK_TIMEOUT_MILLIS: Long = 6L * 60L * 60L * 1_000L
 
         /** Four idle steps (~20 s) without a session or an exhaust note end the service. */
         private const val IDLE_CHECKS_BEFORE_STOP: Int = 4

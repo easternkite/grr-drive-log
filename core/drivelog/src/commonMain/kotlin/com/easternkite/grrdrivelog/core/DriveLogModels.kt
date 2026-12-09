@@ -71,6 +71,38 @@ public data class SyncAnchor(
     @SerialName("atMillis") public val atMillis: Long,
 )
 
+/**
+ * Why the recorder closed the session.
+ *
+ * The wall-clock window alone cannot say this: a session that ended at `started + 691 s` is either a
+ * car-link grace stop or a foreground-service destroy, and a session with no `endedAtMillis` is a
+ * process death. Recording the cause turns that thirty-minute reconstruction into one field.
+ * [PROCESS_LOST] is never written by a live recorder: it is stamped when a later process finds the
+ * session marker of a run that died and closes the checkpoint it left behind.
+ */
+@Serializable
+public enum class StopCause {
+    /** The driver pressed 주행종료 (the screen or the notification). */
+    @SerialName("manual")
+    MANUAL,
+
+    /** The car Bluetooth link stayed down through the grace window. */
+    @SerialName("bt_grace")
+    BT_GRACE,
+
+    /** The engine went quiet after the car started (ignition-off policy). */
+    @SerialName("ignition")
+    IGNITION,
+
+    /** The foreground service was destroyed while the session was open. */
+    @SerialName("service_destroy")
+    SERVICE_DESTROY,
+
+    /** The process died and a later run closed the last checkpoint as the marker's heartbeat. */
+    @SerialName("process_lost")
+    PROCESS_LOST,
+}
+
 /** Session header: identity, wall-clock window, vehicle, and trigger. */
 @Serializable
 public data class SessionMeta(
@@ -108,6 +140,26 @@ public data class SessionMeta(
      * did not answer the brake query, or in a log recorded before this feature.
      */
     public val syncAnchor: SyncAnchor? = null,
+
+    /**
+     * Why the recorder closed the session, when the recorder itself knows.
+     *
+     * Additive within schema v1: absent in a log written before this field existed and in a log whose
+     * recorder could not run the close-out at all (a process death leaves no recorder to stamp it —
+     * that session is closed later by [StopCause.PROCESS_LOST]).
+     */
+    public val stopCause: StopCause? = null,
+
+    /**
+     * The last instant the recording process proved it was alive, on the same wall clock as
+     * [startedAtMillis].
+     *
+     * The recorder refreshes it every few seconds in memory and in the on-disk session marker, so a
+     * process that dies between checkpoints still leaves a bounded end: the recovered log closes at
+     * this instant instead of at its last 15 s checkpoint. Additive within schema v1 and absent in an
+     * older log.
+     */
+    public val heartbeatAtMillis: Long? = null,
 )
 
 /**
@@ -166,6 +218,18 @@ public data class DriveSample(
      * stationary by GPS and the adapter's newest reading is older than the freshness window.
      */
     @SerialName("ohd") public val obdHold: Boolean? = null,
+
+    /**
+     * True when this fix came from a coarse source (a network or fused fix rather than the GPS
+     * receiver): the position is kept so the route does not break, but its accuracy is measured in
+     * tens to hundreds of meters.
+     *
+     * The recorder drops a coarse fix while the car is parked, because that is a tower fix that would
+     * start a route at the wrong place, and keeps it while the car is moving, where a gap in the route
+     * is worse than a rough point. A sample whose leg is not trustworthy does not add to the distance:
+     * it re-anchors the track, the same way the recorder re-anchors after repeated impossible jumps.
+     */
+    @SerialName("apx") public val approx: Boolean? = null,
 )
 
 /**
@@ -215,7 +279,62 @@ public data class DriveLog(
     public val session: SessionMeta,
     public val samples: List<DriveSample> = emptyList(),
     public val motion: List<MotionSample> = emptyList(),
+    /**
+     * What the recorder measured about its own sensors during the session; see [DriveLogDiag].
+     *
+     * Additive within schema v1 and absent in a log recorded without any rejected fix, gap or
+     * recovery, so an ordinary log keeps its shape and older logs still load.
+     */
+    public val diag: DriveLogDiag? = null,
 )
+
+/**
+ * Sensor diagnostics for one session: why fixes were rejected and where the track has holes.
+ *
+ * The 12/09 early-stop audit could not tell "no GPS signal" from "every fix was thrown away"
+ * because a rejected fix left no trace. These counters are the trace: a session that stops early now
+ * carries the evidence for the next investigation.
+ */
+@Serializable
+public data class DriveLogDiag(
+    public val gps: GpsDiag = GpsDiag(),
+)
+
+/** GPS pipeline counters and gap totals for one session. */
+@Serializable
+public data class GpsDiag(
+    /** Fixes rejected for reporting no accuracy or one beyond every accepted band. */
+    @SerialName("dropAcc") public val droppedLowAccuracy: Int = 0,
+
+    /** Fixes rejected as an impossible jump from the last kept fix. */
+    @SerialName("dropJump") public val droppedImplausibleJump: Int = 0,
+
+    /** Fixes held out of the track because the parked car was only wobbling. */
+    @SerialName("dropParked") public val swallowedStationary: Int = 0,
+
+    /** Coarse (network/fused) fixes that were kept as an approximate anchor. */
+    @SerialName("approx") public val approximateSamples: Int = 0,
+
+    /** Number of holes in the track longer than [GPS_GAP_MIN_MILLIS]. */
+    @SerialName("gaps") public val gapCount: Int = 0,
+
+    /** Total length of those holes, in milliseconds. */
+    @SerialName("gapMillis") public val gapMillis: Long = 0,
+
+    /** Times the GPS listener was torn down and re-registered after [GPS_STALL_MIN_MILLIS] of silence. */
+    @SerialName("reacquire") public val noFixReacquireCount: Int = 0,
+) {
+    /** True when nothing was measured, so the block is not written at all. */
+    public val isEmpty: Boolean
+        get() = droppedLowAccuracy == 0 && droppedImplausibleJump == 0 && swallowedStationary == 0 &&
+            approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0
+}
+
+/** A hole in the track shorter than this is ordinary 1 Hz jitter between fixes. */
+public const val GPS_GAP_MIN_MILLIS: Long = 2_000L
+
+/** Silence longer than this while recording re-registers the location listener. */
+public const val GPS_STALL_MIN_MILLIS: Long = 30_000L
 
 /** A log that cannot be trusted: wrong schema, out-of-order samples, or impossible coordinates. */
 public class DriveLogFormatException(
@@ -233,6 +352,7 @@ public class DriveLogFormatException(
         INVALID_SPEED,
         INVALID_BEARING,
         INVALID_TELEMETRY,
+        INVALID_DIAG,
     }
 }
 

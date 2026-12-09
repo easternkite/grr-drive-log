@@ -154,6 +154,7 @@ private fun grrActions(
     onRefreshCarBluetooth = { controller.refreshCarBluetoothDevices() },
     onRequestCarDeviceAccess = { host.requestCarDeviceAccess() },
     onOpenBatteryOptimization = { host.openBatteryOptimizationSettings() },
+    onRequestBatteryExemption = { host.requestBatteryOptimizationExemption() },
     onRequestBluetoothPermission = { host.requestBluetoothPermission() },
     onToggleObdTelemetry = { enabled -> scope.launch { controller.setObdTelemetryEnabled(enabled) } },
     onRefreshObdAdapters = { controller.scanObdAdapters() },

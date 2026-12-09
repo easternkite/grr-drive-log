@@ -21,8 +21,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import run.thespot.weft.bluetooth.BluetoothAdapterState
 import run.thespot.weft.bluetooth.BluetoothPlugin
+import kotlin.coroutines.resume
 import kotlin.comparisons.nullsLast
 
 /**
@@ -74,6 +77,7 @@ public class AndroidCarLinkSource(
     private var watcherJob: Job? = null
     private var bleStateJob: Job? = null
     private var bleScanJob: Job? = null
+    private var recheckJob: Job? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -232,9 +236,159 @@ public class AndroidCarLinkSource(
         bleStateJob = null
         bleScanJob?.cancel()
         bleScanJob = null
+        recheckJob?.cancel()
+        recheckJob = null
         if (receiverRegistered) {
             runCatching { context.unregisterReceiver(receiver) }
             receiverRegistered = false
+        }
+    }
+
+    /**
+     * Answers whether the selected car is really connected, by asking the Bluetooth profiles now.
+     *
+     * The controller calls this at the end of the stop grace window: the event that scheduled the stop
+     * is one observation, and a presence callback, a single profile dropping or a head unit that came
+     * back without a broadcast leaves it wrong. A true answer also repairs the tracked state and
+     * publishes `CONNECTED`, which is what cancels the pending stop in the UI.
+     */
+    override suspend fun confirmConnected(): Boolean? {
+        val currentSelection = selection()
+        if (!currentSelection.hasCarBluetoothSelection()) return null
+        if (adapter == null || !hasConnectPermission()) return null
+        val connected = probeProfiles()
+        if (connected.isEmpty()) return false
+        classicObserved = true
+        connectedProfiles += connected
+        classicDeviceName = currentSelection.selectedCarBluetoothName
+        classicDeviceAddress = currentSelection.selectedCarBluetoothAddress
+        publish("recheck")
+        return true
+    }
+
+    /**
+     * Closes the link only after the profiles agree it is gone.
+     *
+     * `CompanionDeviceService.onDeviceDisappeared` fires on a transient presence loss (the car is
+     * parked under a metal roof, the head unit naps), and the source used to freeze that single callback
+     * into a DISCONNECTED state with no way back. It is advisory now: the profiles are asked again, and a
+     * link that is still up is published as CONNECTED instead of being allowed to end the drive.
+     * Returns whether the disconnect was confirmed.
+     */
+    public suspend fun confirmDisconnected(): Boolean {
+        val currentSelection = selection()
+        if (!currentSelection.hasCarBluetoothSelection()) {
+            accept(presenceEvent(CarLinkStatus.DISCONNECTED, currentSelection))
+            return true
+        }
+        if (adapter == null || !hasConnectPermission()) {
+            // Without the permission the profiles cannot be read; the platform's callback is the only
+            // evidence left, so it stands rather than being ignored.
+            accept(presenceEvent(CarLinkStatus.DISCONNECTED, currentSelection))
+            return true
+        }
+        val connected = probeProfiles()
+        if (connected.isNotEmpty()) {
+            classicObserved = true
+            connectedProfiles += connected
+            classicDeviceName = currentSelection.selectedCarBluetoothName
+            classicDeviceAddress = currentSelection.selectedCarBluetoothAddress
+            publish("presence-recheck")
+            return false
+        }
+        classicObserved = true
+        connectedProfiles.clear()
+        classicDeviceName = null
+        classicDeviceAddress = null
+        publish("presence-confirmed")
+        return true
+    }
+
+    /** The event an advisory presence callback stands for, carrying the selected car's identity. */
+    private fun presenceEvent(status: CarLinkStatus, settings: RecorderSettings): CarLinkEvent =
+        CarLinkEvent(
+            status = status,
+            deviceName = settings.selectedCarBluetoothName,
+            deviceAddress = settings.selectedCarBluetoothAddress,
+            source = "presence",
+        )
+
+    /**
+     * Asks the platform which of [BluetoothProfile.HEADSET] and [BluetoothProfile.A2DP] the selected car
+     * is on right now, and returns those profile ids.
+     *
+     * `getProfileProxy` calls back asynchronously and may never call back at all (the profile service can
+     * be down), so each probe is bounded by [PROFILE_PROBE_TIMEOUT_MILLIS] and a timeout reads as "this
+     * profile is not connected".
+     */
+    private suspend fun probeProfiles(): Set<Int> {
+        val found = mutableSetOf<Int>()
+        listOf(BluetoothProfile.HEADSET, BluetoothProfile.A2DP).forEach { profile ->
+            if (probeProfile(profile)) found += profile
+        }
+        return found
+    }
+
+    private suspend fun probeProfile(profile: Int): Boolean = withTimeoutOrNull(PROFILE_PROBE_TIMEOUT_MILLIS) {
+        suspendCancellableCoroutine { continuation ->
+            val bluetoothAdapter = adapter
+            if (bluetoothAdapter == null || !hasConnectPermission()) {
+                if (continuation.isActive) continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val requested = runCatching {
+                bluetoothAdapter.getProfileProxy(
+                    context,
+                    object : BluetoothProfile.ServiceListener {
+                        override fun onServiceConnected(profileType: Int, proxy: BluetoothProfile) {
+                            val connected = runCatching { proxy.connectedDevices.orEmpty() }
+                                .getOrDefault(emptyList())
+                                .any { device ->
+                                    selection().matchesCarBluetoothDevice(device.safeAddress(), device.safeName())
+                                }
+                            runCatching { bluetoothAdapter.closeProfileProxy(profileType, proxy) }
+                            if (continuation.isActive) continuation.resume(connected)
+                        }
+
+                        override fun onServiceDisconnected(profileType: Int) {
+                            if (continuation.isActive) continuation.resume(false)
+                        }
+                    },
+                    profile,
+                )
+            }.getOrDefault(false)
+            if (!requested && continuation.isActive) continuation.resume(false)
+        }
+    } ?: false
+
+    /**
+     * Re-reads the real link every few seconds while the last event says the car is gone.
+     *
+     * This is the other half of the false-disconnect repair: even inside the two-minute grace window a
+     * head unit that came back without a broadcast would otherwise keep the state DISCONNECTED until the
+     * listener was rebuilt. The loop stops as soon as any event moves the status away from DISCONNECTED.
+     */
+    private fun ensureGraceRecheck(running: Boolean) {
+        if (!running) {
+            recheckJob?.cancel()
+            recheckJob = null
+            return
+        }
+        if (recheckJob?.isActive == true) return
+        recheckJob = scope.launch {
+            repeat(GRACE_RECHECK_ATTEMPTS) {
+                delay(GRACE_RECHECK_INTERVAL_MILLIS)
+                if (lastStatus != CarLinkStatus.DISCONNECTED) return@launch
+                val connected = probeProfiles()
+                if (connected.isNotEmpty()) {
+                    classicObserved = true
+                    connectedProfiles += connected
+                    classicDeviceName = selection().selectedCarBluetoothName
+                    classicDeviceAddress = selection().selectedCarBluetoothAddress
+                    publish("grace-recheck")
+                    return@launch
+                }
+            }
         }
     }
 
@@ -378,6 +532,8 @@ public class AndroidCarLinkSource(
                 atMillis = System.currentTimeMillis(),
             ),
         )
+        // A car that came back without a broadcast is still repairable while the grace window runs.
+        ensureGraceRecheck(running = status == CarLinkStatus.DISCONNECTED && selected)
     }
 
     private fun hasConnectPermission(): Boolean =
@@ -415,5 +571,14 @@ public class AndroidCarLinkSource(
     private companion object {
         const val BLE_PRESENCE_TIMEOUT_MILLIS = 45_000L
         const val BLE_TIMEOUT_CHECK_MILLIS = 10_000L
+
+        /** Bound on one `getProfileProxy` round; the profile service can be down or never answer. */
+        const val PROFILE_PROBE_TIMEOUT_MILLIS = 1_500L
+
+        /** How often the grace window re-reads the real link while the car is reported gone. */
+        const val GRACE_RECHECK_INTERVAL_MILLIS = 5_000L
+
+        /** Ten minutes of re-reads; a longer absence is a real disconnect, not a stale observation. */
+        const val GRACE_RECHECK_ATTEMPTS = 120
     }
 }

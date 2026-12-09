@@ -9,7 +9,10 @@ import com.easternkite.grrdrivelog.recording.AndroidElm327TelemetrySource
 import com.easternkite.grrdrivelog.recording.DriveRecorder
 import com.easternkite.grrdrivelog.recording.DriveSessionController
 import com.easternkite.grrdrivelog.recording.FileDriveLogStore
+import com.easternkite.grrdrivelog.recording.FileSessionMarkerStore
 import com.easternkite.grrdrivelog.recording.RecorderSettingsStore
+import com.easternkite.grrdrivelog.recording.SessionMarkerStore
+import com.easternkite.grrdrivelog.recording.SessionRecovery
 import com.easternkite.grrdrivelog.recording.TimedObdTelemetry
 import com.easternkite.grrdrivelog.recording.SharedPreferencesSettingsStore
 import com.easternkite.grrdrivelog.recording.TimeSource
@@ -105,6 +108,24 @@ public class GrrAppModule(private val application: GrrApplication) {
     @Single
     public fun driveLogStore(app: GrrApplication): DriveLogStore = FileDriveLogStore(app)
 
+    /** The crash marker a later process reads to close a drive that was killed mid-session. */
+    @Single
+    public fun sessionMarkerStore(app: GrrApplication): SessionMarkerStore = FileSessionMarkerStore(app)
+
+    /** Closes a session a dead process left open; runs once per launch and on a sticky service restart. */
+    @Single
+    public fun sessionRecovery(
+        store: DriveLogStore,
+        markers: SessionMarkerStore,
+        settings: RecorderSettingsHolder,
+        time: TimeSource,
+    ): SessionRecovery = SessionRecovery(
+        store = store,
+        markers = markers,
+        settings = { settings.current },
+        time = time,
+    )
+
     /** Exposes the concrete store for synchronous seeding and the interface for the controller. */
     @Single
     public fun sharedPreferencesSettingsStore(app: GrrApplication): SharedPreferencesSettingsStore =
@@ -132,12 +153,14 @@ public class GrrAppModule(private val application: GrrApplication) {
         time: TimeSource,
         settings: RecorderSettingsHolder,
         obd: AndroidElm327TelemetrySource,
+        markers: SessionMarkerStore,
     ): DriveRecorder = DriveRecorder(
         gps = gps,
         store = store,
         scope = scope,
         time = time,
         settings = { settings.current },
+        markers = markers,
         obdTelemetry = {
             val status = obd.status.value
             status.telemetry?.let { telemetry -> TimedObdTelemetry(telemetry, status.readingAtMillis) }

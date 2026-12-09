@@ -15,6 +15,12 @@
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The drive is recorded with the screen off: without a partial wake lock the process can be
+         frozen between fixes, and an OEM power manager can destroy the foreground service mid-drive. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Lets the home screen show the exemption state and ask for it in one dialog instead of opening
+         a settings list the driver has to search. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
