@@ -36,7 +36,10 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   matching rule; no selection means no automatic start.
 - `CarLinkSource` / `CarLinkEvent` / `CarLinkStatus` are the platform-neutral contract;
   `AndroidCarLinkSource` implements it with `HEADSET`/`A2DP` profile broadcasts, a profile-proxy query
-  and Weft's BLE scan, filtered to the selected device.
+  and Weft's BLE scan, filtered to the selected device. The two profiles are tracked as evidence in
+  `ClassicCarLinkState` (one profile dropping is not the car leaving, and one connecting never claims
+  the other), and a query round becomes `CarLinkProbe.CONNECTED`/`DISCONNECTED`/`UNKNOWN` through
+  `CarLinkProbePolicy` — silence is retried, not read as a disconnect.
 - `RecorderSettingsStore` (with `InMemoryRecorderSettingsStore`) and `TimeSource` are the seams that
   make the controller testable.
 - OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `probe()`,
@@ -179,7 +182,9 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
   a parked OBD or engine test must be openable afterwards.
 - `AndroidCarLinkSource` treats `ACTION_ACL_DISCONNECTED`, `STATE_TURNING_OFF`/`STATE_OFF` and a
   disabled adapter as a disconnect (`acceptAdapterOff()`), because a profile broadcast is not
-  guaranteed when Bluetooth switches off while a session records.
+  guaranteed when Bluetooth switches off while a session records. Those are the only signals allowed
+  to clear both profiles at once; a per-profile broadcast clears its own profile only, and a
+  presence callback that names no profile is not evidence of a connection.
 - The probe sends read-only mode `01`/`21`/`22` requests only, never a write or control service, and
   always finishes its restore walk (`ATSH 7DF`, `ATCRA`, `ATAR`, `ATH0`) so the next poll round sees
   header-free answers again. `probe()` holds the operation mutex for the whole walk and must not be
@@ -206,7 +211,9 @@ depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSour
 ```
 
 The host tests cover the trigger branches, the grace-period timer, discard rules, the controller's
-settings/selection flow with fakes, the OBD-II selection/scan/poll flow, the sample stamping, the
+settings/selection flow with fakes, the classic link's per-profile evidence and probe verdicts (and
+the end-of-grace re-read that keeps a drive the events had ended), the observation de-duplicator, the
+OBD-II selection/scan/poll flow, the sample stamping, the
 probe run (polling paused and resumed, report stored, missing selection, failed run keeping the
 previous report and the active session), the virtual exhaust mixer math plus controller
 playback/preset/test-sweep wiring, the start slate waveform and its controller wiring (beep after the

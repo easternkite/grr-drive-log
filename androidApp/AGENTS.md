@@ -35,7 +35,9 @@ about drive logic.
   UDS probe report). Navigation owns session selection; the Activity requests runtime permissions
   (fine location, `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, notifications) but keeps no selected-session
   state.
-- `DriveSessionService` holds the `location` foreground-service type, shows the ongoing notification
+- `DriveSessionService` holds the `location` foreground-service type (and `connectedDevice` when the
+  start came from the car link or a presence callback, which is what Android 14 requires for a
+  background start), shows the ongoing notification
   with a stop action, and stops itself when the controller reports the session ended. On the way out
   it posts an end notification on its own channel (`주행 기록 종료 알림`, id 4022) with the saved
   duration/distance/sample summary or the discard reason, so a stop cannot go unnoticed. It owns no
@@ -45,8 +47,9 @@ about drive logic.
   best effort under a denied `POST_NOTIFICATIONS`).
 - `CarLinkReceiver` receives `HEADSET`/`A2DP` connection-state broadcasts, `ACL_DISCONNECTED` and
   `ACTION_STATE_CHANGED` while the app is closed and forwards them to
-  `GrrApplication.onSystemCarEvent(...)` / `onSystemBluetoothOff()`, then asks the service to start
-  or notify.
+  `GrrApplication.onSystemCarEvent(connected, name, address, profile)` / `onSystemBluetoothOff()`, then
+  asks the service to start or notify. The profile is forwarded, never folded into one boolean, and the
+  receiver only starts the service when the observation was about the selected car.
 - `ShareLog` writes a session JSON or a probe report JSON into the cache and shares it through the
   `FileProvider` authority `${applicationId}.fileprovider` (both use the `share/` cache path).
 

@@ -140,22 +140,31 @@ background, foreground and monochrome layers as well as the legacy square and ro
 - **Automatic trigger & ignition-off stop** — a car Bluetooth link starts a session; a disconnect
   schedules a stop after a two-minute grace period, a profile re-read every five seconds inside that
   window (and once more at its end) cancels the stop when the link is really still up, and reconnecting
-  inside it cancels it as before. When the engine that was running goes quiet (zero or absent OBD-II
-  RPM for 45 s) while the head-unit Bluetooth stays awake in ACC standby, `IgnitionStopPolicy` ends the
-  session automatically. Automatic sessions shorter than 90 s or 500 m are discarded as false triggers,
-  except one that carried OBD-II telemetry (an engine or diagnostic test under the car's own ignition,
-  kept once it lasted 5 s); manual sessions are always kept.
+  inside it cancels it as before. The link is tracked per profile: the car counts as connected while
+  either the hands-free (`HEADSET`) or the media (`A2DP`) link is up, so a head unit that hands media
+  back to the radio does not end the drive, and a profile query that never answers is reported as "no
+  answer" (retried three times) rather than as a disconnect. When the engine that was running goes
+  quiet (zero or absent OBD-II RPM for 45 s) while the head-unit Bluetooth stays awake in ACC standby,
+  `IgnitionStopPolicy` ends the session automatically. Automatic sessions shorter than 90 s or 500 m
+  are discarded as false triggers, except one that carried OBD-II telemetry (an engine or diagnostic
+  test under the car's own ignition, kept once it lasted 5 s); manual sessions are always kept.
 - **Car link detection** — classic `HEADSET`/`A2DP` profile broadcasts plus a profile-proxy query for
   the case where the app opens already connected, with `weft-bluetooth` as a second source: a BLE
   sighting of a device whose name starts with `GRANDEUR` marks the car present, and 45 s without a
-  sighting clears it.
-- **Background recording** — `DriveSessionService` holds the `location` foreground-service type and an
+  sighting clears it. Every observation carries the profile it was about, so the app never infers one
+  profile from the other: a `CompanionDeviceManager` presence callback is re-read against the profiles
+  instead of being taken as a connection, and only a profile query that answers empty twice ends a
+  link it did not see drop.
+- **Background recording** — `DriveSessionService` holds the `location` foreground-service type, and
+  the `connectedDevice` type as well when the start came from the car link or a presence callback
+  (Android 14 refuses that background start otherwise), plus an
   ongoing notification with a stop action, and a partial wake lock (`grr:drive`, bounded to six hours)
   spans the session so an OEM power manager cannot freeze the process between fixes. The home settings
   card shows whether the app is exempt from battery optimisation and asks for it in one dialog.
   `CarLinkReceiver` is manifest-declared so a Bluetooth broadcast can start the session with no screen
-  open. A notification stop, a car-link stop, an ignition stop and a service destroy each stamp their
-  own `stopCause` into the log, so a closed drive says how it ended.
+  open, and it ignores broadcasts from any device that is not the selected car. A notification stop, a
+  car-link stop, an ignition stop and a service destroy each stamp their own `stopCause` into the log,
+  so a closed drive says how it ended.
 - **Process-death recovery** — while a session records, the recorder rewrites a marker beside the logs
   (`files/drive-logs/.active-session.marker`) and its header with a heartbeat every 5 s. If the process
   is killed, the next launch (or a `START_STICKY` service restart) closes the checkpoint the dead
@@ -353,10 +362,15 @@ npm test
   would need tile caching for offline rendering.
 - **Session list cost.** `FileDriveLogStore.list()` decodes every JSON file; a sidecar summary index is
   the next step once logs grow past a few hundred sessions.
-- **Log retention.** Nothing prunes `files/drive-logs/`: a session keeps its samples and its 5–10 Hz
-  `motion` timeline forever (roughly 1–2 MB per driving hour), and every 15 s checkpoint rewrites that
-  whole file, so the bytes written grow with the square of the drive length. A retention policy (keep
-  the newest N sessions or M megabytes, with a warning before anything is dropped) and an append-only
-  checkpoint are the natural next steps. `android:allowBackup` is on, so a device that backs up to
-  Google also carries the recorded GPS trails; excluding `drive-logs/` from backup is a one-line
-  decision to make deliberately.
+- **Log retention.** `files/drive-logs/` is pruned by `DriveLogRetention` (`:core:drivelog`), which runs
+  after every stop and once per launch. It reads file metadata only, keeps the newest
+  `keepNewest = 100` sessions whatever happens, never touches the session the marker points at or a
+  file written within six hours, drops anything older than two years, and then trims oldest first until
+  the directory holds at most `maxFiles = 500` files and `maxTotalBytes = 500 MiB`. The limits are a
+  fixed internal policy, not a setting: no screen exposes them, so what a drive keeps is decided here
+  and changed only in a release. The drives feed a video channel, so nothing is deleted before the
+  directory actually outgrows them. An append-only checkpoint is still the natural follow-up (every
+  15 s checkpoint rewrites the whole file, so the bytes written grow with the square of the drive
+  length). Backups are off: `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml`
+  excludes every domain from both cloud backup and device-to-device transfer, because the app's data is
+  a GPS trail and the chosen car's Bluetooth address.
