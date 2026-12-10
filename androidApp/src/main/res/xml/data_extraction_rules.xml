@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What may leave the phone when the platform migrates an app's data.
+
+  This app records where the car went. `files/drive-logs/` holds every session's GPS track and the
+  OBD-II timeline, and the preferences hold the chosen car's Bluetooth address and name — a trail and
+  an identifier that the driver never agreed to hand to a backup service. `android:allowBackup` is
+  `false`, which on Android 12+ stops the cloud backup but not the device-to-device transfer, so this
+  file closes that second door explicitly: nothing is included in either direction.
+
+  The app needs nothing from a restore: the only state it keeps is the car pairing (picked again in
+  one tap) and the drive history itself, which lives on the phone the drive was recorded on. Android
+  ignores this file before API 31 and honours `allowBackup="false"` there, so the same rule holds on
+  older releases.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

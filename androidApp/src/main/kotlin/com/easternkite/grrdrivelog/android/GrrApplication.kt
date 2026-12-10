@@ -6,6 +6,7 @@ import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
+import com.easternkite.grrdrivelog.recording.ClassicLinkProfile
 import com.easternkite.grrdrivelog.recording.DriveSessionController
 import com.easternkite.grrdrivelog.recording.SessionRecovery
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +85,9 @@ class GrrApplication : Application() {
             if (recovered != null && recovered.kept) {
                 controller.postMessage("이전 주행 기록을 복구했습니다 · ${recovered.stats.sampleCount}개 지점")
             }
+            // Then prune: a phone that records a commute every day would otherwise keep every track
+            // forever. A pass reads file metadata only and never touches the session just recovered.
+            runCatching { store.enforceRetention(System.currentTimeMillis()) }
             carLinkSource.start()
             controller.start()
         }
@@ -117,9 +121,17 @@ class GrrApplication : Application() {
      * This is the path that still wakes the app on Android 14+, where an implicit Bluetooth
      * broadcast no longer reaches a manifest receiver reliably and a background foreground-service
      * start is refused.
+     *
+     * Presence is not a connection: the callback also fires for a car that is merely nearby, and
+     * filling both classic profiles from it (`accept(CONNECTED)`) made the app believe in a link it had
+     * never seen and then miss the day it really went. The profiles are re-read instead, and a link
+     * that is really up publishes `CONNECTED` from that answer, which is what starts the session (and
+     * cancels a grace stop the same callback had scheduled).
      */
     fun onCompanionDeviceAppeared(deviceAddress: String?) {
-        onSystemCarEvent(connected = true, deviceName = null, deviceAddress = deviceAddress)
+        appScope.launch {
+            runCatching { carLinkSource.confirmConnected() }
+        }
         DriveSessionService.startFromCarLink(this)
     }
 
@@ -133,18 +145,32 @@ class GrrApplication : Application() {
         }
     }
 
-    /** Called by the manifest-declared [CarLinkReceiver] before any screen exists. */
-    fun onSystemCarEvent(connected: Boolean, deviceName: String?, deviceAddress: String?) {
-        carLinkSource.accept(
-            CarLinkEvent(
-                status = if (connected) CarLinkStatus.CONNECTED else CarLinkStatus.DISCONNECTED,
-                deviceName = deviceName,
-                deviceAddress = deviceAddress,
-                source = "receiver",
-                atMillis = System.currentTimeMillis(),
-            ),
-        )
-    }
+    /**
+     * Called by the manifest-declared [CarLinkReceiver] before any screen exists.
+     *
+     * [profile] says which classic profile the broadcast was about, and `null` means the whole link
+     * (an ACL drop). Returns whether the observation was about the car the user selected, because only
+     * that one may start the recording service.
+     */
+    fun onSystemCarEvent(
+        connected: Boolean,
+        deviceName: String?,
+        deviceAddress: String?,
+        profile: ClassicLinkProfile? = null,
+    ): Boolean = carLinkSource.accept(
+        CarLinkEvent(
+            status = if (connected) CarLinkStatus.CONNECTED else CarLinkStatus.DISCONNECTED,
+            deviceName = deviceName,
+            deviceAddress = deviceAddress,
+            source = when (profile) {
+                ClassicLinkProfile.HEADSET -> "headset"
+                ClassicLinkProfile.A2DP -> "a2dp"
+                null -> "acl"
+            },
+            atMillis = System.currentTimeMillis(),
+        ),
+        profile,
+    )
 
     /**
      * Called when the phone's Bluetooth is switched off.

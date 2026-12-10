@@ -34,14 +34,22 @@
         android:name="android.software.companion_device_setup"
         android:required="false" />
 
+    <!-- The app's data is a GPS trail: `files/drive-logs/` holds every recorded route and the chosen
+         car's Bluetooth address sits in the preferences. Neither belongs in a cloud backup or in a
+         device-to-device transfer that the driver never explicitly asked for, so backups are off and
+         `data_extraction_rules` excludes both directions explicitly (on API 31+ `allowBackup="false"`
+         alone still allows the device-to-device path). Nothing the app needs has to be restored: the
+         car pairing is re-picked in one tap. -->
     <application
         android:name=".GrrApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="GRR Drive Log"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.GrrDriveLog">
+        android:theme="@style/Theme.GrrDriveLog"
+        tools:targetApi="31">
 
         <activity
             android:name=".MainActivity"

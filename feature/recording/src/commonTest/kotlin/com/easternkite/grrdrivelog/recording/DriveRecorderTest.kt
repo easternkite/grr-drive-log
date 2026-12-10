@@ -567,6 +567,41 @@ class DriveRecorderTest {
     }
 
     @Test
+    fun doesNotCountAStationaryWaitAsAGpsGap() = runTest {
+        val gps = FakeGps()
+        val store = InMemoryDriveLogStore()
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock, settings())
+        recorder.start(TriggerInfo(TriggerKind.MANUAL))
+        runCurrent()
+
+        // One fix a second while driving, then a 40 s red light: the receiver keeps answering once a
+        // second, and every one of those fixes is a parked wobble the track does not keep.
+        gps.source.emit(location(clock, 0))
+        repeat(40) { second ->
+            val index = second + 1
+            gps.source.emit(
+                location(
+                    clock,
+                    offsetMillis = index * 1_000L,
+                    lat = if (index % 2 == 0) 37.50004 else 37.49996,
+                    speedMetersPerSecond = 0.0,
+                ),
+            )
+        }
+        runCurrent()
+
+        clock.now += 41_000L
+        recorder.stop()
+
+        val diag = assertNotNull(assertNotNull(store.read("session-1")).diag?.gps)
+        // The wait is silence of the track, not of the receiver: v0.2.21 reported it as a 40 s hole.
+        assertEquals(0, diag.gapCount, "a stationary car's fixes are not a GPS gap")
+        assertEquals(0L, diag.gapMillis)
+        assertEquals(40, diag.swallowedStationary, "the parked fixes are counted as parked, not as missing")
+    }
+
+    @Test
     fun countsRejectedFixesInTheDiagnostics() = runTest {
         val gps = FakeGps()
         val store = InMemoryDriveLogStore()

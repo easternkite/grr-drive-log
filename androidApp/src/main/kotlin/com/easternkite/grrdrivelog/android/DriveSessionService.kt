@@ -70,7 +70,13 @@ class DriveSessionService : Service() {
         // precondition is missing. Crashing here would kill a process that only woke up for a
         // Bluetooth broadcast or a device-presence callback, so the service gives up quietly and
         // tells the driver what to change instead.
-        startedFromCarLink = intent?.action == ACTION_CAR_LINK
+        // A car-link start asks for the `connectedDevice` foreground type; a UI start does not. A
+        // sticky restart carries no intent, and it must keep the origin of the start it is replacing:
+        // downgrading to `location` alone is exactly the case Android 14 refuses in the background.
+        when (intent?.action) {
+            ACTION_CAR_LINK -> startedFromCarLink = true
+            ACTION_START -> startedFromCarLink = false
+        }
         if (!startForegroundSafely()) {
             postAutomaticRecordingBlockedNotice()
             stopSelf()
@@ -348,8 +354,16 @@ class DriveSessionService : Service() {
         private const val ACTION_STOP = "com.easternkite.grrdrivelog.STOP"
         private const val ACTION_TOGGLE = "com.easternkite.grrdrivelog.TOGGLE"
         private const val ACTION_START = "com.easternkite.grrdrivelog.START"
+
+        /**
+         * The start that came from the car link (a Bluetooth broadcast or a presence callback).
+         *
+         * It is what selects `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` in [startForegroundSafely].
+         * The constant existed but nothing ever sent it: [startFromCarLink] called [start], which
+         * sends [ACTION_START], so the declared foreground type was never requested and Android 14+
+         * refused the background start — the process was then killed one to two minutes in.
+         */
         private const val ACTION_CAR_LINK = "com.easternkite.grrdrivelog.CAR_LINK"
-        private const val ACTION_CAR_UNLINK = "com.easternkite.grrdrivelog.CAR_UNLINK"
 
         /** Creates the ongoing and result channels; safe to call more than once. */
         private fun createChannels(manager: NotificationManager) {
@@ -394,21 +408,25 @@ class DriveSessionService : Service() {
 
         /** Starts the service from the shared app shell (button press or the exhaust toggle). */
         fun start(context: Context) {
+            requestStart(context, ACTION_START)
+        }
+
+        /** Starts the service from the Bluetooth broadcast or the presence callback that woke the process. */
+        fun startFromCarLink(context: Context) {
+            requestStart(context, ACTION_CAR_LINK)
+        }
+
+        private fun requestStart(context: Context, action: String) {
             val started = runCatching {
                 ContextCompat.startForegroundService(
                     context,
-                    Intent(context, DriveSessionService::class.java).setAction(ACTION_START),
+                    Intent(context, DriveSessionService::class.java).setAction(action),
                 )
             }
             if (started.isFailure) {
                 Log.w(TAG, "foreground service start refused", started.exceptionOrNull())
                 postBlockedNotice(context)
             }
-        }
-
-        /** Starts the service from the Bluetooth broadcast that woke the process. */
-        fun startFromCarLink(context: Context) {
-            start(context)
         }
 
         /**

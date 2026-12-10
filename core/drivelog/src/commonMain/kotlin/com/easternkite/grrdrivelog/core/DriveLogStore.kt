@@ -19,6 +19,15 @@ public interface DriveLogStore {
         val log = read(id) ?: return null
         return DriveLogCodec.encode(log)
     }
+
+    /**
+     * Drops the sessions [DriveLogRetention] no longer keeps, and returns the ids it deleted, oldest
+     * first.
+     *
+     * Called after a stop and once per launch; a store with no ceiling (the in-memory one, tests)
+     * keeps everything and returns nothing, which is why this has a default body.
+     */
+    public suspend fun enforceRetention(nowMillis: Long): List<String> = emptyList()
 }
 
 /** In-memory store for tests, previews, and the first launch before storage is wired. */

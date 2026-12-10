@@ -42,6 +42,16 @@ class DriveSessionControllerTest {
     private class FakeCarLink : CarLinkSource {
         val source = MutableSharedFlow<CarLinkEvent>(replay = 1, extraBufferCapacity = 8)
         override val events: Flow<CarLinkEvent> = source
+
+        /** What a re-read of the real link answers; `null` is "this host cannot tell". */
+        var confirmAnswer: Boolean? = null
+        var confirmCalls: Int = 0
+            private set
+
+        override suspend fun confirmConnected(): Boolean? {
+            confirmCalls += 1
+            return confirmAnswer
+        }
     }
 
     private class FakeCarBluetoothDeviceCatalog(
@@ -582,6 +592,59 @@ class DriveSessionControllerTest {
         assertNotNull(fixture.controller.state.value.recorder.session)
 
         fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aLinkConfirmedAtTheEndOfTheGraceKeepsTheDrive() = runTest {
+        // The 2-minute cutoff: one false DISCONNECTED scheduled the stop, and the re-read at the end of
+        // the grace is the last chance to notice that the car never left.
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+        fixture.gps.source.emit(location(fixture.clock, 0))
+        runCurrent()
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.DISCONNECTED, "GRANDEUR", "AA:BB", "a2dp"))
+        runCurrent()
+        assertNotNull(fixture.controller.state.value.pendingStopAtMillis)
+
+        fixture.carLink.confirmAnswer = true
+        fixture.clock.now += 120_000
+        advanceTimeBy(45_001L)
+        runCurrent()
+
+        assertEquals(1, fixture.carLink.confirmCalls)
+        assertNull(fixture.controller.state.value.pendingStopAtMillis)
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        assertNotNull(fixture.controller.state.value.message)
+
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aRecheckThatCannotTellStillEndsTheGraceStop() = runTest {
+        // A host with no answer (no adapter, no permission, a fake) must not keep a session alive for
+        // ever: the event that scheduled the stop is all there is, and the stop proceeds on it.
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+        fixture.gps.source.emit(location(fixture.clock, 0))
+        runCurrent()
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.DISCONNECTED, "GRANDEUR", "AA:BB", "classic"))
+        runCurrent()
+
+        fixture.carLink.confirmAnswer = null
+        fixture.clock.now += 120_000
+        advanceTimeBy(45_001L)
+        runCurrent()
+
+        assertEquals(1, fixture.carLink.confirmCalls)
+        assertNull(fixture.controller.state.value.recorder.session)
     }
 
     @Test

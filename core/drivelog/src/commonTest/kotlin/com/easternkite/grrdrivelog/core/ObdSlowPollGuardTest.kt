@@ -117,6 +117,41 @@ class ObdSlowPollGuardTest {
     }
 
     @Test
+    fun aResponsePendingIsRetriedAfterTheBackoff() {
+        val guard = ObdSlowPollGuard()
+        val gear = slowRequest(ObdPollSignal.GEAR)
+
+        // The TCM answers `7F 01 78`: "request received, answer still coming", not "I do not do this".
+        val pending = ObdSlowPollOutcome.of("01A4", "7E1 03 7F 01 78", answered = false)
+        assertEquals(ObdSlowPollOutcome.NO_DATA, pending, "0x78 must not freeze the query for the drive")
+
+        guard.observe(gear, pending, atMillis = 0L)
+
+        assertFalse(guard.isRejected(ObdPollSignal.GEAR))
+        assertFalse(guard.isDue(ObdPollSignal.GEAR, 3_000L), "one slow tick is waited out")
+        assertTrue(guard.isDue(ObdPollSignal.GEAR, 6_000L), "and the next round asks again")
+        assertTrue(ObdPollSignal.GEAR in guard.requests(6_000L).map { request -> request.signal })
+        assertEquals(ObdPollPlan.slow, guard.requests(60_000L), "a pending query never leaves the plan")
+
+        // Every other temporary code the same car can answer next round stays on the retry path too.
+        listOf("21", "22", "31", "33").forEach { code ->
+            assertEquals(
+                ObdSlowPollOutcome.NO_DATA,
+                ObdSlowPollOutcome.of("01A4", "7E1 03 7F 01 $code", answered = false),
+                "7F 01 $code must stay on the retry path",
+            )
+        }
+        // "This service / sub-function does not exist" is permanent for this connection.
+        listOf("11", "12").forEach { code ->
+            assertEquals(
+                ObdSlowPollOutcome.REJECTED,
+                ObdSlowPollOutcome.of("01A4", "7E1 03 7F 01 $code", answered = false),
+                "7F 01 $code is the controller saying the request is not implemented",
+            )
+        }
+    }
+
+    @Test
     fun theOutcomeSeparatesSilenceFromARejection() {
         assertEquals(ObdSlowPollOutcome.ANSWERED, ObdSlowPollOutcome.of("01A4", "41 A4 05", answered = true))
         assertEquals(ObdSlowPollOutcome.NO_DATA, ObdSlowPollOutcome.of("01A4", "NO DATA", answered = false))

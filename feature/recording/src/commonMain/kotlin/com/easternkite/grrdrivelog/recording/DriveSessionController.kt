@@ -322,6 +322,9 @@ public class DriveSessionController(
         obd?.let { source -> runCatching { source.disconnect() } }
         applyExhaustSound()
         ensureObdLink()
+        // A finished drive is the natural moment to prune: the directory has just changed, nothing is
+        // being written to it any more, and the pass costs one directory listing.
+        runCatching { store.enforceRetention(time.nowMillis()) }
         refreshSessions()
         if (finished != null) {
             mutableState.update {
