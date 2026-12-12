@@ -57,7 +57,14 @@ public class FileSessionMarkerStore(
         }
     }
 
-    private companion object {
-        const val MARKER_FILE_NAME: String = ".active-session.marker"
+    internal companion object {
+        /**
+         * Name of the marker file beside the logs.
+         *
+         * `FileDriveLogStore` protects the session this marker names from a retention pass, so the two
+         * have to agree on the name: a copy that drifted would leave the open session unprotected and
+         * the next pass would delete the drive being recorded. One definition, read by both.
+         */
+        internal const val MARKER_FILE_NAME: String = ".active-session.marker"
     }
 }

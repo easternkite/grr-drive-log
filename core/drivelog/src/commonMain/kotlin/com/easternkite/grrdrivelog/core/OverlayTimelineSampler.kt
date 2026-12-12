@@ -67,12 +67,28 @@ public class OverlayTimelineSampler(
     /** Length of the sampled window in milliseconds, or `0` when [isEmpty]. */
     public val durationMs: Long = if (isEmpty) 0L else endMs - startMs
 
-    /** Cumulative track distance (metres) for each sample of [slice], same indices. */
+    /**
+     * Cumulative track distance (metres) for each sample of [slice], same indices.
+     *
+     * Distance is measured between trusted fixes: a coarse (`apx`) point's own error would be added
+     * to every leg it takes part in, and the recorder wrote it to keep the route continuous, not to
+     * move it. A coarse sample therefore repeats the last trusted total, so the marker holds still
+     * where the car was last really seen instead of sliding to a network estimate a block away.
+     */
     public val cumulativeMeters: DoubleArray = DoubleArray(slice.size).also { cumulative ->
-        for (i in 1 until slice.size) {
-            val previous = slice[i - 1]
+        var lastTrusted = -1
+        for (i in slice.indices) {
             val current = slice[i]
-            cumulative[i] = cumulative[i - 1] + haversineMeters(previous.lat, previous.lon, current.lat, current.lon)
+            if (current.approx == true) {
+                cumulative[i] = if (lastTrusted >= 0) cumulative[lastTrusted] else 0.0
+                continue
+            }
+            if (lastTrusted >= 0) {
+                val previous = slice[lastTrusted]
+                cumulative[i] = cumulative[lastTrusted] +
+                    haversineMeters(previous.lat, previous.lon, current.lat, current.lon)
+            }
+            lastTrusted = i
         }
     }
 
@@ -391,14 +407,23 @@ public class OverlayTimelineSampler(
                     result[i] = positiveMod(reported, 360.0)
                     continue
                 }
-                val previous = samples.getOrNull(i - 1)
-                val next = samples.getOrNull(i + 1)
+                // A coarse fix says nothing about which way the car points: hold the last real
+                // heading, which is also what the node renderer does at an `apx` sample.
+                if (sample.approx == true) {
+                    result[i] = result.getOrNull(i - 1)
+                    continue
+                }
+                // Neither neighbour of a trusted fix may be a guess, or the bearing is measured to
+                // wherever the network put the car.
+                val previous = samples.getOrNull(i - 1)?.takeIf { it.approx != true }
+                val next = samples.getOrNull(i + 1)?.takeIf { it.approx != true }
                 result[i] = when {
                     previous != null &&
                         haversineMeters(previous.lat, previous.lon, sample.lat, sample.lon) > STATIONARY_METERS ->
                         initialBearingDegrees(previous.lat, previous.lon, sample.lat, sample.lon)
                             .takeIf { it.isFinite() }
-                    previous != null && result[i - 1] != null ->
+                    // A coarse (`apx`) neighbour or a standstill: hold the last real heading.
+                    result.getOrNull(i - 1) != null ->
                         result[i - 1]
                     next != null &&
                         haversineMeters(sample.lat, sample.lon, next.lat, next.lon) > STATIONARY_METERS ->

@@ -84,6 +84,17 @@ public class AndroidCarLinkSource(
     private var bleScanJob: Job? = null
     private var recheckJob: Job? = null
 
+    /**
+     * How many times [confirmConnected] has been asked, since the process started.
+     *
+     * The presence callback re-reads the profiles on every appearance, including one for a device that
+     * is not the selected car (that re-read is what stops a stale association from ending a live drive).
+     * The call happens inside `appScope`, out of reach of a test's spy, so this counter is the seam the
+     * callback's test reads: it is a count, not state, and nothing in the app reads it.
+     */
+    public var confirmConnectedCallCount: Int = 0
+        private set
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -174,12 +185,8 @@ public class AndroidCarLinkSource(
      * a car that is not there. A selection that only carries a name cannot be checked here and is let
      * through — the profile probe right after the callback decides what the link really is.
      */
-    public fun isSelectedCarAddress(deviceAddress: String?): Boolean {
-        val address = deviceAddress?.trim()?.takeIf { it.isNotEmpty() } ?: return true
-        val selected = selection().selectedCarBluetoothAddress?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return true
-        return selected.equals(address, ignoreCase = true)
-    }
+    public fun isSelectedCarAddress(deviceAddress: String?): Boolean =
+        CarLinkSelection.isSelectedCarAddress(deviceAddress, selection().selectedCarBluetoothAddress)
 
     /**
      * Feeds an observation from a manifest-declared receiver that runs even when no screen is open.
@@ -295,6 +302,7 @@ public class AndroidCarLinkSource(
      * controller read it as a disconnect.
      */
     override suspend fun confirmConnected(): Boolean? {
+        confirmConnectedCallCount += 1
         val currentSelection = selection()
         if (!currentSelection.hasCarBluetoothSelection()) return null
         if (adapter == null || !hasConnectPermission()) return null

@@ -24,11 +24,20 @@ private const val DEGREE_IN_RADIANS: Double = 0.017453292519943295
 /** Default inset of the route stroke inside the card, shared by the route and its backdrop. */
 public const val DEFAULT_ROUTE_INSET: Float = 0.06f
 
-/** A point of a route fitted into the unit square `[0, 1] x [0, 1]`, y pointing down like Compose's canvas. */
+/**
+ * A point of a route fitted into the unit square `[0, 1] x [0, 1]`, y pointing down like Compose's
+ * canvas.
+ *
+ * [approx] carries the fix's own `apx` flag: the point is drawn (the track keeps its vertex there),
+ * but it is not a measurement — the frame ignores it, the stroke breaks at it, no heading is derived
+ * from a leg that touches it, and the marker says its position is a guess. The node renderer learned
+ * the same five rules in v0.2.24 (`interpolate.js`, `scene.js`, `paint.js`); this is the card's copy.
+ */
 @Immutable
 public data class RoutePoint(
     public val x: Float,
     public val y: Float,
+    public val approx: Boolean = false,
 )
 
 /** A geographic box in degrees; [minLat] is the southern edge. */
@@ -124,17 +133,28 @@ public class RouteProjection internal constructor(
  * An empty list returns an empty list; a single point or a degenerate (zero-span) route returns one
  * centered point `(0.5f, 0.5f)`. Otherwise the longer axis fills `1 - 2 * inset` and the shorter
  * axis is centered.
+ *
+ * Every sample gets a point, coarse fixes included — dropping them would tear the line where the
+ * phone reported through a tunnel. The point carries [RoutePoint.approx] so the caller can break the
+ * stroke and mark the position as a guess.
  */
 public fun normalizeRoute(
     samples: List<DriveSample>,
     inset: Float = DEFAULT_ROUTE_INSET,
 ): List<RoutePoint> {
     if (samples.isEmpty()) return emptyList()
-    if (samples.size == 1) return listOf(RoutePoint(0.5f, 0.5f))
-    val projection = routeProjection(samples, inset) ?: return listOf(RoutePoint(0.5f, 0.5f))
-    if (projection.isDegenerate) return listOf(RoutePoint(0.5f, 0.5f))
-    return samples.map { sample -> projection.project(sample.lat, sample.lon) }
+    if (samples.size == 1) return listOf(centeredPoint(samples.first()))
+    val projection = routeProjection(samples, inset) ?: return listOf(centeredPoint(samples.first()))
+    if (projection.isDegenerate) return listOf(centeredPoint(samples.first()))
+    return samples.map { sample ->
+        val point = projection.project(sample.lat, sample.lon)
+        if (sample.approx == true) RoutePoint(point.x, point.y, approx = true) else point
+    }
 }
+
+/** The single point a standstill or a zero-span route collapses to, keeping its confidence. */
+private fun centeredPoint(sample: DriveSample): RoutePoint =
+    if (sample.approx == true) RoutePoint(0.5f, 0.5f, approx = true) else RoutePoint(0.5f, 0.5f)
 
 /**
  * The projection [normalizeRoute] uses for [samples], exposed so the card's map backdrop can be
@@ -143,25 +163,29 @@ public fun normalizeRoute(
  * A zero-span route (parked, or a single fix) is given a ~200 m frame centred on it, and a route
  * wider than 180° of longitude is rejected — both would otherwise divide by zero or wrap.
  * Non-finite coordinates are ignored and the remaining samples decide the frame.
+ *
+ * Coarse fixes decide nothing: the frame is measured between trusted fixes, because a tunnel's
+ * network fix can sit a block off the road and would otherwise widen the card and shrink the track
+ * inside it. A route whose every fix is coarse still needs a frame, so it falls back to all of them.
  */
 public fun routeProjection(
     samples: List<DriveSample>,
     inset: Float = DEFAULT_ROUTE_INSET,
 ): RouteProjection? {
+    val finite = samples.filter { sample -> sample.lat.isFinite() && sample.lon.isFinite() }
+    val trusted = finite.filter { sample -> sample.approx != true }
+    val frame = trusted.ifEmpty { finite }
+    if (frame.isEmpty()) return null
     var minLat = Double.POSITIVE_INFINITY
     var maxLat = Double.NEGATIVE_INFINITY
     var minLon = Double.POSITIVE_INFINITY
     var maxLon = Double.NEGATIVE_INFINITY
-    var usable = 0
-    for (sample in samples) {
-        if (!sample.lat.isFinite() || !sample.lon.isFinite()) continue
+    for (sample in frame) {
         if (sample.lat < minLat) minLat = sample.lat
         if (sample.lat > maxLat) maxLat = sample.lat
         if (sample.lon < minLon) minLon = sample.lon
         if (sample.lon > maxLon) maxLon = sample.lon
-        usable += 1
     }
-    if (usable == 0) return null
     if (maxLon - minLon > 180.0) return null
 
     var latSpan = maxLat - minLat
@@ -206,8 +230,10 @@ public fun routeProjection(
  * clockwise from north — the rotation a north-up card applies to its position marker.
  *
  * The heading is the initial bearing of the segment the marker sits on, so a track that turns at a
- * sample turns the marker there too. Returns `null` when the route has no segment with two distinct
- * fixes (a single point, a parked log, or coordinates that repeat).
+ * sample turns the marker there too. A leg that touches a coarse fix is not a direction — the fix
+ * says nothing about which way the car points — so the search walks outwards to the nearest leg with
+ * two trusted fixes, exactly as the node renderer holds the last real heading. Returns `null` when
+ * there is no such leg (a single point, a parked log, or a route that is coarse end to end).
  */
 public fun routeHeadingDegrees(samples: List<DriveSample>, progress: Float): Float? {
     if (samples.size < 2) return null
@@ -218,14 +244,70 @@ public fun routeHeadingDegrees(samples: List<DriveSample>, progress: Float): Flo
     for (offset in 0 until samples.size - 1) {
         val ahead = index + offset
         if (ahead <= samples.lastIndex - 1) {
-            bearing(samples[ahead], samples[ahead + 1])?.let { return it }
+            trustedBearing(samples, ahead)?.let { return it }
         }
         val behind = index - offset
         if (behind in 0..samples.lastIndex - 1) {
-            bearing(samples[behind], samples[behind + 1])?.let { return it }
+            trustedBearing(samples, behind)?.let { return it }
         }
     }
     return null
+}
+
+/**
+ * The contiguous stretches of [points] that a stroke may draw, as inclusive index ranges.
+ *
+ * A coarse fix breaks the line: joining across it would draw a plausible-looking detour to wherever
+ * the network placed the car, which is the one thing the recorder kept the fix to avoid. Runs of one
+ * point are dropped — a lone vertex between two guesses is not a line. `endIndex` bounds the range so
+ * the travelled part of the track is cut from the same runs as the whole one; the node renderer's
+ * `routeRuns(approx, end)` is the same rule.
+ */
+public fun routeRuns(points: List<RoutePoint>, endIndex: Int = points.lastIndex): List<IntRange> {
+    if (points.isEmpty() || endIndex < 0) return emptyList()
+    val last = endIndex.coerceAtMost(points.lastIndex)
+    val runs = mutableListOf<IntRange>()
+    var start = -1
+    for (index in 0..last) {
+        if (points[index].approx) {
+            if (start >= 0) {
+                runs += start..(index - 1)
+                start = -1
+            }
+            continue
+        }
+        if (start < 0) start = index
+    }
+    if (start >= 0) runs += start..last
+    return runs.filter { run -> run.last > run.first }
+}
+
+/**
+ * Keeps [point] inside the card, [marginX] of the width and [marginY] of the height clear at each edge.
+ *
+ * The frame is fitted to trusted fixes only, so a coarse (`apx`) fix can sit a block outside it — which
+ * is the point of leaving it out, but it means the marker for that position would be drawn off the card
+ * and clipped away. The driver would see no car at all at the moment the position is least certain. The
+ * node renderer clamps the same marker into its card and keeps the doubt in the ring around it; this is
+ * the card's copy. A trusted point never needs this: the frame is fitted to those, so they cannot leave
+ * the card.
+ */
+public fun clampIntoCard(point: RoutePoint, marginX: Float = 0f, marginY: Float = 0f): RoutePoint {
+    if (!point.x.isFinite() || !point.y.isFinite()) return point
+    val mx = marginX.coerceIn(0f, 0.5f)
+    val my = marginY.coerceIn(0f, 0.5f)
+    return point.copy(
+        x = point.x.coerceIn(mx, 1f - mx),
+        y = point.y.coerceIn(my, 1f - my),
+    )
+}
+
+/** The bearing of the segment starting at [index], or `null` when it touches a coarse fix. */
+private fun trustedBearing(samples: List<DriveSample>, index: Int): Float? {
+    val from = samples.getOrNull(index) ?: return null
+    val to = samples.getOrNull(index + 1) ?: return null
+    if (from.approx == true || to.approx == true) return null
+    return bearing(from, to)
 }
 
 /** Initial great-circle bearing from [from] to [to] in degrees clockwise from north, or `null`. */

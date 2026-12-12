@@ -148,7 +148,13 @@ public class FileDriveLogStore(
     }
 
     private companion object {
-        /** The live-session marker `FileSessionMarkerStore` keeps beside the logs. */
-        const val MARKER_FILE_NAME: String = ".active-session.marker"
+        /**
+         * The live-session marker `FileSessionMarkerStore` keeps beside the logs.
+         *
+         * Read from its one definition rather than repeated: this file is the only reader that decides
+         * whether a session is protected from a pass, and a name that drifted from the writer's would
+         * quietly protect nothing.
+         */
+        const val MARKER_FILE_NAME: String = FileSessionMarkerStore.MARKER_FILE_NAME
     }
 }

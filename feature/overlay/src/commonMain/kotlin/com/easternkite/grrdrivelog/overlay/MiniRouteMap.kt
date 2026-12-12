@@ -210,10 +210,13 @@ private fun DrawScope.drawFollowRouteMap(
         val center = Offset(size.width / 2f, size.height / 2f)
         // The path starts at the car itself (the fix can sit between two samples) and then follows
         // every sample still ahead, so the cyan line leaves the car instead of a stale fix point.
+        // A coarse (`apx`) fix is left out: it would drag the road to wherever the network placed
+        // the car, and the chase camera is read at a scale where that is a wrong turn.
         val points = ArrayList<Offset>(ahead.size)
         points += center
         for (index in 1 until ahead.size) {
             val sample = ahead[index]
+            if (sample.approx == true) continue
             val point = projectIntoBox(view, sample.lat, sample.lon)
             points += Offset(point.x * size.width, point.y * size.height)
         }
@@ -239,6 +242,10 @@ private fun DrawScope.drawFollowRouteMap(
         }
 
         // The fix is the centre of the camera by construction.
+        if (samples.getOrNull(fix.index)?.approx == true) {
+            // The centre is a network estimate: say so rather than drawing a confident car.
+            drawConfidenceRing(center = center, routeStroke = routeStroke, colors = colors)
+        }
         if (marker != null) {
             drawPoiMarker(
                 marker = marker,
@@ -253,6 +260,36 @@ private fun DrawScope.drawFollowRouteMap(
             drawCircle(color = colors.text, radius = routeStroke * 0.85f, center = center)
         }
     }
+}
+
+/**
+ * A path through [points] from [from] to [to], both inclusive. Separate pieces rather than one path
+ * keep a coarse fix's gap visible instead of silently joining across it.
+ */
+private fun polyline(points: List<Offset>, from: Int, to: Int): Path = Path().apply {
+    moveTo(points[from].x, points[from].y)
+    for (index in (from + 1)..to) {
+        lineTo(points[index].x, points[index].y)
+    }
+}
+
+/**
+ * The "this position is a guess" halo: a thin ring around the marker while the fix is coarse.
+ *
+ * The node renderer labels the same condition with `GPS ~` on the card; a ring says it without
+ * adding text that would be unreadable at the pod cards' size.
+ */
+private fun DrawScope.drawConfidenceRing(
+    center: Offset,
+    routeStroke: Float,
+    colors: OverlayHudColors,
+) {
+    drawCircle(
+        color = colors.textDim.copy(alpha = 0.55f),
+        radius = routeStroke * 3.6f,
+        center = center,
+        style = Stroke(width = (routeStroke * 0.5f).coerceAtLeast(1f)),
+    )
 }
 
 private fun DrawScope.drawMiniRouteMap(
@@ -282,26 +319,29 @@ private fun DrawScope.drawMiniRouteMap(
         val pixelPoints = points.map { Offset(it.x * size.width, it.y * size.height) }
         val routeStroke = (size.minDimension * 0.018f).coerceAtLeast(2f)
 
-        if (pixelPoints.size > 1) {
-            val fullPath = Path().apply {
-                pixelPoints.forEachIndexed { index, point ->
-                    if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
-                }
-            }
+        // The track keeps every vertex but breaks at a coarse fix: joining across one would draw a
+        // plausible detour to wherever the network put the car, which is the one thing the recorder
+        // kept the fix to avoid. `routeRuns` is the node renderer's rule, point for point.
+        for (run in routeRuns(points)) {
             drawPath(
-                path = fullPath,
+                path = polyline(pixelPoints, run.first, run.last),
                 color = colors.routeDim,
                 style = Stroke(width = routeStroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
 
         val clampedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        var positionIsCoarse = points[0].approx
         val currentOffset = if (pixelPoints.size == 1) {
             pixelPoints[0]
         } else {
             val exactIndex = clampedProgress * pixelPoints.lastIndex
             val wholeIndex = exactIndex.toInt().coerceIn(0, pixelPoints.lastIndex)
             val frac = (exactIndex - wholeIndex).coerceIn(0f, 1f)
+            // The marker is a guess while it sits on a coarse fix, or while it moves toward one.
+            val tipIsTowardCoarse = frac > 0f &&
+                wholeIndex < points.lastIndex && points[wholeIndex + 1].approx
+            positionIsCoarse = points[wholeIndex].approx || tipIsTowardCoarse
             val tip = if (wholeIndex < pixelPoints.lastIndex && frac > 0f) {
                 val a = pixelPoints[wholeIndex]
                 val b = pixelPoints[wholeIndex + 1]
@@ -311,25 +351,25 @@ private fun DrawScope.drawMiniRouteMap(
             }
 
             if (exactIndex > 0f) {
-                val travelledPath = Path().apply {
-                    moveTo(pixelPoints[0].x, pixelPoints[0].y)
-                    for (i in 1..wholeIndex) {
-                        lineTo(pixelPoints[i].x, pixelPoints[i].y)
+                for (run in routeRuns(points, wholeIndex)) {
+                    val travelledPath = polyline(pixelPoints, run.first, run.last)
+                    // The last run reaches the marker itself, which sits between two fixes — unless the
+                    // next fix is a guess: the road driven is certain only up to the last trusted fix,
+                    // so the highlight stops there instead of reaching into the estimate.
+                    if (run.last == wholeIndex && !tipIsTowardCoarse && tip != pixelPoints[wholeIndex]) {
+                        travelledPath.lineTo(tip.x, tip.y)
                     }
-                    if (tip != pixelPoints[wholeIndex]) {
-                        lineTo(tip.x, tip.y)
-                    }
+                    drawPath(
+                        path = travelledPath,
+                        color = colors.accent.copy(alpha = 0.28f),
+                        style = Stroke(width = routeStroke * 2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                    drawPath(
+                        path = travelledPath,
+                        color = colors.accent,
+                        style = Stroke(width = routeStroke * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
                 }
-                drawPath(
-                    path = travelledPath,
-                    color = colors.accent.copy(alpha = 0.28f),
-                    style = Stroke(width = routeStroke * 2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = travelledPath,
-                    color = colors.accent,
-                    style = Stroke(width = routeStroke * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
             }
             tip
         }
@@ -341,24 +381,47 @@ private fun DrawScope.drawMiniRouteMap(
             center = pixelPoints.first(),
         )
 
+        // A coarse fix can sit outside the frame the card was fitted to, so its marker is brought back
+        // onto the card; the ring below, not the edge, says the position is the doubtful part.
+        val markerOffset = if (positionIsCoarse) {
+            val markerHeight = size.minDimension * markerHeightFraction
+            val margin = (markerHeight * 0.55f).coerceAtLeast(routeStroke * 2.8f)
+            val clamped = clampIntoCard(
+                RoutePoint(
+                    x = (currentOffset.x / size.width).takeIf { it.isFinite() } ?: 0.5f,
+                    y = (currentOffset.y / size.height).takeIf { it.isFinite() } ?: 0.5f,
+                    approx = true,
+                ),
+                marginX = margin / size.width,
+                marginY = margin / size.height,
+            )
+            Offset(clamped.x * size.width, clamped.y * size.height)
+        } else {
+            currentOffset
+        }
+
+        if (positionIsCoarse) {
+            drawConfidenceRing(center = markerOffset, routeStroke = routeStroke, colors = colors)
+        }
+
         if (marker != null) {
-            drawPoiMarker(marker, currentOffset, headingDegrees, colors, markerHeightFraction)
+            drawPoiMarker(marker, markerOffset, headingDegrees, colors, markerHeightFraction)
         } else {
             // Fallback position dot: translucent accent halo ring + accent ring + bright core.
             drawCircle(
                 color = colors.accent.copy(alpha = 0.30f),
                 radius = routeStroke * 2.8f,
-                center = currentOffset,
+                center = markerOffset,
             )
             drawCircle(
                 color = colors.accent,
                 radius = routeStroke * 1.65f,
-                center = currentOffset,
+                center = markerOffset,
             )
             drawCircle(
                 color = colors.text,
                 radius = routeStroke * 0.85f,
-                center = currentOffset,
+                center = markerOffset,
             )
         }
     }
