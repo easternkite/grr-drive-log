@@ -58,7 +58,10 @@ contract between the app and the overlay rather than an internal detail of the U
   the shareable `uds-probe-YYYYMMDDTHHMMSS.json` payload.
 - `HyundaiUdsTelemetry` decodes the verified Grandeur IG live UDS and pedal responses (`7D4`/`7DC`
   `220101` steering angle, `7A0`/`7A8` `22B008` brake switch bit `0x10`, `7E0`/`7E8` `014A`
-  accelerator pedal raw/normalized %) on top of `UdsProbeProtocol.payloadBytes(...)`.
+  accelerator pedal raw/normalized %, and `7E1`/`7E9` `2201A0` selector and gear -> `GearSelector`)
+  on top of `UdsProbeProtocol.payloadBytes(...)`. The selector rules are the five in-car patterns:
+  `[24]=00`+`[26]=F0` is `P`, `[24]=00`+`[26]=F1` is `N`, `[24]=0E` is `R`, and `[24]=01..08` is
+  `D{n}` or, with bit `0x01` of `[27]`, `M{n}`; anything else decodes to `null` instead of a guess.
 - `UdsDiffProbePlan` is the short two-pass walk (30 queries over `7DF`, `7D1`, `7D4`, `7A0`, `730`,
   `7E0`, `7E1`) that the in-car comparison scan runs twice; `UdsProbeProtocol.positiveResponsePayload(...)` reads
   one answer's value bytes (identifier bytes included, consecutive ISO-TP frames joined) and
@@ -69,7 +72,8 @@ contract between the app and the overlay rather than an internal detail of the U
   `uds-diff-YYYYMMDDTHHMMSS.json`.
 - `OverlayTimelineSampler` interpolates 1 Hz logs into smooth overlay frames, preferring ECU
   `obdSpeedKph` over GPS `speedKph` across interpolation, boundaries, and tunnel hold frames; the
-  discrete transmission gear rides along unchanged instead of being averaged. When the log carries
+  discrete transmission gear (`gear`) and selector label (`gsel`) ride along unchanged instead of
+  being averaged. When the log carries
   the high-rate `motion` timeline, its entry at the frame time supplies the HUD channels (speed, RPM,
   steering, brake, pedal, g) instead of the interpolated ones, and a span with `obdHold` on either
   end is held rather than ramped. An entry older than `MOTION_STALE_AFTER_MILLIS` (2 s) no longer

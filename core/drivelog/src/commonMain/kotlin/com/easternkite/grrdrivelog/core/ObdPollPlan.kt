@@ -26,6 +26,13 @@ public enum class ObdPollSignal {
     /** Transmission actual gear (`01A4`), slow tick. */
     GEAR,
 
+    /**
+     * Transmission selector position and gear from the TCM block (`7E1` `2201A0`), slow tick. The
+     * `01A4` PID above is refused by the reference car, so this is the query that fills the gear chip
+     * with `P`, `R`, `N`, `D1`–`D8` and `M1`–`M8`.
+     */
+    GEAR_SELECTOR,
+
     /** Calculated engine load (`0104`), slow tick: a gauge value, not a driver input. */
     ENGINE_LOAD,
 
@@ -78,6 +85,12 @@ public class ObdPollStep(
  * `7DF` broadcast. These are the values that used to interrupt the fast signals: a missing `012F`,
  * `0104` or `01A4` answer costs the full serial timeout, and paying that once every three seconds is
  * what keeps the driver-facing round short.
+ *
+ * The transmission selector block (`7E1` `2201A0`) closes the slow tick because it is the only
+ * physical-header query there: it rides one `ATSH`/`ATCRA` pair behind the broadcast group instead of
+ * splitting the four `7DF` queries into two groups of their own. Its answer is the transmission
+ * controller's whole 47-byte block, so [ObdSlowPollGuard] backs it off like any other slow query when
+ * the controller stays silent.
  */
 public object ObdPollPlan {
     /** Header every controller on the car answers a broadcast request from. */
@@ -166,6 +179,12 @@ public object ObdPollPlan {
             pid = ObdPid.THROTTLE,
             responses = 1,
         ),
+        ObdPollRequest(
+            header = HyundaiUdsTelemetry.SELECTOR_HEADER,
+            responder = HyundaiUdsTelemetry.SELECTOR_RESPONDER,
+            command = HyundaiUdsTelemetry.SELECTOR_COMMAND,
+            signal = ObdPollSignal.GEAR_SELECTOR,
+        ),
     )
 
     /**
@@ -220,6 +239,9 @@ public object ObdPollPlan {
 
         ObdPollSignal.ACCEL_PEDAL -> HyundaiUdsTelemetry.acceleratorPercent(response)
             ?.let { percent -> ObdTelemetry(accelPedalPercent = percent) }
+
+        ObdPollSignal.GEAR_SELECTOR -> HyundaiUdsTelemetry.gearSelector(response)
+            ?.let { selector -> ObdTelemetry(gearSelector = selector) }
 
         ObdPollSignal.RPM,
         ObdPollSignal.SPEED,

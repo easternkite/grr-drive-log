@@ -32,6 +32,11 @@ class ObdAdaptivePlanReplayTest {
         val polled = LinkedHashMap<ObdPollSignal, Int>()
         val answered = LinkedHashMap<ObdPollSignal, Int>()
         val roundCosts = ArrayList<Int>()
+        /** The fast rounds alone: the budget below is what keeps the HUD round short. */
+        val fastRoundCosts = ArrayList<Int>()
+
+        /** The housekeeping rounds alone, which carry one header group more than a fast round. */
+        val slowRoundCosts = ArrayList<Int>()
         private var elapsed = 0L
 
         fun run(seconds: Int): Long {
@@ -42,7 +47,9 @@ class ObdAdaptivePlanReplayTest {
                 val slow = slowTickEveryMillis != Long.MAX_VALUE && now - lastSlow >= slowTickEveryMillis
                 if (slow) lastSlow = now
                 val requests = if (slow) ObdPollPlan.slow else planner?.round(now, header, responder) ?: ObdPollPlan.fast
-                roundCosts += ObdPollPlan.roundCommandCost(requests, header, responder)
+                val cost = ObdPollPlan.roundCommandCost(requests, header, responder)
+                roundCosts += cost
+                if (slow) slowRoundCosts += cost else fastRoundCosts += cost
                 var time = now
                 var cursorHeader = header
                 var cursorResponder = responder
@@ -120,9 +127,21 @@ class ObdAdaptivePlanReplayTest {
         report("with-slow-tick", replay)
 
         assertTrue(
-            replay.roundCosts.all { it <= ObdAdaptivePlanner.DEFAULT_COMMAND_BUDGET },
-            "a round exceeded the budget: ${replay.roundCosts.max()} — ${replay.report()}",
+            replay.fastRoundCosts.all { it <= ObdAdaptivePlanner.DEFAULT_COMMAND_BUDGET },
+            "a fast round exceeded the budget: ${replay.fastRoundCosts.max()} — ${replay.report()}",
         )
+        // The slow tick now closes with the transmission block (`7E1` `2201A0`), which is a second
+        // header group: one `ATSH`+`ATCRA` pair behind the four broadcast queries. That is the only
+        // round allowed past the fast budget, and it runs once every three seconds.
+        assertTrue(
+            replay.slowRoundCosts.all { it <= SLOW_TICK_MAX_COMMANDS },
+            "a slow round exceeded $SLOW_TICK_MAX_COMMANDS commands: ${replay.slowRoundCosts.max()} — ${replay.report()}",
+        )
+    }
+
+    private companion object {
+        /** Five housekeeping queries plus one `ATSH`/`ATCRA` pair for the transmission group. */
+        const val SLOW_TICK_MAX_COMMANDS: Int = 10
     }
 
     @Test

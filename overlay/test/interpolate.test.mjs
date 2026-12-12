@@ -166,3 +166,19 @@ test('a heading is never derived from a leg that touches a coarse fix', () => {
   // The trusted fix after the coarse one is measured against the last trusted point, not the coarse one.
   assert.ok(Math.abs(track.bearings[3]) < 1e-6, `bearing ${track.bearings[3]}`);
 });
+
+test('holds the selector label across a span and borrows the next one', () => {
+  const geared = [
+    { t: 0, lat: 37.5, lon: 127.0, kph: 40, brg: 0, gsel: 'D3' },
+    { t: 1000, lat: 37.501, lon: 127.0, kph: 50, brg: 0, gsel: 'M2', gman: true },
+    { t: 2000, lat: 37.502, lon: 127.0, kph: 60, brg: 0 },
+  ];
+  const track = createTrack(makeLog(geared));
+  assert.equal(sampleAt(track, 0).gearSelector, 'D3');
+  assert.equal(sampleAt(track, 999).gearSelector, 'D3');
+  assert.equal(sampleAt(track, 1500).gearSelector, 'M2');
+  assert.equal(sampleAt(track, 2500).gearSelector, null);
+
+  const plain = createTrack(makeLog(straight));
+  assert.equal(sampleAt(plain, 500).gearSelector, null);
+});

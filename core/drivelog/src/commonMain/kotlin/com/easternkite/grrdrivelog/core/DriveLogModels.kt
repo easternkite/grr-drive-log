@@ -203,6 +203,24 @@ public data class DriveSample(
      * forward gears. The PID cannot tell park from neutral, so the HUD shows `0` as `N`.
      */
     @SerialName("gear") public val gear: Int? = null,
+    /**
+     * Selector position from the transmission block (`7E1` `2201A0`): `P`, `R`, `N`, `D1`–`D8` or
+     * `M1`–`M8`.
+     *
+     * The `01A4` byte in [gear] cannot tell park from neutral, and on the reference car that PID is not
+     * answered at all; this field is the reading the cluster itself would show, so the HUD chip and a
+     * reader that wants the lever position use it. Additive within schema v1: absent in a log recorded
+     * before it existed, without an adapter, or on a car whose transmission controller does not answer
+     * the block, so older logs still load and a log from earlier versions stays byte-identical.
+     */
+    @SerialName("gsel") public val gearSelector: String? = null,
+    /**
+     * True when [gearSelector] came from the manual gate (`M1`–`M8`), absent otherwise.
+     *
+     * The label already carries the `M`, so this key exists for readers that only want to know whether
+     * the driver shifted by hand without parsing the string. Additive within schema v1 like [gearSelector].
+     */
+    @SerialName("gman") public val gearManual: Boolean? = null,
     /** Lateral (cornering) load transfer in g, positive in a right-hand turn. */
     @SerialName("glat") public val lateralG: Double? = null,
     /** Longitudinal load transfer in g, positive while accelerating and negative while braking. */

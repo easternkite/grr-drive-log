@@ -5,6 +5,8 @@
  * than drawing a broken HUD. Invariants mirror `DriveLogCodec.validate` in `core/driveloop`.
  */
 
+import { normalizeGearSelector } from './format.js';
+
 export const SCHEMA_VERSION = 1;
 
 export class DriveLogError extends Error {
@@ -21,6 +23,7 @@ const MIN_STEERING_DEG = -720;
 const MAX_STEERING_DEG = 720;
 const MAX_PERCENT = 100;
 const MAX_GEAR = 10;
+const MAX_SELECTOR_GEAR = 8;
 const MAX_RPM = 20000;
 const MAX_OBD_SPEED_KPH = 500;
 const MAX_G = 2;
@@ -138,6 +141,26 @@ export function validateDriveLog(data) {
           `sample ${index} has gear ${sample.gear} outside 0..${MAX_GEAR}`,
         );
       }
+    }
+    if (sample.gsel != null) {
+      const selector = normalizeGearSelector(sample.gsel);
+      if (selector === null) {
+        throw new DriveLogError(
+          'INVALID_TELEMETRY',
+          `sample ${index} has selector ${sample.gsel}, which is not P, R, N, D1..D${MAX_SELECTOR_GEAR} or M1..M${MAX_SELECTOR_GEAR}`,
+        );
+      }
+      if (sample.gman != null && typeof sample.gman !== 'boolean') {
+        throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} has a non-boolean gman`);
+      }
+      if (sample.gman != null && sample.gman !== selector.startsWith('M')) {
+        throw new DriveLogError(
+          'INVALID_TELEMETRY',
+          `sample ${index} has selector ${sample.gsel} with manual=${sample.gman}`,
+        );
+      }
+    } else if (sample.gman != null) {
+      throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} carries gman without gsel`);
     }
     if (sample.ohd != null && typeof sample.ohd !== 'boolean') {
       throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} has a non-boolean ohd`);

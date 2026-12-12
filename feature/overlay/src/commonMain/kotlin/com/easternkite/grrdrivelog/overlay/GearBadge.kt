@@ -14,18 +14,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 
 /**
- * Transmission gear chip for the speed arc: `N` for the neutral/park byte and `1`–`10` for a forward
- * gear, drawn in `accent` on the card `surface` so it reads over bright and dark footage alike.
+ * Transmission gear chip for the speed arc: the selector label the car reported (`P`, `R`, `N`, `D3`,
+ * `M2`) when the log has one, otherwise the `01A4` byte as `N` or `1`–`10`, drawn in `accent` on the
+ * card `surface` so it reads over bright and dark footage alike.
  *
- * The chip is only composed when a gear reading exists (`gear != null`), so a log recorded without an
- * OBD-II adapter renders exactly as before. [formatGear] supplies the text, so an out-of-range value
- * that slipped past validation still shows an en dash instead of a number.
+ * The chip is only composed when a reading exists (`selector` or `gear` is not null), so a log
+ * recorded without an OBD-II adapter renders exactly as before. [formatGearSelector] supplies the
+ * text, so a value that slipped past validation still shows an en dash instead of a wrong gear.
  */
 @Composable
 public fun GearBadge(
     gear: Int?,
     modifier: Modifier = Modifier,
     readoutStyle: TextStyle? = null,
+    selector: String? = null,
 ) {
     val theme = LocalOverlayHudTheme.current
     val colors = theme.colors
@@ -42,7 +44,7 @@ public fun GearBadge(
             .padding(horizontal = spacing.md, vertical = spacing.xxs),
     ) {
         BasicText(
-            text = formatGear(gear),
+            text = formatGearSelector(selector, gear),
             style = style.copy(color = colors.accent),
             maxLines = 1,
         )
@@ -63,6 +65,9 @@ private fun GearBadgePreview() {
                 GearBadge(gear = 0)
                 GearBadge(gear = 3)
                 GearBadge(gear = 10)
+                GearBadge(gear = null, selector = "P")
+                GearBadge(gear = null, selector = "D3")
+                GearBadge(gear = null, selector = "M2")
                 GearBadge(gear = null, readoutStyle = LocalOverlayHudTheme.current.typography.podsReadout)
             }
         }

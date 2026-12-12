@@ -209,6 +209,7 @@ export function sampleAt(track, timeMs, options = {}) {
       headingDeg: 0,
       distanceMeters: 0,
       gear: null,
+      gearSelector: null,
       rpm: null,
       steeringDeg: null,
       brakePercent: null,
@@ -239,6 +240,7 @@ export function sampleAt(track, timeMs, options = {}) {
         headingDeg: bearings[index],
         distanceMeters: cumulative[index],
         gear: current.gear ?? null,
+        gearSelector: current.gsel ?? null,
         rpm: current.rpm ?? null,
         steeringDeg: current.str ?? null,
         brakePercent: current.brk ?? null,
@@ -284,6 +286,7 @@ export function sampleAt(track, timeMs, options = {}) {
       distanceMeters: cumulative[index] + (cumulative[index + 1] - cumulative[index]) * ratio,
       // A gear is a discrete state: hold the current sample's gear across the span.
       gear: current.gear ?? next.gear ?? null,
+      gearSelector: current.gsel ?? next.gsel ?? null,
       rpm: lerpNullable(current.rpm, next.rpm, ratio),
       steeringDeg: lerpNullable(current.str, next.str, ratio),
       brakePercent: lerpNullable(current.brk, next.brk, ratio),

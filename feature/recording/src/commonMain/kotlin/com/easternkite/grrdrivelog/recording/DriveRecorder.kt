@@ -250,7 +250,8 @@ public class DriveRecorder(
                         sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
                             sample.coolantTempC != null || sample.engineLoadPct != null ||
                             sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                            sample.accelPedalPercent != null || sample.gear != null
+                            sample.accelPedalPercent != null || sample.gear != null ||
+                            sample.gearSelector != null
                         )
                 }
                 PendingStop(meta = meta, log = provisional, hasObdTelemetry = hasObdTelemetry)
@@ -386,6 +387,8 @@ public class DriveRecorder(
                             ?: reading?.brakePressed?.let { pressed -> if (pressed) 100.0 else 0.0 },
                         accelPedalPercent = reading?.accelPedalPercent,
                         gear = reading?.gear,
+                        gearSelector = reading?.gearSelector?.label,
+                        gearManual = reading?.gearSelector?.manual?.takeIf { manual -> manual },
                     )
                     val decision = filter.decide(candidate, last)
                     when (decision) {

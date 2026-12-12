@@ -24,6 +24,8 @@ public data class SimulatorTelemetry(
     public val distanceMeters: Double,
     /** Simulated transmission gear: `0` below walking pace, then `1`–`6` by speed band. */
     public val gear: Int = 0,
+    /** The selector label the same gear would print on the cluster: `N` at rest, else `D1`–`D6`. */
+    public val gearSelector: String = "N",
 )
 
 /**
@@ -113,6 +115,7 @@ public object SimulatorDrive {
         val totalLoopDistance = cumulativeMeters.lastOrNull() ?: 0.0
         val distanceMeters = (completedLaps * totalLoopDistance + lapDistance).coerceAtLeast(0.0)
 
+        val gear = gearFor(speedKph)
         return SimulatorTelemetry(
             elapsedMillis = safeElapsed,
             rpm = rpm,
@@ -122,7 +125,8 @@ public object SimulatorDrive {
             steeringAngleDeg = steeringAngleDeg,
             progress = progress,
             distanceMeters = distanceMeters,
-            gear = gearFor(speedKph),
+            gear = gear,
+            gearSelector = if (gear == 0) "N" else "D$gear",
         )
     }
 
@@ -176,6 +180,7 @@ public object SimulatorDrive {
             brakePercent = telemetry.brakePercent,
             accelPedalPercent = telemetry.throttlePercent,
             gear = telemetry.gear,
+            gearSelector = telemetry.gearSelector,
             lateralG = lateralGFromSteering(telemetry.speedKph, telemetry.steeringAngleDeg),
             longitudinalG = longitudinalG(telemetry),
             coolantTempC = DEMO_COOLANT_TEMP_C,

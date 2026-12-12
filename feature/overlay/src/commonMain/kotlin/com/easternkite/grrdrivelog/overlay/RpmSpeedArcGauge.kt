@@ -38,8 +38,9 @@ private const val TICK_STEP_RPM: Double = 1000.0
  * The redline band (`[redlineRpm]..[maxRpm]`) is painted underneath the active `accent` RPM sweep
  * so it remains visible as a red zone even when idle. A `null` [speedKph] renders `"---"`, and a
  * `null` [rpm] leaves the sweep empty and prints `"– RPM"`. [maxSpeedKph] defines the gauge's
- * nominal speed ceiling for callers that also scale speed readouts. A `null` [gear] draws no chip,
- * which keeps a log recorded without an adapter rendering exactly as before.
+ * nominal speed ceiling for callers that also scale speed readouts. Neither [gear] nor [gearSelector]
+ * set draws no chip, which keeps a log recorded without an adapter rendering exactly as before; when
+ * both are present the selector label wins, because `D3` says more than `3`.
  */
 @Composable
 public fun RpmSpeedArcGauge(
@@ -47,6 +48,7 @@ public fun RpmSpeedArcGauge(
     rpm: Double?,
     modifier: Modifier = Modifier,
     gear: Int? = null,
+    gearSelector: String? = null,
     maxSpeedKph: Double = 200.0,
     maxRpm: Double = 8000.0,
     redlineRpm: Double = 6500.0,
@@ -76,8 +78,8 @@ public fun RpmSpeedArcGauge(
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (gear != null) {
-                GearBadge(gear = gear, readoutStyle = gearStyle)
+            if (gear != null || gearSelector != null) {
+                GearBadge(gear = gear, readoutStyle = gearStyle, selector = gearSelector)
                 Spacer(modifier = Modifier.height(spacing.xs))
             }
             BasicText(

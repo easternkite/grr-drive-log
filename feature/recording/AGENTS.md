@@ -54,14 +54,15 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   against `Elm327Gatt` (`0xFFF0` service, `0xFFF1` notify, `0xFFF2` write) and runs one tick of
   `core:drivelog`'s `ObdPollPlan` per `poll()`: the fast tick reads steering (`7D4` `220101`), brake
   (`7D1` `22C101`), pedal (`7E0` `014A`), RPM and speed, the slow tick every 3 s (via
-  `ObdPollScheduler`) reads coolant, fuel, gear, load and throttle on `7DF`, and both send `ATSH`
+  `ObdPollScheduler`) reads coolant, fuel, gear, load and throttle on `7DF` and then the transmission
+  selector block (`7E1` `2201A0` → `7E9`) as its last query, and both send `ATSH`
   only when the controller really changes. The controller owns scanning, the persisted selection
   (`selectedObdAdapterAddress` / `selectedObdAdapterName`), a single link-maintenance reconnect loop
   (5 s / 10 s / 15 s backoff while recording, foregrounded, or linked to the car, suppressed on
   explicit disconnect), the fast-tick period (`obdPollIntervalMillis`, 80 ms, measured from the start
   of the round so the round itself is part of the period), and `runUdsProbe()`, and the recorder
-  copies the newest reading (including steering, brake, pedal and the slow-tick gear) into each
-  sample through its `obdTelemetry` provider.
+  copies the newest reading (including steering, brake, pedal, the slow-tick gear and the selector
+  label `gsel`/`gman`) into each sample through its `obdTelemetry` provider.
 - The UDS probe is read-only and separate from recording: `runUdsProbe()` pauses the poll job, connects
   the selected adapter when needed, runs `probe()` under the source's operation mutex (so no poll
   command can slip between probe commands), stores the encoded report in

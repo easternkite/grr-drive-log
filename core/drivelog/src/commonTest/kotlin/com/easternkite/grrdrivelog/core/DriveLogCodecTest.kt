@@ -150,6 +150,59 @@ class DriveLogCodecTest {
     }
 
     @Test
+    fun theSelectorLabelRoundTripsUnderItsOwnKeys() {
+        val text = DriveLogCodec.encode(
+            log(DriveSample(0, 37.5, 127.0, gearSelector = "D3", gearManual = null)),
+        )
+        assertTrue(text.contains("\"gsel\":\"D3\""), "the selector label is written as a string: $text")
+        assertTrue(!text.contains("\"gman\""), "a non-manual gear writes no manual flag: $text")
+        assertEquals("D3", DriveLogCodec.decode(text).samples.single().gearSelector)
+        assertNull(DriveLogCodec.decode(text).samples.single().gearManual)
+
+        val manual = DriveLogCodec.encode(
+            log(DriveSample(0, 37.5, 127.0, gearSelector = "M2", gearManual = true)),
+        )
+        assertTrue(manual.contains("\"gman\":true"), "the manual gate is stamped: $manual")
+        assertEquals("M2", DriveLogCodec.decode(manual).samples.single().gearSelector)
+        assertEquals(true, DriveLogCodec.decode(manual).samples.single().gearManual)
+    }
+
+    @Test
+    fun aSampleWithoutSelectorKeepsTheOldShape() {
+        val text = DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0)))
+        assertTrue(!text.contains("\"gsel\""), "gsel must stay absent without a selector: $text")
+        assertTrue(!text.contains("\"gman\""), "gman must stay absent without a selector: $text")
+    }
+
+    @Test
+    fun rejectsASelectorTheCarCannotReport() {
+        listOf("X1", "D0", "D9", "M9", "d3").forEach { label ->
+            val error = assertFailsWith<DriveLogFormatException> {
+                DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gearSelector = label)))
+            }
+            assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, error.reason, label)
+        }
+    }
+
+    @Test
+    fun rejectsAManualFlagThatDisagreesWithTheLabel() {
+        val driveWithManual = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gearSelector = "D3", gearManual = true)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, driveWithManual.reason)
+
+        val manualWithoutFlag = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gearSelector = "M3", gearManual = false)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, manualWithoutFlag.reason)
+
+        val flagWithoutLabel = assertFailsWith<DriveLogFormatException> {
+            DriveLogCodec.encode(log(DriveSample(0, 37.5, 127.0, gearManual = true)))
+        }
+        assertEquals(DriveLogFormatException.Reason.INVALID_TELEMETRY, flagWithoutLabel.reason)
+    }
+
+    @Test
     fun oldLogsWithoutTelemetryStillDecode() {
         val text = DriveLogCodec.encode(log(sample(0)))
         val decoded = DriveLogCodec.decode(text).samples.single()

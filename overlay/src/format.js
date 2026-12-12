@@ -33,6 +33,32 @@ export function formatGear(gear) {
   return gear === 0 ? 'N' : String(gear);
 }
 
+/** Highest forward gear the transmission selector block (`7E1 2201A0`) reports. */
+export const MAX_SELECTOR_GEAR = 8;
+
+/**
+ * The selector label a log sample carries, or null when it is not one the car can report.
+ * @param {unknown} selector
+ * @returns {string|null}
+ */
+export function normalizeGearSelector(selector) {
+  if (typeof selector !== 'string') return null;
+  if (selector === 'P' || selector === 'R' || selector === 'N') return selector;
+  const range = selector.slice(0, 1);
+  if (range !== 'D' && range !== 'M') return null;
+  const gear = Number(selector.slice(1));
+  if (!Number.isInteger(gear) || gear < 1 || gear > MAX_SELECTOR_GEAR) return null;
+  return `${range}${gear}`;
+}
+
+/**
+ * Gear chip text: the selector label (`P`, `R`, `N`, `D3`, `M2`) when the sample has one, otherwise
+ * the `01A4` byte through [formatGear].
+ */
+export function formatGearSelector(selector, gear) {
+  return normalizeGearSelector(selector) ?? formatGear(gear);
+}
+
 export function formatStamp(startedAtMillis, timeZoneOffsetMinutes = 540) {
   const local = new Date(startedAtMillis + timeZoneOffsetMinutes * 60_000);
   const pad = (value) => String(value).padStart(2, '0');

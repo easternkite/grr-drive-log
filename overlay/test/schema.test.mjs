@@ -232,3 +232,34 @@ test('accepts the coarse-fix flag and rejects a non-boolean one', () => {
     (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
   );
 });
+
+test('accepts the additive selector keys and rejects an inconsistent one', () => {
+  const geared = log();
+  geared.samples[0].gsel = 'P';
+  geared.samples[1].gsel = 'M2';
+  geared.samples[1].gman = true;
+  const parsed = validateDriveLog(geared);
+  assert.equal(parsed.samples[1].gsel, 'M2');
+  assert.equal(parsed.samples[1].gman, true);
+
+  const unknownLabel = log();
+  unknownLabel.samples[0].gsel = 'D9';
+  assert.throws(
+    () => validateDriveLog(unknownLabel),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+
+  const wrongGate = log();
+  wrongGate.samples[0].gsel = 'D3';
+  wrongGate.samples[0].gman = true;
+  assert.throws(() => validateDriveLog(wrongGate), (error) => error.reason === 'INVALID_TELEMETRY');
+
+  const nonBoolean = log();
+  nonBoolean.samples[0].gsel = 'M3';
+  nonBoolean.samples[0].gman = 'yes';
+  assert.throws(() => validateDriveLog(nonBoolean), (error) => error.reason === 'INVALID_TELEMETRY');
+
+  const orphanFlag = log();
+  orphanFlag.samples[0].gman = true;
+  assert.throws(() => validateDriveLog(orphanFlag), (error) => error.reason === 'INVALID_TELEMETRY');
+});
