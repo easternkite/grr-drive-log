@@ -41,12 +41,13 @@ internal object DriveSessionAlarm {
      * Arms (or re-arms) the wake-up ten minutes from now; never throws.
      *
      * The exact-alarm call is only reached when the platform says it is allowed
-     * ([AlarmManager.canScheduleExactAlarms]), so lint's "needs SCHEDULE_EXACT_ALARM" is suppressed rather
+     * ([AlarmManager.canScheduleExactAlarms]), so lint's `MissingPermission` note for it is suppressed rather
      * than answered with a permission the app does not want: `USE_EXACT_ALARM` is for alarm-clock apps under
      * Play policy, and declaring `SCHEDULE_EXACT_ALARM` would put a settings toggle in front of the driver
-     * for a wake-up that has an inexact fallback.
+     * for a wake-up that has an inexact fallback. The suppression names `MissingPermission` because that is
+     * the id lint reports for this call (`ScheduleExactAlarm` is not raised on this version).
      */
-    @SuppressLint("ScheduleExactAlarm")
+    @SuppressLint("MissingPermission")
     fun schedule(context: Context) {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         val atMillis = System.currentTimeMillis() + INTERVAL_MILLIS
