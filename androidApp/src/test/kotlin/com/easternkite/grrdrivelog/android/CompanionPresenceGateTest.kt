@@ -158,7 +158,7 @@ class CompanionPresenceGateTest {
         selectCar(app, "AA:BB:CC:DD:EE:FF", name = "GRANDEUR")
         clearServiceStarts(app)
         app.onCompanionDeviceAppeared("AA:BB:CC:DD:EE:FF")
-        assertNotNull(nextServiceStart(app), "the car it was paired with must still start it")
+        assertNotNull("the car it was paired with must still start it", nextServiceStart(app))
 
         // The driver picks a new car in the same process: the gate reads the saved selection on every
         // callback, so the old association stops opening it.
