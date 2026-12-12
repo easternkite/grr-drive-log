@@ -246,6 +246,42 @@ public class DriveSessionController(
     private var udsDiffBaselineAtMillis: Long? = null
     private var started = false
 
+    /**
+     * True while a foreground host (the Android `DriveSessionService`) is standing and watching this
+     * controller.
+     *
+     * The service is the only thing that keeps the process alive with the screen off, so a session that
+     * starts without it is a ghost: it records for a few minutes and then the platform freezes the
+     * process — the 12/12 drive lost two hours past its 736 s exactly that way. The rule is therefore
+     * «no host, no session»: a start request waits for the host and is applied the moment the foreground
+     * notification is up, and a host that never comes drops the request instead of recording unseen.
+     *
+     * It starts `true` because a host that has no service at all (the host JVM tests, a preview) has
+     * nothing to wait for. The Android graph lowers it in `GrrAppModule` before anything can start, and
+     * the service raises it only after `startForeground` succeeded.
+     */
+    @Volatile
+    private var hostAvailable: Boolean = true
+
+    /** A start this controller accepted but could not apply yet, because no host was standing. */
+    private var pendingTrigger: PendingStart? = null
+
+    /** The session a dead process left open, waiting for the car link to come back. */
+    private var pendingResume: PendingResume? = null
+
+    /** A start held until a foreground host stands; the message and beep are fixed at request time. */
+    private data class PendingStart(
+        val trigger: TriggerInfo,
+        val message: String?,
+        val playSlate: Boolean,
+    )
+
+    /** A lost session worth continuing, with how much of the drive the death cost. */
+    private data class PendingResume(
+        val sessionId: String,
+        val lostMillis: Long,
+    )
+
     /** Loads settings and stored sessions, then subscribes to the car link and recorder. */
     public fun start() {
         if (started) return
@@ -321,17 +357,97 @@ public class DriveSessionController(
     /** Starts a session on the user's command, whatever the car link says. */
     public fun startManual(): Boolean {
         if (recorder.isRecording) return false
-        cancelPendingStop()
-        val started = recorder.start(TriggerInfo(TriggerKind.MANUAL))
-        if (started) {
-            ignitionPolicy.reset()
-            brakeAnchorDetector.reset()
-            startIgnitionMonitor()
-            restartObdLinkForRecording()
-            playStartSyncSlate()
+        // A drive the driver started by hand is the drive being recorded: a lost session from an earlier
+        // process is not continued behind it.
+        pendingResume = null
+        val start = PendingStart(trigger = TriggerInfo(TriggerKind.MANUAL), message = null, playSlate = true)
+        if (!hostAvailable) {
+            pendingTrigger = start
+            return true
         }
-        return started
+        return beginSession(start.trigger, start.message, start.playSlate)
     }
+
+    /**
+     * Told by the foreground host whether it is standing.
+     *
+     * `true` is sent once `startForeground` succeeded and is what releases a start request that arrived
+     * while the service was still coming up (a Bluetooth broadcast wakes the process, the trigger runs
+     * before the notification exists — with the old order that session had no host at all). `false` is
+     * sent when the foreground start was refused and again from `onDestroy`: the held request is dropped,
+     * because the driver has been told the automatic start failed and a drive that begins minutes later,
+     * with no notification and no known start, is worse than one that never begins.
+     */
+    public fun setRecordingHost(available: Boolean) {
+        hostAvailable = available
+        val pending = pendingTrigger
+        if (!available) {
+            pendingTrigger = null
+            return
+        }
+        if (pending == null || recorder.isRecording) return
+        pendingTrigger = null
+        beginSession(pending.trigger, pending.message, pending.playSlate)
+    }
+
+    /** True while a foreground host is standing; see [setRecordingHost]. */
+    public val recordingHost: Boolean get() = hostAvailable
+
+    /** True when a lost session is waiting to be continued; the wake-up receiver asks this. */
+    public val hasPendingResume: Boolean get() = pendingResume != null
+
+    /**
+     * Remembers the session a dead process left open, so the next car-link contact continues it.
+     *
+     * The recorder's marker and [SessionRecovery] already close that log where its heartbeat stops; this
+     * is the other half — a new segment that starts there, so the drive keeps being written down instead
+     * of waiting for the driver to open the app (the 12/12 drive lost 2 h 12 min of 2 h 24 min that way).
+     * It is only offered when the loss is real ([RESUME_MIN_LOST_MILLIS]: a live session or a restart a
+     * few seconds after a stop is not a lost drive) and only kept as a wish: the segment starts when the
+     * car link is connected again and the automatic-start setting allows it, exactly like any other
+     * automatic start.
+     */
+    public fun offerResume(recovered: RecoveredSession?, nowMillis: Long = time.nowMillis()) {
+        if (recovered == null || !recovered.kept) return
+        if (recorder.isRecording) return
+        val lost = (nowMillis - recovered.endedAtMillis).coerceAtLeast(0L)
+        if (lost < RESUME_MIN_LOST_MILLIS) return
+        pendingResume = PendingResume(sessionId = recovered.id, lostMillis = lost)
+    }
+
+    /**
+     * Starts the session [trigger] describes and arms everything that follows a start.
+     *
+     * [playSlate] is false for a resumed segment: the start beep is a video sync point, and a second
+     * beep in the middle of a drive would be a false one.
+     */
+    private fun beginSession(trigger: TriggerInfo, message: String?, playSlate: Boolean): Boolean {
+        cancelPendingStop()
+        if (!recorder.start(trigger)) return false
+        ignitionPolicy.reset()
+        brakeAnchorDetector.reset()
+        startIgnitionMonitor()
+        restartObdLinkForRecording()
+        if (playSlate) playStartSyncSlate()
+        if (message != null) mutableState.update { it.copy(message = message) }
+        return true
+    }
+
+    /** What the home screen says about a session [trigger] started. */
+    private fun startMessageFor(trigger: TriggerInfo, lostMillis: Long? = null): String? = when (trigger.kind) {
+        TriggerKind.MANUAL -> null
+        TriggerKind.CAR_BLUETOOTH -> if (mutableState.value.settings.carSelectionIsWirelessProxy()) {
+            WIRELESS_PROXY_START_MESSAGE
+        } else {
+            CAR_LINK_START_MESSAGE
+        }
+
+        TriggerKind.RESUME -> resumeMessage(lostMillis ?: 0L)
+    }
+
+    /** The notice for a continued drive: it says the recording broke and how much it did not capture. */
+    private fun resumeMessage(lostMillis: Long): String =
+        "기록이 끊겨 이어서 기록합니다 · 이전 구간 ${lostMillis.coerceAtLeast(0L) / 60_000L}분"
 
     /** Ends the active session now. */
     public suspend fun stopRecording(cause: StopCause = StopCause.MANUAL): FinishedSession? =
@@ -350,6 +466,9 @@ public class DriveSessionController(
 
     private suspend fun closeSession(overrideMessage: String?, cause: StopCause): FinishedSession? {
         cancelPendingStop()
+        // A drive that just ended is not continued: whatever earlier process was lost, this session is
+        // the record of the trip now.
+        pendingResume = null
         stopIgnitionMonitor()
         ignitionPolicy.reset()
         // The probe owns the adapter link while it runs, and stopping releases that link.
@@ -1095,20 +1214,31 @@ public class DriveSessionController(
         when (val decision = CarTriggerPolicy { mutableState.value.settings }
             .onCarLink(event, recorder.isRecording, time.nowMillis())) {
             is TriggerDecision.StartSession -> {
-                if (recorder.start(TriggerInfo(decision.trigger, decision.deviceName, decision.deviceAddress))) {
-                    ignitionPolicy.reset()
-                    brakeAnchorDetector.reset()
-                    startIgnitionMonitor()
-                    restartObdLinkForRecording()
-                    playStartSyncSlate()
-                    mutableState.update { state ->
-                        state.copy(
-                            message = if (state.settings.carSelectionIsWirelessProxy()) {
-                                WIRELESS_PROXY_START_MESSAGE
-                            } else {
-                                CAR_LINK_START_MESSAGE
-                            },
-                        )
+                // A lost drive is continued before a fresh one is started: the car coming back after a
+                // process death is the same drive, and the policy's own rule (auto-start on the car link)
+                // has already said this link may start a session at all.
+                val resume = pendingResume
+                if (resume != null) {
+                    pendingResume = null
+                    val trigger = TriggerInfo(
+                        kind = TriggerKind.RESUME,
+                        deviceName = decision.deviceName,
+                        deviceAddress = decision.deviceAddress,
+                        resumedFrom = resume.sessionId,
+                    )
+                    val message = startMessageFor(trigger, resume.lostMillis)
+                    if (hostAvailable) {
+                        beginSession(trigger, message, playSlate = false)
+                    } else {
+                        pendingTrigger = PendingStart(trigger, message, playSlate = false)
+                    }
+                } else {
+                    val trigger = TriggerInfo(decision.trigger, decision.deviceName, decision.deviceAddress)
+                    val message = startMessageFor(trigger)
+                    if (hostAvailable) {
+                        beginSession(trigger, message, playSlate = true)
+                    } else {
+                        pendingTrigger = PendingStart(trigger, message, playSlate = true)
                     }
                 }
             }
@@ -1515,6 +1645,16 @@ public class DriveSessionController(
 
         /** Shown when the final write did not reach the disk; the session marker is kept for recovery. */
         const val SAVE_FAILED_MESSAGE: String = "주행 로그 저장에 실패했습니다 · 이전 기록은 다음 실행에서 복구됩니다"
+
+        /**
+         * How much a session must have lost before a new segment continues it.
+         *
+         * A minute: less than that is a restart next to a stop (the app reopened after the service was
+         * destroyed), and continuing it would split one drive into two files for no reason. More than
+         * that is the freeze this release is about — the 12/12 drive stopped at 736 s and the next
+         * contact with the car was never.
+         */
+        const val RESUME_MIN_LOST_MILLIS: Long = 60_000L
 
         /** Status notice shown when the car link opened the session. */
         const val CAR_LINK_START_MESSAGE: String = "차량 블루투스 연결로 기록을 시작했습니다"

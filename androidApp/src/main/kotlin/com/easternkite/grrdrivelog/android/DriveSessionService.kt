@@ -55,6 +55,8 @@ class DriveSessionService : Service() {
     private var mediaTypeApplied = false
     /** Held for exactly the length of a session; see [acquireWakeLock]. */
     private var wakeLock: PowerManager.WakeLock? = null
+    /** True while the ten-minute wake-up is armed for the session in progress; see [DriveSessionAlarm]. */
+    private var wakeAlarmArmed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -78,10 +80,18 @@ class DriveSessionService : Service() {
             ACTION_START -> startedFromCarLink = false
         }
         if (!startForegroundSafely()) {
+            // No host means no start: a request the controller is holding must not be applied, or the
+            // session would record with no notification, no wake lock and no foreground slot — the ghost
+            // session the 12/12 drive froze in. Dropping it is also what tells the driver the automatic
+            // start failed, instead of leaving a log that stops twelve minutes later for no visible reason.
+            app.controller.setRecordingHost(false)
             postAutomaticRecordingBlockedNotice()
             stopSelf()
             return START_NOT_STICKY
         }
+        // The foreground notification is up, so this service is a host now: a start request that arrived
+        // while it was coming up is applied here, in the same order Android delivered it.
+        app.controller.setRecordingHost(true)
         if (intent == null) {
             // START_STICKY restart: the system killed this process and brought the service back. Any
             // session it was recording is gone, and its last checkpoint is still open on disk.
@@ -152,6 +162,13 @@ class DriveSessionService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        // The service is going away and with it the only thing that keeps the process foreground: a start
+        // request that arrives from here on has to wait for the next host instead of recording unattended.
+        if (::app.isInitialized) app.controller.setRecordingHost(false)
+        // Without a session there is nothing to wake up for; a leftover alarm would only bring the process
+        // back to do nothing.
+        DriveSessionAlarm.cancel(applicationContext)
+        wakeAlarmArmed = false
         // The system can destroy the service while a session is still open (reclaiming the process's
         // foreground slot, or the task being swiped away). The session is closed on the process scope
         // and uncancellable, because this service scope is cancelled on the next line. The result is
@@ -211,6 +228,13 @@ class DriveSessionService : Service() {
                 if (recording) {
                     wasRecording = true
                     acquireWakeLock()
+                    // One alarm per session, armed on the transition rather than on every state change: the
+                    // state moves with every fix (~1 Hz), and re-arming there would push the wake-up out
+                    // forever. [DriveSessionWakeReceiver] re-arms it when it fires.
+                    if (!wakeAlarmArmed) {
+                        DriveSessionAlarm.schedule(applicationContext)
+                        wakeAlarmArmed = true
+                    }
                     val session = state.recorder.session
                     val manager = getSystemService(NotificationManager::class.java)
                     runCatching {
@@ -231,6 +255,8 @@ class DriveSessionService : Service() {
                 } else if (wasRecording) {
                     postFinishedNotification(state.lastFinished)
                     wasRecording = false
+                    DriveSessionAlarm.cancel(applicationContext)
+                    wakeAlarmArmed = false
                     releaseWakeLock()
                     if (!exhaustPlaying) stopSelf()
                 } else if (exhaustPlaying) {

@@ -89,6 +89,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- The ten-minute wake-up that continues a drive the platform stopped. It is not exported: the
+             only sender is this app's own alarm, which is what START_STICKY could never provide — a stuck
+             or killed process is brought back by the platform only when the app asks for it beforehand. -->
+        <receiver
+            android:name=".DriveSessionWakeReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

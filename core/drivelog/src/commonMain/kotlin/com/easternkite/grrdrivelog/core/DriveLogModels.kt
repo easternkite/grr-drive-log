@@ -22,6 +22,17 @@ public enum class TriggerKind {
 
     @SerialName("car_bluetooth")
     CAR_BLUETOOTH,
+
+    /**
+     * A segment that continues the session a previous process left open.
+     *
+     * The process died mid-drive (the 12/12 log stopped at 736 s and lost the remaining two hours),
+     * and the next run closes that log at its last heartbeat and starts this one straight after it —
+     * `t = 0` of the new segment is where the old one ended, and [TriggerInfo.resumedFrom] names it.
+     * Additive within schema v1: a log recorded before this value existed simply never carries it.
+     */
+    @SerialName("resume")
+    RESUME,
 }
 
 /** The car the session was recorded in. The marker asset names the top-view image the renderer uses. */
@@ -37,6 +48,14 @@ public data class TriggerInfo(
     public val kind: TriggerKind,
     public val deviceName: String? = null,
     public val deviceAddress: String? = null,
+    /**
+     * The session this one continues, set only when [kind] is [TriggerKind.RESUME].
+     *
+     * The two files are joined by this id, not by time: the old log ends on its last heartbeat and
+     * this one starts a moment later, so a reader can splice them (and say how much of the drive the
+     * process death cost) without guessing from an unexplained hole in the track.
+     */
+    public val resumedFrom: String? = null,
 )
 
 /**
@@ -111,7 +130,19 @@ public data class SessionMeta(
     public val endedAtMillis: Long? = null,
     public val vehicle: VehicleProfile = VehicleProfile(),
     public val trigger: TriggerInfo = TriggerInfo(TriggerKind.MANUAL),
-    public val appVersion: String = "1.0.0",
+    /**
+     * The version of the app that wrote this log, as the platform reports it.
+     *
+     * The 12/12 log could not be tied to a build: the field existed with a default of `"1.0.0"` and the
+     * codec skips defaults, so the key was simply absent and the value the app never set could not be
+     * recovered. The default now says `"unknown"` — which is what a host that reports nothing really
+     * knows — and the recorder stamps the version the platform reports for the running build, so a
+     * shared log names its build.
+     *
+     * Additive within schema v1: an older log, and one written by a host that cannot report a version,
+     * decodes to `"unknown"`.
+     */
+    public val appVersion: String = "unknown",
     public val notes: String? = null,
     /**
      * The instant the start slate beep was handed to the platform, on the same wall clock as
@@ -333,14 +364,46 @@ public data class GpsDiag(
     /** Coarse (network/fused) fixes that were kept as an approximate anchor. */
     @SerialName("approx") public val approximateSamples: Int = 0,
 
-    /** Number of holes in the fix stream longer than [GPS_GAP_MIN_MILLIS]. */
+    /**
+     * Number of holes in the fix stream longer than [GPS_GAP_MIN_MILLIS].
+     *
+     * A hole is measured between two fixes the receiver delivered; one that happens inside a rest, where
+     * the receiver answers a few seconds apart, counts here even though no sample was written between
+     * them. [sampleGapCount] is the same question asked of the file a reader actually sees.
+     */
     @SerialName("gaps") public val gapCount: Int = 0,
 
-    /** Total length of those holes, in milliseconds. */
+    /**
+     * Total of those intervals, in milliseconds: the sum of the fix-to-fix distances, not the missing
+     * time — each counted interval contains one nominal fix period that was never silent.
+     */
     @SerialName("gapMillis") public val gapMillis: Long = 0,
 
     /** Times the GPS listener was torn down and re-registered after [GPS_STALL_MIN_MILLIS] of silence. */
     @SerialName("reacquire") public val noFixReacquireCount: Int = 0,
+
+    /**
+     * Fixes the location stream delivered at all, before any of them was judged.
+     *
+     * It is what makes [gapCount] readable: `fixes - samples - dropParked - dropAcc - dropJump` is the
+     * number of fixes that were skipped for arriving inside the recorder's minimum sample interval, and
+     * the sum has to close. The 12/12 log could not be reconciled that way — 73 fix-stream silences totaling
+     * 555.386 s against 213 written samples — because the number of fixes was never written down.
+     */
+    @SerialName("fixes") public val fixCount: Int = 0,
+
+    /**
+     * Holes in the **written** sample stream: consecutive samples further apart than [GPS_GAP_MIN_MILLIS].
+     *
+     * This is the number a reader of the file can compute for itself, and it is not the same object as
+     * [gapCount]: a car standing still writes no sample while its receiver keeps answering slowly, so a
+     * whole rest reads as one hole here and as dozens of silences there. Both numbers are recorded so the
+     * next investigation never has to subtract one from the other to explain a residual.
+     */
+    @SerialName("sampleGaps") public val sampleGapCount: Int = 0,
+
+    /** Total distance between those consecutive samples, in milliseconds (the same rule as [gapMillis]). */
+    @SerialName("sampleGapMillis") public val sampleGapMillis: Long = 0,
 
     /**
      * Times the process stopped running in the middle of the session (Android's App Freezer, or sleep).
@@ -359,7 +422,8 @@ public data class GpsDiag(
     public val isEmpty: Boolean
         get() = droppedLowAccuracy == 0 && droppedImplausibleJump == 0 && swallowedStationary == 0 &&
             approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0 &&
-            freezeGaps == 0 && freezeGapMillis == 0L
+            freezeGaps == 0 && freezeGapMillis == 0L && fixCount == 0 && sampleGapCount == 0 &&
+            sampleGapMillis == 0L
 }
 
 /** A gap between two incoming fixes shorter than this is ordinary 1 Hz jitter. */
@@ -385,6 +449,7 @@ public class DriveLogFormatException(
         INVALID_BEARING,
         INVALID_TELEMETRY,
         INVALID_DIAG,
+        INVALID_TRIGGER,
     }
 }
 

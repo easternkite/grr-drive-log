@@ -85,6 +85,11 @@ public class CarTriggerPolicy(
         hasObdTelemetry: Boolean = false,
         settings: RecorderSettings = settings(),
     ): DiscardReason? {
+        // A segment that continues a lost session is never dropped: the drive it belongs to was kept, and
+        // discarding the continuation would leave the two files disagreeing about where the car went. Its
+        // length rule would also be wrong — the segment starts mid-drive, so "too short" means a phone
+        // that died again, which is a fact to keep, not a false trigger to throw away.
+        if (trigger == TriggerKind.RESUME) return null
         if (trigger != TriggerKind.CAR_BLUETOOTH) return null
         val keepsStationary = hasObdTelemetry || settings.saveStationarySessions
         if (keepsStationary) {

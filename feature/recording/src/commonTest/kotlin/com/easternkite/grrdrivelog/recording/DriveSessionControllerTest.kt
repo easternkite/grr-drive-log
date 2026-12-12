@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
 import com.easternkite.grrdrivelog.core.DriveLogStore
+import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.TriggerKind
@@ -547,6 +548,98 @@ class DriveSessionControllerTest {
         val session = assertNotNull(fixture.controller.state.value.recorder.session)
         assertEquals(TriggerKind.CAR_BLUETOOTH, session.trigger.kind)
         assertEquals(CarLinkStatus.CONNECTED, fixture.controller.state.value.carLink.status)
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aCarLinkStartWaitsForTheForegroundHost() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        // The service has not raised its foreground notification yet, so the gate is closed: no session may
+        // exist without a host, because a session without one is the ghost the 12/12 drive froze in.
+        fixture.controller.setRecordingHost(false)
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+        assertNull(fixture.controller.state.value.recorder.session)
+
+        // The host stands: the held request is applied, with the trigger that asked for it.
+        fixture.controller.setRecordingHost(true)
+        runCurrent()
+        val session = assertNotNull(fixture.controller.state.value.recorder.session)
+        assertEquals(TriggerKind.CAR_BLUETOOTH, session.trigger.kind)
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aHeldStartIsDroppedWhenTheHostNeverStands() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.setRecordingHost(false)
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+        // The foreground start was refused, and a host that appears later must not replay the request.
+        fixture.controller.setRecordingHost(false)
+        fixture.controller.setRecordingHost(true)
+        runCurrent()
+        assertNull(fixture.controller.state.value.recorder.session)
+    }
+
+    @Test
+    fun aLostSessionIsContinuedWhenTheCarComesBack() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.offerResume(
+            RecoveredSession(
+                id = "session-0",
+                endedAtMillis = fixture.clock.now - 600_000L,
+                stats = DriveStats.EMPTY,
+                kept = true,
+                discardReason = null,
+            ),
+        )
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+
+        val session = assertNotNull(fixture.controller.state.value.recorder.session)
+        assertEquals(TriggerKind.RESUME, session.trigger.kind)
+        assertEquals("session-0", session.trigger.resumedFrom)
+
+        fixture.clock.now += 120_000
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aSessionLostSecondsAgoIsNotContinued() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.offerResume(
+            RecoveredSession(
+                id = "session-0",
+                endedAtMillis = fixture.clock.now - 5_000L,
+                stats = DriveStats.EMPTY,
+                kept = true,
+                discardReason = null,
+            ),
+        )
+
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+
+        // A stop five seconds ago is a restart beside a stop, not a lost drive: the link starts its own
+        // automatic session and the two files stay separate.
+        val session = assertNotNull(fixture.controller.state.value.recorder.session)
+        assertEquals(TriggerKind.CAR_BLUETOOTH, session.trigger.kind)
+        assertNull(session.trigger.resumedFrom)
 
         fixture.clock.now += 120_000
         fixture.controller.stopRecording()

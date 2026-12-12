@@ -165,6 +165,7 @@ public class GrrAppModule(private val application: GrrApplication) {
 
     @Single
     public fun driveRecorder(
+        app: GrrApplication,
         gps: GpsPlugin,
         store: DriveLogStore,
         scope: CoroutineScope,
@@ -179,11 +180,25 @@ public class GrrAppModule(private val application: GrrApplication) {
         time = time,
         settings = { settings.current },
         markers = markers,
+        appVersion = { appVersionName(app) },
         obdTelemetry = {
             val status = obd.status.value
             status.telemetry?.let { telemetry -> TimedObdTelemetry(telemetry, status.readingAtMillis) }
         },
     )
+
+    /**
+     * The version string the platform reports for this build, or `"unknown"`.
+     *
+     * Every session header carries it, so a shared log can be tied to a release without asking which APK
+     * the driver had installed — the 12/12 log could not be, and its `appVersion` key was missing because
+     * the app never set one.
+     */
+    private fun appVersionName(app: GrrApplication): String = runCatching {
+        @Suppress("DEPRECATION")
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        info.versionName
+    }.getOrNull().orEmpty().ifBlank { "unknown" }
 
     @Single
     public fun carLinkSource(
@@ -234,5 +249,11 @@ public class GrrAppModule(private val application: GrrApplication) {
         exhaustSynth = exhaustSynth,
         syncSlate = syncSlate,
         retentionGuard = retentionGuard,
-    )
+    ).also { controller ->
+        // The graph is built before any foreground service exists, so the host gate starts closed: the first
+        // start request (a car-link broadcast, the wake-up alarm, the start button) is held until
+        // DriveSessionService has its notification up. A host that never builds a service keeps the default
+        // (open) and is not affected.
+        controller.setRecordingHost(false)
+    }
 }

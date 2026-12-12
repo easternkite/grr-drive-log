@@ -47,6 +47,48 @@ class DriveLogCodecTest {
     }
 
     @Test
+    fun theSessionHeaderNamesTheAppThatWroteIt() {
+        // The key used to be absent from every file: the field's default was never written and the app
+        // never set it, so a shared log could not be tied to a build. The recorder stamps the version the
+        // platform reports; a log built without one says so.
+        val original = log(sample(0))
+        assertTrue(!DriveLogCodec.encode(original).contains("appVersion"), "no version, no key")
+
+        val versioned = original.copy(session = original.session.copy(appVersion = "0.2.25"))
+        val text = DriveLogCodec.encode(versioned)
+        assertTrue(text.contains("\"appVersion\":\"0.2.25\""), text)
+        assertEquals("0.2.25", DriveLogCodec.decode(text).session.appVersion)
+        assertEquals("unknown", DriveLogCodec.decode(DriveLogCodec.encode(original)).session.appVersion)
+    }
+
+    @Test
+    fun aResumedSegmentMustNameTheSessionItContinues() {
+        val original = log(sample(0))
+        val resumed = original.copy(
+            session = original.session.copy(
+                trigger = TriggerInfo(TriggerKind.RESUME, resumedFrom = "session-0"),
+            ),
+        )
+        val text = DriveLogCodec.encode(resumed)
+        assertTrue(text.contains("\"resumedFrom\":\"session-0\""), text)
+        assertEquals("session-0", DriveLogCodec.decode(text).session.trigger.resumedFrom)
+
+        val unnamed = original.copy(session = original.session.copy(trigger = TriggerInfo(TriggerKind.RESUME)))
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_TRIGGER,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(unnamed) }.reason,
+        )
+
+        val stray = original.copy(
+            session = original.session.copy(trigger = TriggerInfo(TriggerKind.CAR_BLUETOOTH, resumedFrom = "session-0")),
+        )
+        assertEquals(
+            DriveLogFormatException.Reason.INVALID_TRIGGER,
+            assertFailsWith<DriveLogFormatException> { DriveLogCodec.encode(stray) }.reason,
+        )
+    }
+
+    @Test
     fun rejectsUnsupportedSchema() {
         val text = DriveLogCodec.encode(log(sample(0))).replaceFirst("{", "{\"schemaVersion\":2,")
         val error = assertFailsWith<DriveLogFormatException> { DriveLogCodec.decode(text) }

@@ -93,6 +93,23 @@ public object DriveLogCodec {
                 )
             }
         }
+        // A segment that continues a lost session must name it, and only such a segment may: the id is
+        // how two files are joined after a process death, and a log that claims a predecessor it does
+        // not have is a file a reader would splice into the wrong drive.
+        val trigger = log.session.trigger
+        if (trigger.kind == TriggerKind.RESUME) {
+            if (trigger.resumedFrom.isNullOrBlank()) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_TRIGGER,
+                    message = "Session was resumed without the id it continues",
+                )
+            }
+        } else if (trigger.resumedFrom != null) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TRIGGER,
+                message = "Session of kind ${trigger.kind} names a resumed session ${trigger.resumedFrom}",
+            )
+        }
         log.diag?.let { validateDiag(it) }
         var previousOffset = Long.MIN_VALUE
         log.samples.forEachIndexed { index, sample ->
@@ -155,6 +172,8 @@ public object DriveLogCodec {
             "gaps" to gps.gapCount,
             "reacquire" to gps.noFixReacquireCount,
             "freezeGaps" to gps.freezeGaps,
+            "fixes" to gps.fixCount,
+            "sampleGaps" to gps.sampleGapCount,
         )
         counters.firstOrNull { (_, value) -> value < 0 }?.let { (name, value) ->
             throw DriveLogFormatException(
@@ -172,6 +191,20 @@ public object DriveLogCodec {
             throw DriveLogFormatException(
                 reason = DriveLogFormatException.Reason.INVALID_DIAG,
                 message = "diag freezeGapMillis is negative: ${gps.freezeGapMillis}",
+            )
+        }
+        if (gps.sampleGapMillis < 0L) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag sampleGapMillis is negative: ${gps.sampleGapMillis}",
+            )
+        }
+        // A running count cannot exceed the fixes that were delivered: a file that says otherwise was
+        // not written by the recorder, and every reconciliation built on these numbers would be wrong.
+        if (gps.fixCount > 0 && gps.gapCount > gps.fixCount) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag counts ${gps.gapCount} fix gaps in ${gps.fixCount} fixes",
             )
         }
     }

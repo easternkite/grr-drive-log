@@ -89,6 +89,10 @@ class GrrApplication : Application() {
             val recovered = runCatching { recovery.recover() }.getOrNull()
             if (recovered != null && recovered.kept) {
                 controller.postMessage("이전 주행 기록을 복구했습니다 · ${recovered.stats.sampleCount}개 지점")
+                // The other half of closing a lost log: if the process died mid-drive, this launch waits for
+                // the car link and starts a segment that continues that drive, instead of leaving the rest
+                // of the trip unrecorded until someone opens the app (12/12 lost 2 h 12 min of 2 h 24 min).
+                controller.offerResume(recovered)
             }
             // Then prune: a phone that records a commute every day would otherwise keep every track
             // forever. A pass reads file metadata only and never touches the session just recovered,

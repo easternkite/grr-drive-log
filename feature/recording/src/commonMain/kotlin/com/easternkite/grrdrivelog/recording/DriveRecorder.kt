@@ -105,6 +105,15 @@ public class DriveRecorder(
      * store; a host that injects nothing keeps the marker in memory, which is all a test needs.
      */
     private val markers: SessionMarkerStore = InMemorySessionMarkerStore(),
+    /**
+     * The installed app version, stamped into every session header.
+     *
+     * It is asked once per session instead of being a constant so a host reads the version the platform
+     * reports for the running build; a host that cannot tell gets [UNKNOWN_APP_VERSION], which is what
+     * the header defaults to. A log that cannot name its build cost the 12/12 investigation a day: the
+     * field was absent from the file because its default was never written and never set.
+     */
+    private val appVersion: () -> String = { UNKNOWN_APP_VERSION },
 ) {
     private val mutableSnapshot = MutableStateFlow(RecorderSnapshot.Idle)
     public val snapshot: StateFlow<RecorderSnapshot> = mutableSnapshot.asStateFlow()
@@ -173,6 +182,8 @@ public class DriveRecorder(
             startedAtMillis = now,
             vehicle = VehicleProfile(name = config.vehicleName, markerAsset = config.markerAsset),
             trigger = trigger,
+            appVersion = runCatching { appVersion() }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: UNKNOWN_APP_VERSION,
             heartbeatAtMillis = now,
         )
         samples.clear()
@@ -357,6 +368,7 @@ public class DriveRecorder(
                     val meta = current ?: return@withLock
                     // A fix arrived, accepted or not: the stream is alive, so the no-fix watchdog stands down.
                     lastFixAtMillis = time.nowMillis()
+                    diag.fixCount += 1
                     val offset = (location.timestampMillis - meta.startedAtMillis).coerceAtLeast(0L)
                     // Screen the stream for a hole before the fix is judged: a fix the filter drops is
                     // still proof that the receiver is answering, so only silence counts as a hole.
@@ -642,12 +654,31 @@ public class DriveRecorder(
         }
     }
 
-    private fun buildLog(meta: SessionMeta): DriveLog = DriveLog(
-        session = meta,
-        samples = samples.toList(),
-        motion = motion.snapshot(),
-        diag = diag.snapshot().takeUnless { it.isEmpty }?.let { gps -> DriveLogDiag(gps = gps) },
-    )
+    private fun buildLog(meta: SessionMeta): DriveLog {
+        val written = samples.toList()
+        // The same question a reader of the file asks: how many holes are in the stream that was
+        // written down, and how wide are they. It is not the fix stream's answer (see GpsDiag.gapCount):
+        // a rest writes no sample while the receiver keeps answering, so one rest is one hole here and
+        // dozens of silences there. Recording both is what keeps the next investigation from subtracting
+        // two different objects — the 12/12 log's 27.386 s residual — and calling it lost data.
+        var sampleGaps = 0
+        var sampleGapMillis = 0L
+        for (index in 1 until written.size) {
+            val delta = written[index].offsetMillis - written[index - 1].offsetMillis
+            if (delta > GPS_GAP_MIN_MILLIS) {
+                sampleGaps += 1
+                sampleGapMillis += delta
+            }
+        }
+        return DriveLog(
+            session = meta,
+            samples = written,
+            motion = motion.snapshot(),
+            diag = diag.snapshot(sampleGapCount = sampleGaps, sampleGapMillis = sampleGapMillis)
+                .takeUnless { it.isEmpty }
+                ?.let { gps -> DriveLogDiag(gps = gps) },
+        )
+    }
 
     /** The state [stop] needs once it leaves [lock]; the file write happens after that. */
     private data class PendingStop(
@@ -687,6 +718,9 @@ public class DriveRecorder(
          * short enough that one freeze is one counted stretch.
          */
         const val FREEZE_GAP_MIN_MILLIS: Long = 60_000L
+
+        /** The header's app version when the host cannot report one; also the model's default. */
+        const val UNKNOWN_APP_VERSION: String = "unknown"
     }
 
     /** Mutable counters for one session, copied into the log at every write. */
@@ -700,6 +734,7 @@ public class DriveRecorder(
         var noFixReacquireCount: Int = 0
         var freezeGaps: Int = 0
         var freezeGapMillis: Long = 0L
+        var fixCount: Int = 0
 
         fun reset() {
             droppedLowAccuracy = 0
@@ -711,6 +746,7 @@ public class DriveRecorder(
             noFixReacquireCount = 0
             freezeGaps = 0
             freezeGapMillis = 0L
+            fixCount = 0
         }
 
         /** Records one hole in the fix stream: no fix at all arrived for [holeMillis]. */
@@ -719,8 +755,8 @@ public class DriveRecorder(
             gapMillis += holeMillis
         }
 
-        /** Returns the block the log carries. */
-        fun snapshot(): GpsDiag {
+        /** Returns the block the log carries; [sampleGapCount] and [sampleGapMillis] come from the samples. */
+        fun snapshot(sampleGapCount: Int = 0, sampleGapMillis: Long = 0L): GpsDiag {
             return GpsDiag(
                 droppedLowAccuracy = droppedLowAccuracy,
                 droppedImplausibleJump = droppedImplausibleJump,
@@ -731,6 +767,9 @@ public class DriveRecorder(
                 noFixReacquireCount = noFixReacquireCount,
                 freezeGaps = freezeGaps,
                 freezeGapMillis = freezeGapMillis,
+                fixCount = fixCount,
+                sampleGapCount = sampleGapCount,
+                sampleGapMillis = sampleGapMillis,
             )
         }
     }

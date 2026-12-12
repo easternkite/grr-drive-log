@@ -1609,6 +1609,9 @@ private fun TriggerBadge(trigger: TriggerKind) {
     val (label, color) = when (trigger) {
         TriggerKind.CAR_BLUETOOTH -> "자동" to colors.success
         TriggerKind.MANUAL -> "수동" to colors.onSurfaceVariant
+        // A segment that continues a drive a stopped process left open: it is a car-link drive, and the
+        // badge says so, but its file starts where the previous one ended.
+        TriggerKind.RESUME -> "이어서" to colors.success
     }
     WeftText(
         text = label,
