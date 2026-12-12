@@ -88,7 +88,8 @@ The settings card carries two OBD actions next to the read-only probe:
 
 `:feature:overlay` draws the shared Compose Multiplatform telemetry HUD used both in-app (projected
 from `LocalWeftTheme`) and for headless 1080p video compositing: a 270° tachometer/speed arc
-(`RpmSpeedArcGauge`) with the `01A4` gear as a chip above the speed (`GearBadge`), accelerator and
+(`RpmSpeedArcGauge`) with the transmission selector as a chip above the speed (`GearBadge`, `P`/`R`/`N`/`D3`/`M2`
+from the TCM block, the `01A4` byte as the fallback), accelerator and
 brake pedal bars (`PedalBarsGauge`), a rotating steering wheel
 (`SteeringWheelGauge`), a north-up mini route map (`MiniRouteMap`), and the transparent full-frame
 `DriveHudOverlay` composer.
@@ -179,7 +180,9 @@ background, foreground and monochrome layers as well as the legacy square and ro
   (`7D1` `22C101`), pedal (`7E0` `014A`), RPM (`010C`) and speed (`010D`) — over three controller
   headers with one `ATSH`/`ATCRA` pair per group and ELM327's one-response hint (`010C1`) on the
   standard PIDs. Every third second a slow tick swaps in coolant (`0105`), fuel (`012F`), gear
-  (`01A4`), engine load (`0104`) and throttle (`0111`) on the `7DF` broadcast, so a missing
+  (`01A4`), engine load (`0104`) and throttle (`0111`) on the `7DF` broadcast plus the transmission
+  controller's selector block (`7E1` `2201A0`, answered from `7E9`, the one physical-header query of
+  that round), so a missing
   housekeeping PID never stalls a driver round; a slow query that keeps going unanswered is retried
   on a backoff (6 s, 12 s, then once a minute) instead of every tick, and a controller that rejects
   one (`7F …`) is not asked again until the next connection — so an unsupported `01A4` costs one
@@ -252,12 +255,16 @@ reader that does not know them (including the overlay) ignores them. That is why
 does not change and older logs still load. Their ranges are validated too (RPM `0..20000`, throttle
 and load `0..100`, coolant `-40..250`).
 
-The transmission gear is additive the same way: the slow tick's `01A4` answer is written as an
+The transmission is additive the same way, in two keys. The slow tick's `01A4` answer is written as an
 integer `gear` (`0` is neutral or park, `1`–`10` a forward gear), and a byte outside that range never
-reaches the log or the HUD. A log recorded without an adapter, or on a car that refuses `01A4`, has
-no `gear` key at all and renders exactly as before. **The Grandeur IG refuses `01A4`** (`7DF NO DATA`,
-`7E1 7F 01 12`, 2026-12-09 scan), so the HUD gear chip stays empty on this car until the TCM DID
-`22 01A0` is decoded; its selector and gear bytes are only captured by the probe for now.
+reaches the log or the HUD. The transmission controller's `7E1` `2201A0` block is written as `gsel`,
+the selector label the cluster would show — `P`, `R`, `N`, `D1`–`D8`, `M1`–`M8` from byte `[24]`
+with the manual bit of `[27]` — plus `gman: true` when the lever sits in the manual gate. A log
+recorded without an adapter, or on a car that answers neither query, has no `gear`/`gsel` key at all
+and renders exactly as before; a value the car cannot report (a hand-edited file, a torn frame) is
+rejected by the codec and ignored by both HUDs. **The Grandeur IG refuses `01A4`** (`7DF NO DATA`,
+`7E1 7F 01 12`, 2026-12-09 scan), which is why the selector block is polled: it is the answer that
+fills the chip on this car.
 
 The start slate is additive the same way. When the app plays its 1 kHz beep as a session begins, the
 session carries `syncBeepAtMillis`: the wall-clock instant the beep was handed to the platform, on the

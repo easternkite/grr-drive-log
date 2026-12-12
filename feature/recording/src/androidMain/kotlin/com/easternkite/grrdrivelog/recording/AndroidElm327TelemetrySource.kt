@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.easternkite.grrdrivelog.core.Elm327Protocol
+import com.easternkite.grrdrivelog.core.GearSelector
 import com.easternkite.grrdrivelog.core.Elm327ResponseFramer
 import com.easternkite.grrdrivelog.core.HyundaiUdsTelemetry
 import com.easternkite.grrdrivelog.core.ObdAdaptivePlanner
@@ -55,8 +56,8 @@ import run.thespot.weft.bluetooth.BluetoothScanFilter
  *
  * Each [poll] runs one round of [ObdPollPlan]: the fast round is composed by [ObdAdaptivePlanner]
  * from the signals that are overdue (brake, steering and speed first, RPM and the pedal as the
- * command budget allows), and every third second a slow tick swaps in coolant, fuel, gear, load and
- * throttle. A round only sends `ATSH` when the controller really changes, so queries that share an
+ * command budget allows), and every third second a slow tick swaps in coolant, fuel, gear, load,
+ * throttle and the transmission selector block (`7E1` `2201A0`, which is what prints `P`/`R`/`N`/`D3`). A round only sends `ATSH` when the controller really changes, so queries that share an
  * engine header cost one switch between them. A PID the car does not expose is simply absent — and
  * after a few silent rounds the planner stops paying for it every round — while the last value of
  * every other signal is carried into the reading so a short round never blanks the HUD. Each answer
@@ -89,6 +90,7 @@ public class AndroidElm327TelemetrySource(
     private val slowGuard = ObdSlowPollGuard()
     private var lastFuelLevelPct: Double? = null
     private var lastGear: Int? = null
+    private var lastGearSelector: GearSelector? = null
     private var lastCoolantTempC: Double? = null
     @Volatile
     private var reactiveExhaustPolling: Boolean = false
@@ -358,12 +360,13 @@ public class AndroidElm327TelemetrySource(
         accelPedalPercent = lastAccelPedalPercent,
         fuelLevelPct = lastFuelLevelPct,
         gear = lastGear,
+        gearSelector = lastGearSelector,
     )
 
     private fun hasCarriedReading(): Boolean = lastSpeedKph != null ||
         lastThrottlePct != null || lastSteeringAngleDeg != null || lastBrakePressed != null ||
         lastBrakePercent != null || lastAccelPedalPercent != null || lastEngineLoadPct != null ||
-        lastFuelLevelPct != null || lastGear != null
+        lastFuelLevelPct != null || lastGear != null || lastGearSelector != null
 
     private fun rememberReading(telemetry: ObdTelemetry) {
         telemetry.speedKph?.let { lastSpeedKph = it }
@@ -376,6 +379,7 @@ public class AndroidElm327TelemetrySource(
         telemetry.accelPedalPercent?.let { lastAccelPedalPercent = it }
         telemetry.fuelLevelPct?.let { lastFuelLevelPct = it }
         telemetry.gear?.let { lastGear = it }
+        telemetry.gearSelector?.let { lastGearSelector = it }
     }
 
     private fun clearCarriedReadings() {
@@ -389,6 +393,7 @@ public class AndroidElm327TelemetrySource(
         lastAccelPedalPercent = null
         lastFuelLevelPct = null
         lastGear = null
+        lastGearSelector = null
     }
 
     private suspend fun pollLiveRound(): ObdTelemetry? {

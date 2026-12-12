@@ -2,6 +2,8 @@ package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
+import com.easternkite.grrdrivelog.core.GearRange
+import com.easternkite.grrdrivelog.core.GearSelector
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.TriggerInfo
@@ -135,6 +137,7 @@ class DriveRecorderTest {
             coolantTempC = 83.0,
             engineLoadPct = 30.0,
             gear = 4,
+            gearSelector = GearSelector(GearRange.DRIVE, 4),
         )
         val recorder = recorder(
             backgroundScope,
@@ -160,6 +163,9 @@ class DriveRecorderTest {
         assertEquals(83.0, sample.coolantTempC)
         assertEquals(30.0, sample.engineLoadPct)
         assertEquals(4, sample.gear)
+        // The selector keeps the lever position the `01A4` byte cannot express.
+        assertEquals("D4", sample.gearSelector)
+        assertNull(sample.gearManual)
         // The GPS speed stays the tracker's own value; the OBD speed is a separate field.
         assertEquals(40.0, sample.speedKph!!, absoluteTolerance = 0.001)
     }

@@ -52,6 +52,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
+import com.easternkite.grrdrivelog.core.GearRange
+import com.easternkite.grrdrivelog.core.GearSelector
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.SessionMeta
@@ -1206,6 +1208,11 @@ private fun ObdAdapterRow(
 private fun ObdTelemetryRow(telemetry: ObdTelemetry) {
     val theme = LocalWeftTheme.current
     val liveChassisItems = buildList {
+        // The selector block is what the cluster shows (P/R/N/D3/M2); the `01A4` byte is the fallback
+        // for a car that answers the standard PID instead.
+        val gear = telemetry.gearSelector?.label
+            ?: telemetry.gear?.let { raw -> if (raw == 0) "N" else "D$raw" }
+        gear?.let { add("기어" to it) }
         telemetry.steeringAngleDeg?.let { add("조향" to "${it.roundToInt()}°") }
         telemetry.brakePressed?.let { pressed -> add("브레이크" to if (pressed) "밟음" else "뗌") }
         telemetry.accelPedalPercent?.let { add("엑셀" to "${it.roundToInt()} %") }
@@ -1796,6 +1803,7 @@ private fun previewObdTelemetry(): ObdTelemetry = ObdTelemetry(
     steeringAngleDeg = -18.0,
     brakePressed = false,
     accelPedalPercent = 24.0,
+    gearSelector = GearSelector(GearRange.DRIVE, 3),
 )
 
 private fun previewObdConnected(): ObdStatus = ObdStatus(

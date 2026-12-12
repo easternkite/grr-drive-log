@@ -118,3 +118,25 @@ test('paints the gear chip only when the log carries a gear', () => {
   const empty = pixelAt(plainCtx.getImageData(0, 0, width, height).data, width, chipCenter.x, chipCenter.y);
   assert.equal(empty[3], 0, 'no chip without a gear reading');
 });
+
+test('paints the selector label when the log carries only gsel', () => {
+  const width = 960;
+  const height = 540;
+  const layout = createLayout(width, height);
+  const chipCenter = {
+    x: Math.round(layout.speed.x + 16),
+    y: Math.round(layout.speed.baseline - 221 * layout.scale + 13),
+  };
+
+  const withSelector = {
+    ...log,
+    samples: log.samples.map((sample, index) => (index === 1 ? { ...sample, gsel: 'M2', gman: true } : sample)),
+  };
+
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  const track = createTrack(withSelector);
+  paintFrame(ctx, buildScene(track, 1500, createSceneCache(track)), { width, height });
+  const painted = pixelAt(ctx.getImageData(0, 0, width, height).data, width, chipCenter.x, chipCenter.y);
+  assert.ok(painted[3] > 0, `selector chip must paint at ${chipCenter.x},${chipCenter.y}`);
+});

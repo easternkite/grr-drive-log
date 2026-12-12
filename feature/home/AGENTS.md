@@ -52,8 +52,10 @@ which keeps every screen renderable in a preview.
   `obdDevices`; `UdsProbeRow` sits under the adapter status while the adapter is connected or a probe
   report exists, and `UdsDiffRow` follows it with `기준(정지) 찍기` / `조작(핸들·페달) 찍기` /
   `비교 결과 공유`; `UdsProbeRow` offers `UDS 프로브` / `프로브 중…` and `프로브 결과 공유`; `ObdTelemetryRow` shows
-  RPM, throttle and coolant on the first row plus a conditional second row for live steering (`조향`),
-  brake switch (`브레이크`: `밟음`/`뗌`) and accelerator pedal (`엑셀`) on the recording card. `ExhaustSection` renders under the `가상 배기음 (ASD)`
+  RPM, throttle and coolant on the first row plus a conditional second row for the transmission
+  selector (`기어`: `P`/`R`/`N`/`D3`/`M2` from the TCM block, or the `01A4` number when that is all the
+  car answers), live steering (`조향`), brake switch (`브레이크`: `밟음`/`뗌`) and accelerator pedal
+  (`엑셀`) on the recording card. `ExhaustSection` renders under the `가상 배기음 (ASD)`
   toggle when enabled with status caption, `엔진 선택` (opening `ExhaustPresetSheetContent` /
   `ExhaustPresetRow` in a sibling `WeftBottomSheet`), and `테스트 사운드` / `재생 중…`. Android-only
   starts, permission requests and both share paths (session JSON and probe report) are delegated

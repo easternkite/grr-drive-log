@@ -18,6 +18,11 @@ public data class InterpolatedTelemetryFrame(
     public val accelPedalPercent: Double?,
     /** Transmission gear of the sample the frame is holding, `null` when the log has none. */
     public val gear: Int?,
+    /**
+     * Selector position of the sample the frame is holding (`P`, `R`, `N`, `D3`, `M2`), `null` when
+     * the log has none. More specific than [gear]; the HUD chip prefers it.
+     */
+    public val gearSelector: String?,
     public val lateralG: Double?,
     public val longitudinalG: Double?,
     public val coolantTempC: Double?,
@@ -141,6 +146,7 @@ public class OverlayTimelineSampler(
                 accelPedalPercent = lerpNullable(current.accelPedalPercent, next.accelPedalPercent, ratio),
                 // A gear is a discrete state, not a number to average: hold the sample's gear across the span.
                 gear = current.gear ?: next.gear,
+                gearSelector = current.gearSelector ?: next.gearSelector,
                 lateralG = lerpNullable(current.lateralG, next.lateralG, ratio),
                 longitudinalG = lerpNullable(current.longitudinalG, next.longitudinalG, ratio),
                 coolantTempC = lerpNullable(current.coolantTempC, next.coolantTempC, ratio),
@@ -307,6 +313,7 @@ public class OverlayTimelineSampler(
             brakePercent = sample.brakePercent,
             accelPedalPercent = sample.accelPedalPercent,
             gear = sample.gear,
+            gearSelector = sample.gearSelector,
             lateralG = sample.lateralG,
             longitudinalG = sample.longitudinalG,
             coolantTempC = sample.coolantTempC,
@@ -373,6 +380,7 @@ public class OverlayTimelineSampler(
             brakePercent = null,
             accelPedalPercent = null,
             gear = null,
+            gearSelector = null,
             lateralG = null,
             longitudinalG = null,
             coolantTempC = null,

@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -38,11 +39,31 @@ class ObdPollPlanTest {
                 ObdPollSignal.GEAR,
                 ObdPollSignal.ENGINE_LOAD,
                 ObdPollSignal.THROTTLE,
+                ObdPollSignal.GEAR_SELECTOR,
             ),
             slowSignals,
         )
-        assertTrue(ObdPollPlan.slow.all { request -> request.header == ObdPollPlan.BROADCAST_HEADER })
+        // Every housekeeping PID is a broadcast query except the transmission block, which is the one
+        // physical-header query of the slow tick and sits last so the 7DF group stays whole.
+        assertEquals(
+            ObdPollSignal.GEAR_SELECTOR,
+            ObdPollPlan.slow.last().signal,
+        )
+        assertTrue(
+            ObdPollPlan.slow.dropLast(1).all { request -> request.header == ObdPollPlan.BROADCAST_HEADER },
+        )
         assertTrue(ObdPollPlan.fast.map { it.signal }.toSet().intersect(slowSignals).isEmpty())
+    }
+
+    @Test
+    fun theSelectorQueryAddressesTheTransmissionControllerWithoutACountHint() {
+        val selector = ObdPollPlan.slow.single { it.signal == ObdPollSignal.GEAR_SELECTOR }
+
+        assertEquals("7E1", selector.header)
+        assertEquals("7E9", selector.responder)
+        // A UDS 22 request takes no trailing count digit: it would change the identifier.
+        assertEquals("2201A0", selector.wireCommand)
+        assertNull(selector.pid)
     }
 
     @Test
@@ -108,8 +129,16 @@ class ObdPollPlanTest {
         val steps = ObdPollPlan.steps(ObdPollPlan.slow, currentHeader = "7D1", currentResponder = "7D9")
 
         assertEquals(listOf("ATSH 7DF", "ATAR"), steps.first().setup)
-        assertEquals(1, steps.sumOf { step -> step.setup.count { it.startsWith("ATSH") } })
-        assertEquals(steps.size - 1, steps.drop(1).count { it.setup.isEmpty() })
+        // Two groups now: the 7DF broadcast and the transmission block at the end of the round.
+        assertEquals(2, steps.sumOf { step -> step.setup.count { it.startsWith("ATSH") } })
+        assertEquals(
+            listOf("ATSH 7E1", "ATCRA 7E9"),
+            steps.last().setup,
+        )
+        assertEquals(
+            steps.size - 2,
+            steps.drop(1).dropLast(1).count { it.setup.isEmpty() },
+        )
     }
 
     // --- decoding -------------------------------------------------------------------------------
@@ -270,6 +299,26 @@ class ObdPollPlanTest {
         assertTrue(Elm327Protocol.initCommands.contains("ATST 19"))
         // The 500 kbit/s CAN bus must still be the one it settles on.
         assertEquals("ATSP6", Elm327Protocol.initCommands.last())
+    }
+
+    @Test
+    fun decodesTheTransmissionSelectorFromARealAnswerShape() {
+        // A `D3` block in the adapter's headerless framing: the 47-byte payload with its `01 A0` echo,
+        // the selector byte at 24, the range byte at 26 and the mode byte at 27.
+        val payload = MutableList(47) { 0x00 }
+        payload[0] = 0x01
+        payload[1] = 0xA0
+        payload[24] = 0x03
+        payload[26] = 0xF1
+        payload[27] = 0xC0
+        val answer = "62" + payload.joinToString(separator = "") { byte ->
+            byte.toString(16).uppercase().padStart(2, '0')
+        }
+        val telemetry = assertNotNull(decode(ObdPollSignal.GEAR_SELECTOR, answer))
+
+        assertEquals(GearSelector(GearRange.DRIVE, 3), telemetry.gearSelector)
+        assertEquals("D3", telemetry.gearSelector?.label)
+        assertFalse(telemetry.isEmpty)
     }
 
     private fun decode(signal: ObdPollSignal, response: String): ObdTelemetry? {

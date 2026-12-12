@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.overlay
 
+import com.easternkite.grrdrivelog.core.GearSelector
 import com.easternkite.grrdrivelog.core.MAX_GEAR
 import kotlin.math.roundToInt
 
@@ -63,6 +64,18 @@ public fun formatGear(gear: Int?): String = when {
     gear == null || gear < 0 || gear > MAX_GEAR -> EN_DASH
     gear == 0 -> "N"
     else -> gear.toString()
+}
+
+/**
+ * Formats the HUD gear chip from a log sample: the selector label (`P`, `R`, `N`, `D3`, `M2`) when the
+ * log carries one, otherwise the `01A4` gear through [formatGear], otherwise an en dash.
+ *
+ * A label the car cannot report (a hand-edited log, a newer writer) is ignored the same way an
+ * out-of-range gear byte is: the chip shows what it can prove instead of copying the file.
+ */
+public fun formatGearSelector(selector: String?, gear: Int?): String {
+    val parsed = GearSelector.fromLabel(selector)
+    return parsed?.label ?: formatGear(gear)
 }
 
 /**

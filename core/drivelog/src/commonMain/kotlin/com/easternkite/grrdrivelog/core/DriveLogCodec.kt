@@ -218,6 +218,27 @@ public object DriveLogCodec {
                 )
             }
         }
+        sample.gearSelector?.let { label ->
+            val selector = GearSelector.fromLabel(label) ?: throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TELEMETRY,
+                message = "Sample $index has selector $label, which is not P, R, N, D1..D$MAX_SELECTOR_GEAR " +
+                    "or M1..M$MAX_SELECTOR_GEAR",
+            )
+            // The manual flag only ever mirrors the label, so a file that disagrees with itself is corrupt.
+            val manual = sample.gearManual
+            if (manual != null && manual != selector.manual) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_TELEMETRY,
+                    message = "Sample $index has selector $label with manual=$manual",
+                )
+            }
+        }
+        if (sample.gearSelector == null && sample.gearManual != null) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_TELEMETRY,
+                message = "Sample $index carries a manual gear flag without a selector",
+            )
+        }
         sample.lateralG?.let { lateral ->
             requireTelemetry(index, "lateral g", lateral, -MAX_G, MAX_G)
         }

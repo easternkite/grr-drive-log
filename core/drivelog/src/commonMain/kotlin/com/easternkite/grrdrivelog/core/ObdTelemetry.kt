@@ -79,6 +79,12 @@ public data class ObdTelemetry(
     public val fuelLevelPct: Double? = null,
     /** Transmission actual gear (`0` neutral or park, `1`–[MAX_GEAR] forward), from the slow tick. */
     public val gear: Int? = null,
+    /**
+     * Selector position and gear from the transmission block (`7E1` `2201A0`), slow tick: `P`, `R`,
+     * `N`, `D1`–`D8` or `M1`–`M8`. More specific than [gear], which cannot tell park from neutral
+     * or the manual gate from the automatic one.
+     */
+    public val gearSelector: GearSelector? = null,
 ) {
     /** True when the adapter answered none of the polled PIDs or UDS readings. */
     public val isEmpty: Boolean
@@ -86,7 +92,7 @@ public data class ObdTelemetry(
             coolantTempC == null && engineLoadPct == null &&
             steeringAngleDeg == null && brakePercent == null &&
             accelPedalPercent == null && brakePressed == null &&
-            fuelLevelPct == null && gear == null
+            fuelLevelPct == null && gear == null && gearSelector == null
 
     /**
      * Returns this reading with every value [other] carries, so a poll round that read only some
@@ -104,6 +110,7 @@ public data class ObdTelemetry(
         brakePressed = other.brakePressed ?: brakePressed,
         fuelLevelPct = other.fuelLevelPct ?: fuelLevelPct,
         gear = other.gear ?: gear,
+        gearSelector = other.gearSelector ?: gearSelector,
     )
 
     /** Returns this reading with [value] stored for [pid], leaving the other parameters as they are. */

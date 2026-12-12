@@ -6,7 +6,7 @@
  * fills the frame with a key color for editors that cannot import alpha video.
  */
 
-import { formatDistance, formatDuration, formatGear, formatStamp, padSpeed } from './format.js';
+import { formatDistance, formatDuration, formatGearSelector, formatStamp, padSpeed } from './format.js';
 import { createLayout, THEME } from './theme.js';
 
 export function roundRectPath(ctx, x, y, width, height, radius) {
@@ -51,13 +51,14 @@ export function paintFrame(ctx, scene, options = {}) {
 }
 
 /**
- * Gear chip above the speed number: the `01A4` gear in the same amber as the other accents. Logs
+ * Gear chip above the speed number: the selector label the car reported (`P`, `R`, `N`, `D3`, `M2`)
+ * or, when the log has only the `01A4` byte, that gear — in the same amber as the other accents. Logs
  * recorded without an adapter carry no gear, so the chip takes no space on them.
  */
 function drawGear(ctx, layout, theme, scene) {
-  if (scene.gear == null) return;
+  if (scene.gearSelector == null && scene.gear == null) return;
   const s = (value) => value * layout.scale;
-  const label = formatGear(scene.gear);
+  const label = formatGearSelector(scene.gearSelector, scene.gear);
 
   ctx.font = font(layout, s(30));
   ctx.textAlign = 'center';

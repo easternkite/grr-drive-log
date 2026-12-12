@@ -191,6 +191,7 @@ internal val ObdPollSignal.priority: Int
         ObdPollSignal.COOLANT_TEMP,
         ObdPollSignal.FUEL_LEVEL,
         ObdPollSignal.GEAR,
+        ObdPollSignal.GEAR_SELECTOR,
         ObdPollSignal.ENGINE_LOAD,
         ObdPollSignal.THROTTLE,
         -> 5

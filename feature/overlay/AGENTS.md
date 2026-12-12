@@ -27,7 +27,9 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   `LocalWeftTheme.current` onto `OverlayHudTheme` without introducing a Compose dependency on the
   design-system leaf.
 - `formatSpeedKph`, `formatRpm`, `formatSteeringDegrees`, `formatPercent`, `formatGear`,
-  `formatElapsed` (`OverlayFormat.kt`) — deterministic pure-Kotlin readout formatters.
+  `formatGearSelector`, `formatElapsed` (`OverlayFormat.kt`) — deterministic pure-Kotlin readout
+  formatters. `formatGearSelector(selector, gear)` prefers the `gsel` label (`P`/`R`/`N`/`D3`/`M2`),
+  falls back to the `01A4` byte, and ignores a label the car cannot report.
 - `RoutePoint` and `normalizeRoute(samples, inset)` (`RouteProjection.kt`) — north-up,
   `cos(meanLatitude)`-scaled route projection into `[0, 1] x [0, 1]`.
 - `FollowMapDefaults`, `RouteFix`, `MapTileImage`, `MapTileSource`, `followViewBox`,
@@ -37,7 +39,8 @@ The headless JVM renderer CLI in `jvmMain` drives `DriveHudOverlay` frame-by-fra
   `GForceGauge`, `OverlayHudLayout`, and `DriveHudOverlay` — stateless Compose Canvas / `BasicText`
   gauges consuming `InterpolatedTelemetryFrame` and `List<DriveSample>` from `:core:drivelog`.
   `GearBadge` is the transmission chip the speed arc draws above its readout when the log carries a
-  gear (`0` → `N`, `1`–`10` → the gear number).
+  `gsel` selector label or an `01A4` gear (`P`/`R`/`N`/`D1`–`D8`/`M1`–`M8`, or `0` → `N`, `1`–`10` →
+  the gear number for a log without the selector block).
 - `GForceGauge` draws the 204 dp friction circle: 0.25/0.50/0.75/1.00 g rings, a fading trail of
   smoothed `GForcePoint` values, the session peak ring, a saturation dot past the outer ring, and
   optional stand-alone lateral/longitudinal bars. `formatG`/`formatPeakG` are its formatters.

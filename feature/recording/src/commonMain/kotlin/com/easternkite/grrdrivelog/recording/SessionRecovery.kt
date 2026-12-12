@@ -124,7 +124,7 @@ public class SessionRecovery(
                 sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
                     sample.coolantTempC != null || sample.engineLoadPct != null ||
                     sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                    sample.accelPedalPercent != null || sample.gear != null
+                    sample.accelPedalPercent != null || sample.gear != null || sample.gearSelector != null
                 )
         }
         val reason = CarTriggerPolicy(settings)

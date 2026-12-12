@@ -89,4 +89,21 @@ class OverlayFormatTest {
         assertEquals("\u2013", formatGear(-1))
         assertEquals("\u2013", formatGear(11))
     }
+
+    @Test
+    fun formatGearSelectorPrefersTheLeverPosition() {
+        assertEquals("P", formatGearSelector("P", null))
+        assertEquals("R", formatGearSelector("R", null))
+        assertEquals("N", formatGearSelector("N", null))
+        assertEquals("D1", formatGearSelector("D1", null))
+        assertEquals("D8", formatGearSelector("D8", null))
+        assertEquals("M2", formatGearSelector("M2", null))
+        // Without a label the `01A4` byte still prints the way it always did.
+        assertEquals("3", formatGearSelector(null, 3))
+        assertEquals("N", formatGearSelector(null, 0))
+        assertEquals("\u2013", formatGearSelector(null, null))
+        // A label the car cannot report is ignored rather than drawn.
+        assertEquals("3", formatGearSelector("D9", 3))
+        assertEquals("\u2013", formatGearSelector("X1", null))
+    }
 }
