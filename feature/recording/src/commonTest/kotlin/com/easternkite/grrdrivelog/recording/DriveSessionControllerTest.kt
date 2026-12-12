@@ -1,5 +1,6 @@
 package com.easternkite.grrdrivelog.recording
 
+import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
 import com.easternkite.grrdrivelog.core.ObdTelemetry
@@ -185,6 +186,7 @@ class DriveSessionControllerTest {
         recorderSettings: RecorderSettings = settings,
         val obd: FakeObd? = null,
         val store: DriveLogStore = InMemoryDriveLogStore(),
+        val retentionGuard: RetentionGuardStore = NeverAcknowledgedRetentionGuard,
     ) {
         val gps = FakeGps()
         val carLink = FakeCarLink()
@@ -207,6 +209,7 @@ class DriveSessionControllerTest {
             time = clock,
             carBluetooth = carBluetooth,
             obd = obd,
+            retentionGuard = retentionGuard,
         )
     }
 
@@ -936,5 +939,99 @@ class DriveSessionControllerTest {
         assertNotNull(fixture.controller.state.value.recorder.session, "restarted engine must keep recording")
 
         fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun theFirstRetentionPassIsHeldUntilTheDriverApprovesIt() = runTest {
+        val guard = FakeRetentionGuard()
+        val store = OverCeilingStore()
+        val fixture = Fixture(backgroundScope, store = store, retentionGuard = guard)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.applyRetentionAtLaunch()
+
+        // Nothing was deleted: the pass has never been agreed to on this install, and these sessions
+        // have no other copy (`allowBackup="false"`).
+        val notice = assertNotNull(fixture.controller.state.value.retention)
+        assertEquals(listOf("s1", "s2"), notice.pendingIds)
+        assertEquals(2_048L, notice.pendingBytes)
+        assertEquals(0, store.enforced)
+        assertNull(guard.acknowledged)
+
+        fixture.controller.approveRetention()
+
+        assertNull(fixture.controller.state.value.retention)
+        assertEquals(1, store.enforced)
+        assertEquals(1, guard.acknowledgeCalls)
+        assertNotNull(fixture.controller.state.value.message)
+    }
+
+    @Test
+    fun anInstallThatAlreadyAgreedPrunesOnTheLaunchPassAndSaysSo() = runTest {
+        val guard = FakeRetentionGuard(acknowledged = 1_795_000_000_000L)
+        val fixture = Fixture(backgroundScope, store = OverCeilingStore(), retentionGuard = guard)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.applyRetentionAtLaunch()
+
+        assertNull(fixture.controller.state.value.retention)
+        runCurrent()
+        assertEquals("보관 정책으로 오래된 로그 2개를 정리했습니다", fixture.controller.state.value.message)
+    }
+
+    @Test
+    fun dismissingTheNoticeKeepsTheSessionsAndTheHold() = runTest {
+        val guard = FakeRetentionGuard()
+        val store = OverCeilingStore()
+        val fixture = Fixture(backgroundScope, store = store, retentionGuard = guard)
+        fixture.controller.start()
+        runCurrent()
+
+        fixture.controller.applyRetentionAtLaunch()
+        assertNotNull(fixture.controller.state.value.retention)
+
+        fixture.controller.dismissRetentionNotice()
+        fixture.controller.applyRetentionAtLaunch()
+
+        // A dismissal is per session, not an agreement: the next pass holds the same plan again.
+        assertNotNull(fixture.controller.state.value.retention)
+        assertEquals(0, store.enforced)
+        assertNull(guard.acknowledged)
+    }
+
+    /**
+     * A store whose directory is always over the ceiling, so a pass always has something to delete.
+     *
+     * The in-memory store keeps everything by design, which is why the guard's cases cannot be written
+     * against it: they need a pass that would really delete.
+     */
+    private class OverCeilingStore(
+        private val doomed: List<String> = listOf("s1", "s2"),
+    ) : DriveLogStore by InMemoryDriveLogStore() {
+        /** How many times a pass actually ran (the held case must leave this at zero). */
+        var enforced: Int = 0
+            private set
+
+        override suspend fun pendingRetention(nowMillis: Long): DriveLogRetentionPlan =
+            DriveLogRetentionPlan(ids = doomed, bytes = 2_048L)
+
+        override suspend fun enforceRetention(nowMillis: Long): List<String> {
+            enforced += 1
+            return doomed
+        }
+    }
+
+    private class FakeRetentionGuard(var acknowledged: Long? = null) : RetentionGuardStore {
+        var acknowledgeCalls: Int = 0
+            private set
+
+        override suspend fun acknowledgedAtMillis(): Long? = acknowledged
+
+        override suspend fun acknowledge(atMillis: Long) {
+            acknowledgeCalls += 1
+            acknowledged = atMillis
+        }
     }
 }

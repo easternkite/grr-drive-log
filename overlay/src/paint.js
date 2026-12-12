@@ -166,6 +166,33 @@ function drawSpeedBlock(ctx, layout, theme, scene) {
   ctx.fill();
 }
 
+/**
+ * The runs of trusted route points, as `[start, end]` index pairs, so the card can draw the route in
+ * pieces where a coarse fix sits in it.
+ *
+ * A coarse fix is kept in the log so the route does not tear, but its position is not the car's: a
+ * tunnel's network fix can sit a block off the road. Drawing straight through it would put a detour
+ * into the card that the car never drove, so the stroke stops before it and resumes after it.
+ */
+export function routeRuns(approx, end) {
+  if (!approx) return end > 0 ? [[0, end]] : [];
+  const last = end;
+  const runs = [];
+  let start = -1;
+  for (let index = 0; index <= last; index += 1) {
+    if (approx[index]) {
+      if (start >= 0) {
+        runs.push([start, index - 1]);
+        start = -1;
+      }
+      continue;
+    }
+    if (start < 0) start = index;
+  }
+  if (start >= 0) runs.push([start, last]);
+  return runs.filter(([from, to]) => to > from);
+}
+
 function drawMinimap(ctx, layout, theme, scene, markerImage, showCard) {
   const s = (value) => value * layout.scale;
   const card = layout.minimap;
@@ -211,35 +238,40 @@ function drawMinimap(ctx, layout, theme, scene, markerImage, showCard) {
   });
 
   const points = scene.track;
+  const approx = scene.approx ?? null;
   if (points.length > 1) {
-    // Full route, dim.
-    ctx.beginPath();
-    points.forEach((point, index) => {
-      const pixel = toPixel(point);
-      if (index === 0) ctx.moveTo(pixel.x, pixel.y);
-      else ctx.lineTo(pixel.x, pixel.y);
-    });
-    ctx.strokeStyle = theme.trackDim;
-    ctx.lineWidth = s(3);
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.stroke();
+    // Full route, dim, in pieces: a coarse fix breaks the stroke instead of bending it.
+    for (const [from, to] of routeRuns(approx, points.length - 1)) {
+      ctx.beginPath();
+      for (let index = from; index <= to; index += 1) {
+        const pixel = toPixel(points[index]);
+        if (index === from) ctx.moveTo(pixel.x, pixel.y);
+        else ctx.lineTo(pixel.x, pixel.y);
+      }
+      ctx.strokeStyle = theme.trackDim;
+      ctx.lineWidth = s(3);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
 
     // Traveled route, amber with a glow.
     const cut = Math.max(1, Math.min(points.length, Math.floor(scene.fraction * (points.length - 1)) + 1));
-    ctx.beginPath();
-    for (let index = 0; index < cut; index += 1) {
-      const pixel = toPixel(points[index]);
-      if (index === 0) ctx.moveTo(pixel.x, pixel.y);
-      else ctx.lineTo(pixel.x, pixel.y);
+    for (const [from, to] of routeRuns(approx, cut - 1)) {
+      ctx.beginPath();
+      for (let index = from; index <= to; index += 1) {
+        const pixel = toPixel(points[index]);
+        if (index === from) ctx.moveTo(pixel.x, pixel.y);
+        else ctx.lineTo(pixel.x, pixel.y);
+      }
+      ctx.shadowColor = theme.amberGlow;
+      ctx.shadowBlur = s(14);
+      ctx.strokeStyle = theme.amber;
+      ctx.lineWidth = s(3.5);
+      ctx.stroke();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
     }
-    ctx.shadowColor = theme.amberGlow;
-    ctx.shadowBlur = s(14);
-    ctx.strokeStyle = theme.amber;
-    ctx.lineWidth = s(3.5);
-    ctx.stroke();
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
 
     const start = toPixel(points[0]);
     ctx.fillStyle = theme.green;
@@ -248,8 +280,16 @@ function drawMinimap(ctx, layout, theme, scene, markerImage, showCard) {
     ctx.fill();
   }
 
-  const marker = { x: box.x + scene.marker.x * box.width, y: box.y + scene.marker.y * box.height };
   const carSize = card.width * 0.22;
+  const marker = { x: box.x + scene.marker.x * box.width, y: box.y + scene.marker.y * box.height };
+  if (scene.positionApprox) {
+    // A coarse fix can sit a block outside the frame the card was fitted to: keep the car on the card
+    // (the dashed ring below says the position is the doubtful part, not the map).
+    const margin = carSize * 0.5;
+    const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+    marker.x = clamp(marker.x, box.x + margin, box.x + box.width - margin);
+    marker.y = clamp(marker.y, box.y + margin, box.y + box.height - margin);
+  }
 
   // Soft halo: the car is near-black, so on a dark card it needs a light bed to read at a glance.
   const halo = ctx.createRadialGradient(marker.x, marker.y, 0, marker.x, marker.y, carSize * 0.8);
@@ -306,6 +346,25 @@ function drawMinimap(ctx, layout, theme, scene, markerImage, showCard) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillText('N', nx, ny - s(2));
+
+  // A coarse fix leaves the position itself doubtful: a dashed ring says "somewhere in here" where
+  // the solid marker usually says "exactly here", and the card names the reason.
+  if (scene.positionApprox) {
+    ctx.save();
+    ctx.strokeStyle = theme.textDim;
+    ctx.lineWidth = Math.max(1, s(1.5));
+    ctx.setLineDash([s(4), s(4)]);
+    ctx.beginPath();
+    ctx.arc(marker.x, marker.y, carSize * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = theme.textDim;
+    ctx.font = font(layout, s(11), '600');
+    ctx.fillText('GPS ~', card.x + s(24), card.y + s(20));
+  }
 
   // Progress label inside the card.
   ctx.textAlign = 'left';

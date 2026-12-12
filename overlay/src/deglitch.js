@@ -35,6 +35,13 @@
  * change, and the fold is **released** when the course fits the raw reading far better than the
  * folded one (see [COURSE_MIN_MISMATCH_DEG] and [COURSE_IMPROVEMENT_RATIO]). A log without a course
  * keeps the rules exactly as they were.
+ *
+ * A release can only be decided once the evidence covers a couple of seconds, so by then the filter
+ * has already published a folded angle for the first reading or two — `2026-12-06` shows a `-0.4°`
+ * wheel published as `-26°` for one second at 24 km/h, and `25.9°` as `51.5°` at 26 km/h. The
+ * app cannot go back: it has written the sample. This tool can, so [deglitchSamples] rewrites the
+ * folds in the released window to their raw readings (reported as `corrected`). That is the whole
+ * difference from the live filter; the rules themselves are the same.
  */
 
 import {
@@ -116,6 +123,11 @@ export class SteeringDeglitcher {
     this.courseWindow = [];
     /** How the last [accept] call decided: `accepted`, `folded`, `held`, or `released`. */
     this.lastDecision = null;
+    /**
+     * On a release, the folded fixes of the window the release proves wrong, oldest first, as
+     * `{ atMillis, rawDeg }`. They are reported once, so a later release cannot apply them twice.
+     */
+    this.lastCorrections = [];
   }
 
   /**
@@ -127,6 +139,7 @@ export class SteeringDeglitcher {
    */
   accept(rawDeg, speedKph, atMillis, courseDeg = null) {
     this.lastDecision = null;
+    this.lastCorrections = [];
     if (!isFiniteNumber(rawDeg)) return null;
     const speed = isFiniteNumber(speedKph) ? speedKph : null;
     const course = isFiniteNumber(courseDeg) ? courseDeg : null;
@@ -144,6 +157,7 @@ export class SteeringDeglitcher {
       if (folded !== null) {
         // A fold keeps the trusted angle: only the course can say that angle is the stale one.
         const released = this.#courseRejectsFold(folded, rawDeg, speed, atMillis, course);
+        if (released) this.lastCorrections = this.#staleFolds();
         return this.#settle(released ? rawDeg : folded, atMillis, released ? RELEASED : FOLDED, course, rawDeg, speed);
       }
     }
@@ -162,6 +176,25 @@ export class SteeringDeglitcher {
     this.lastDecision = HELD;
     this.#rememberFix(atMillis, course, base, rawDeg, speed);
     return base;
+  }
+
+  /**
+   * The window's folds onto the angle a release has just proven stale, and the window entries are
+   * updated to the readings they should have published: a release says the trusted angle was the
+   * torn value, so every reading folded onto it in that window was honest.
+   *
+   * Each fix is reported once. `publishedDeg` moves to the raw reading too, so the next verdict
+   * scores the window against what the log now says.
+   */
+  #staleFolds() {
+    const corrections = [];
+    for (const fix of this.courseWindow) {
+      if (!fix.folded) continue;
+      fix.folded = false;
+      corrections.push({ atMillis: fix.atMillis, rawDeg: fix.rawDeg });
+      fix.publishedDeg = fix.rawDeg;
+    }
+    return corrections;
   }
 
   #foldedTier(candidate, base, speedKph) {
@@ -260,9 +293,9 @@ export class SteeringDeglitcher {
     return errors;
   }
 
-  #rememberFix(atMillis, courseDeg, publishedDeg, rawDeg, speedKph) {
+  #rememberFix(atMillis, courseDeg, publishedDeg, rawDeg, speedKph, folded = false) {
     if (!isFiniteNumber(courseDeg)) return;
-    this.courseWindow.push({ atMillis, courseDeg, publishedDeg, rawDeg, speedKph });
+    this.courseWindow.push({ atMillis, courseDeg, publishedDeg, rawDeg, speedKph, folded });
     // Hold the newest fixes until they cover the minimum span, so a 500 ms cadence reaches the
     // 2000 ms the guard needs; the cap keeps a burst of denser fixes than the recorder produces bounded.
     const latest = this.courseWindow.at(-1).atMillis;
@@ -277,7 +310,7 @@ export class SteeringDeglitcher {
     this.lastReadingAtMillis = atMillis;
     this.consecutiveRejects = 0;
     this.lastDecision = decision;
-    this.#rememberFix(atMillis, courseDeg, value, rawDeg, speedKph);
+    this.#rememberFix(atMillis, courseDeg, value, rawDeg, speedKph, decision === FOLDED);
     return value;
   }
 }
@@ -294,35 +327,65 @@ const toTenth = (value) => Math.round(value * 10) / 10;
  * fixed on its own. A sample whose `str` comes back unchanged keeps its recorded `glat`, and a
  * sample without `str` is left exactly as it was: the tool never invents a channel.
  *
+ * A release proves the folds before it wrong, and those samples have already been written: this pass
+ * rewrites them to their raw readings and counts them as `corrected`, so the seconds a stale angle
+ * held before the course could outvote it are repaired rather than left in the video.
+ *
  * @param {Array<object>} samples
  * @param {{ recomputeG?: boolean }} [options]
- * @returns {{ samples: Array<object>, folded: number, held: number, gRecomputed: number }}
+ * @returns {{ samples: Array<object>, folded: number, held: number, released: number, corrected: number, gRecomputed: number }}
  */
 export function deglitchSamples(samples, options = {}) {
   const recomputeG = options.recomputeG ?? true;
   const filter = new SteeringDeglitcher(options);
-  const counts = { folded: 0, held: 0, released: 0, gRecomputed: 0 };
-  const cleaned = samples.map((sample) => {
-    if (!isFiniteNumber(sample.str)) return sample;
-    // The recorder ran the filter with the GPS speed and fell back to the OBD one, so match that,
-    // and with the course, which is what tells a stale trusted angle from a torn reading.
+  const counts = { folded: 0, held: 0, released: 0, corrected: 0, gRecomputed: 0 };
+  const cleaned = new Array(samples.length);
+  // A release names the fixes it overturns by their clock; this is how they map back to the output.
+  const indexByMillis = new Map();
+
+  const publish = (index, sample, published) => {
     const speed = isFiniteNumber(sample.kph) ? sample.kph : sample.okph;
-    const published = filter.accept(sample.str, speed, sample.t, sample.brg);
-    if (!isFiniteNumber(published)) return sample;
-    if (filter.lastDecision === FOLDED) counts.folded += 1;
-    if (filter.lastDecision === HELD) counts.held += 1;
-    if (filter.lastDecision === RELEASED) counts.released += 1;
-
     const steering = toTenth(published);
-    if (Math.abs(steering - sample.str) < 1e-9) return sample;
-
+    if (Math.abs(steering - sample.str) < 1e-9) {
+      cleaned[index] = sample;
+      return;
+    }
     const repaired = { ...sample, str: steering };
     if (recomputeG && isFiniteNumber(sample.glat) && isFiniteNumber(speed)) {
       const g = lateralGFromSteering(speed, steering);
       counts.gRecomputed += 1;
       if (g !== null) repaired.glat = Number(g.toFixed(3));
     }
-    return repaired;
+    cleaned[index] = repaired;
+  };
+
+  samples.forEach((sample, index) => {
+    if (!isFiniteNumber(sample.str)) {
+      cleaned[index] = sample;
+      return;
+    }
+    indexByMillis.set(sample.t, index);
+    // The recorder ran the filter with the GPS speed and fell back to the OBD one, so match that,
+    // and with the course, which is what tells a stale trusted angle from a torn reading.
+    const speed = isFiniteNumber(sample.kph) ? sample.kph : sample.okph;
+    const published = filter.accept(sample.str, speed, sample.t, sample.brg);
+    if (!isFiniteNumber(published)) {
+      cleaned[index] = sample;
+      return;
+    }
+    if (filter.lastDecision === FOLDED) counts.folded += 1;
+    if (filter.lastDecision === HELD) counts.held += 1;
+    if (filter.lastDecision === RELEASED) {
+      counts.released += 1;
+      for (const fix of filter.lastCorrections) {
+        const target = indexByMillis.get(fix.atMillis);
+        if (target === undefined) continue;
+        counts.folded -= 1;
+        counts.corrected += 1;
+        publish(target, samples[target], fix.rawDeg);
+      }
+    }
+    publish(index, sample, published);
   });
   return { samples: cleaned, ...counts };
 }

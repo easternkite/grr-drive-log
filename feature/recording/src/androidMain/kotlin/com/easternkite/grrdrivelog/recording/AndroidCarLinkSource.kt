@@ -165,6 +165,23 @@ public class AndroidCarLinkSource(
     override fun canReadBondedDevices(): Boolean = hasConnectPermission() && adapter != null
 
     /**
+     * Whether [deviceAddress] is the car the user selected, when the selection carries a MAC.
+     *
+     * A `CompanionDeviceManager` association can outlive the car it was made for: the driver buys a
+     * new head unit, or the chooser returned the wireless Android Auto dongle and the app adopted it
+     * as the selection. The presence callback names the device that appeared, so a start for a device
+     * that is not the selection is a foreground service and a "waiting for the car" notification for
+     * a car that is not there. A selection that only carries a name cannot be checked here and is let
+     * through — the profile probe right after the callback decides what the link really is.
+     */
+    public fun isSelectedCarAddress(deviceAddress: String?): Boolean {
+        val address = deviceAddress?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+        val selected = selection().selectedCarBluetoothAddress?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return true
+        return selected.equals(address, ignoreCase = true)
+    }
+
+    /**
      * Feeds an observation from a manifest-declared receiver that runs even when no screen is open.
      *
      * [profile] names the profile the broadcast was about, and it is what makes the observation

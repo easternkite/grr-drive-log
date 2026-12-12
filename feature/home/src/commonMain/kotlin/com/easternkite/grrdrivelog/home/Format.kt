@@ -32,6 +32,17 @@ public fun formatSpeed(kph: Double?): String = (kph ?: 0.0).coerceAtLeast(0.0).r
 /** Zero-padded speed for the big readout: `042`. */
 public fun formatSpeedReadout(kph: Double?): String = formatSpeed(kph).padStart(3, '0')
 
+/** `12.4 MB` for a byte count, in the megabytes the retention policy counts in. */
+public fun formatBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    val mebibytes = safe / (1024.0 * 1024.0)
+    return when {
+        mebibytes >= 1.0 -> "${(mebibytes * 10).roundToInt() / 10.0} MB"
+        safe >= 1024L -> "${safe / 1024L} KB"
+        else -> "$safe B"
+    }
+}
+
 /** `12/02 15:30` in the device's local time, using [offsetMillis] from UTC. */
 public fun formatLocalStamp(epochMillis: Long, offsetMillis: Long): String {
     val local = epochMillis + offsetMillis

@@ -142,6 +142,10 @@ export function validateDriveLog(data) {
     if (sample.ohd != null && typeof sample.ohd !== 'boolean') {
       throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} has a non-boolean ohd`);
     }
+    // A coarse fix is kept so the route does not tear; a reader has to see which points it may trust.
+    if (sample.apx != null && typeof sample.apx !== 'boolean') {
+      throw new DriveLogError('INVALID_TELEMETRY', `sample ${index} has a non-boolean apx`);
+    }
   });
 
   // The high-rate timeline is additive: a log without it (no adapter, or an older recording) is valid.

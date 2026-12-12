@@ -219,3 +219,16 @@ test('accepts a brake-release anchor inside the session window and rejects one o
     (error) => error instanceof DriveLogError && error.reason === 'INVALID_TIME_RANGE',
   );
 });
+
+test('accepts the coarse-fix flag and rejects a non-boolean one', () => {
+  // The recorder writes `apx` on a fix kept only so the route does not tear, and a reader has to be
+  // able to tell it from a measured point.
+  const coarse = log();
+  coarse.samples[1] = { ...coarse.samples[1], apx: true };
+  assert.equal(validateDriveLog(coarse).samples[1].apx, true);
+  assert.equal(validateDriveLog(log()).samples[1].apx, undefined);
+  assert.throws(
+    () => validateDriveLog(log({ samples: [{ t: 0, lat: 37.5, lon: 127.0, apx: 'yes' }] })),
+    (error) => error instanceof DriveLogError && error.reason === 'INVALID_TELEMETRY',
+  );
+});

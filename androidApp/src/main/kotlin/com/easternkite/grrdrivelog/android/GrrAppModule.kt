@@ -11,9 +11,11 @@ import com.easternkite.grrdrivelog.recording.DriveSessionController
 import com.easternkite.grrdrivelog.recording.FileDriveLogStore
 import com.easternkite.grrdrivelog.recording.FileSessionMarkerStore
 import com.easternkite.grrdrivelog.recording.RecorderSettingsStore
+import com.easternkite.grrdrivelog.recording.RetentionGuardStore
 import com.easternkite.grrdrivelog.recording.SessionMarkerStore
 import com.easternkite.grrdrivelog.recording.SessionRecovery
 import com.easternkite.grrdrivelog.recording.TimedObdTelemetry
+import com.easternkite.grrdrivelog.recording.SharedPreferencesRetentionGuardStore
 import com.easternkite.grrdrivelog.recording.SharedPreferencesSettingsStore
 import com.easternkite.grrdrivelog.recording.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +144,14 @@ public class GrrAppModule(private val application: GrrApplication) {
     @Single
     public fun recorderSettingsStore(store: SharedPreferencesSettingsStore): RecorderSettingsStore = store
 
+    /**
+     * The one bit that holds the first retention pass until the driver agrees to it. It lives beside
+     * the settings rather than inside them, because it is not a preference: no screen clears it.
+     */
+    @Single
+    public fun retentionGuardStore(app: GrrApplication): RetentionGuardStore =
+        SharedPreferencesRetentionGuardStore(app)
+
     @Single
     public fun obdTelemetrySource(
         app: GrrApplication,
@@ -210,6 +220,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         obd: AndroidElm327TelemetrySource,
         exhaustSynth: AndroidExhaustSynth,
         syncSlate: AndroidSyncSlatePlayer,
+        retentionGuard: RetentionGuardStore,
     ): DriveSessionController = DriveSessionController(
         recorder = recorder,
         carLink = carLink,
@@ -222,5 +233,6 @@ public class GrrAppModule(private val application: GrrApplication) {
         obd = obd,
         exhaustSynth = exhaustSynth,
         syncSlate = syncSlate,
+        retentionGuard = retentionGuard,
     )
 }

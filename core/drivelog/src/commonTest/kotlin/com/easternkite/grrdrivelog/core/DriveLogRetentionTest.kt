@@ -150,6 +150,51 @@ class DriveLogRetentionTest {
     }
 
     @Test
+    fun aPlanInsideEveryCeilingIsEmpty() {
+        // The ordinary launch: nothing to warn about, so the caller never shows a notice.
+        val files = listOf(file("a", 30), file("b", 20))
+
+        val plan = generous.plan(files, now)
+
+        assertTrue(plan.isEmpty)
+        assertEquals(0, plan.count)
+        assertEquals(0L, plan.bytes)
+    }
+
+    @Test
+    fun aPlanCarriesTheIdsBytesAndCeilingsTheNoticeQuotes() {
+        val files = (1..14).map { index ->
+            file("s$index", ageDays = 100L - index.toLong(), sizeBytes = 2_500L)
+        }
+
+        val plan = generous.plan(files, now)
+
+        // Same ids and order as the pass would delete, with what those four sessions occupy.
+        assertEquals(generous.deletions(files, now), plan.ids)
+        assertEquals(listOf("s1", "s2", "s3", "s4"), plan.ids)
+        assertEquals(4, plan.count)
+        assertEquals(10_000L, plan.bytes)
+        assertEquals(10, plan.maxFiles)
+        assertEquals(1_000_000L, plan.maxTotalBytes)
+        assertEquals(3, plan.keepNewest)
+        assertEquals(365L * day, plan.maxAgeMillis)
+    }
+
+    @Test
+    fun aPlanForAnAgeOnlyDropCountsTheBytesOfThoseSessions() {
+        val files = listOf(
+            file("old", ageDays = 800, sizeBytes = 1_234L),
+            file("recent", ageDays = 2, sizeBytes = 9_999L),
+        )
+        val policy = generous.copy(keepNewest = 1)
+
+        val plan = policy.plan(files, now)
+
+        assertEquals(listOf("old"), plan.ids)
+        assertEquals(1_234L, plan.bytes)
+    }
+
+    @Test
     fun theShippedDefaultKeepsTheInternalPolicy() {
         // No screen exposes these numbers, so a release is the only way they change: pin them here so a
         // silent edit to the defaults shows up as a failing test rather than as missing drives.

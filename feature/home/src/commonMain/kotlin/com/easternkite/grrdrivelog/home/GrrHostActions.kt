@@ -14,6 +14,9 @@ public interface GrrHostActions {
     public fun shareSession(sessionId: String)
     public fun shareProbe(fileName: String, json: String)
 
+    /** Zips the sessions a held retention pass would delete and opens the share sheet. */
+    public fun shareRetentionBackup()
+
     /** Associates the selected car with the OS so Android can wake the app in the background. */
     public fun requestCarDeviceAccess()
 
@@ -33,6 +36,8 @@ public object NoOpGrrHostActions : GrrHostActions {
     override fun shareSession(sessionId: String): Unit = Unit
 
     override fun shareProbe(fileName: String, json: String): Unit = Unit
+
+    override fun shareRetentionBackup(): Unit = Unit
 
     override fun requestCarDeviceAccess(): Unit = Unit
 

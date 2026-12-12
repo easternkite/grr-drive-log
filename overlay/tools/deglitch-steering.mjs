@@ -8,7 +8,8 @@
  * real degrees, so the fix is to fold the byte step and hold through the spike (the rules of
  * `SteeringAngleFilter`), not to rescale the channel: dividing by ten would render a real ±490°
  * parking turn as ±49°. A log that carries the receiver's course also gets the filter's guard against
- * folding an honest reading onto a stale trusted angle (see `src/deglitch.js`).
+ * folding an honest reading onto a stale trusted angle, and the folds that guard overturns are
+ * rewritten here (see `src/deglitch.js`).
  *
  *   node tools/deglitch-steering.mjs --in samples/drive.json [--out clean.json] [--no-g]
  *
@@ -37,7 +38,7 @@ const log = validateDriveLog(JSON.parse(raw));
 
 const before = log.samples.filter((sample) => typeof sample.str === 'number');
 const maxAbsBefore = before.reduce((max, sample) => Math.max(max, Math.abs(sample.str)), 0);
-const { samples, folded, held, released, gRecomputed } = deglitchSamples(log.samples, { recomputeG });
+const { samples, folded, held, released, corrected, gRecomputed } = deglitchSamples(log.samples, { recomputeG });
 log.samples = samples;
 validateDriveLog(log);
 
@@ -51,6 +52,6 @@ writeFileSync(target, pretty ? `${JSON.stringify(log, null, 2)}\n` : JSON.string
 console.log(
   `wrote ${target}: ${log.samples.length} samples, ${before.length} with str, ` +
     `${folded} tier step(s) folded, ${held} spike(s) held, ${released} fold(s) released by the course, ` +
-    `${gRecomputed} glat recomputed`,
+    `${corrected} corrected, ${gRecomputed} glat recomputed`,
 );
 console.log(`max |str| ${maxAbsBefore.toFixed(1)}° -> ${maxAbsAfter.toFixed(1)}°`);

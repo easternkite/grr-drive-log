@@ -28,6 +28,25 @@ public interface DriveLogStore {
      * keeps everything and returns nothing, which is why this has a default body.
      */
     public suspend fun enforceRetention(nowMillis: Long): List<String> = emptyList()
+
+    /**
+     * What [enforceRetention] would delete at [nowMillis], without deleting anything.
+     *
+     * The pass itself is the only thing that can shrink a directory, so a caller that has to ask the
+     * driver first asks this and shows the answer. A store with no ceiling reports an empty plan.
+     */
+    public suspend fun pendingRetention(nowMillis: Long): DriveLogRetentionPlan = DriveLogRetentionPlan()
+
+    /**
+     * Writes the raw JSON of [ids] into one ZIP archive at [destinationPath], and returns how many
+     * sessions it wrote. `null` means every stored session.
+     *
+     * This is the driver's only way to keep a session that a retention pass is about to delete: the app
+     * excludes its files from cloud backup and device transfer, so a deleted log has no other copy. The
+     * archive holds the files byte for byte, which is what `DriveLogCodec` would write; re-encoding
+     * would change nothing here and cost a decode of every body.
+     */
+    public suspend fun exportArchive(destinationPath: String, ids: List<String>? = null): Int = 0
 }
 
 /** In-memory store for tests, previews, and the first launch before storage is wired. */

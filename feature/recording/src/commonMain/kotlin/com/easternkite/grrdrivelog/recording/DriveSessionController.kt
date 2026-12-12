@@ -1,5 +1,7 @@
 package com.easternkite.grrdrivelog.recording
 
+import com.easternkite.grrdrivelog.core.DriveLogRetention
+import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.StopCause
@@ -57,7 +59,38 @@ public data class ControllerState(
     public val exhaust: ExhaustSoundState = ExhaustSoundState(),
     /** The session the last [DriveSessionController.stopRecording] ended, for the end notification. */
     public val lastFinished: FinishedSession? = null,
+    /**
+     * A retention pass the guard is holding because this install has never agreed to one.
+     *
+     * Nothing has been deleted while this is set: it is what the pass would delete. The home screen
+     * shows it until the driver exports the logs or approves the pass.
+     */
+    public val retention: RetentionNotice? = null,
 )
+
+/**
+ * A retention pass waiting for the driver's agreement, with the numbers it would cost.
+ *
+ * The policy is fixed by the release, so these numbers are the only thing the driver can be shown
+ * before the pass runs; [pendingIds] is what the backup archive contains.
+ */
+public data class RetentionNotice(
+    /** Sessions the pass would delete, oldest first. */
+    public val pendingIds: List<String> = emptyList(),
+    /** Bytes those sessions occupy together. */
+    public val pendingBytes: Long = 0L,
+    /** Count ceiling the pass reached. */
+    public val maxFiles: Int = DriveLogRetention.DEFAULT_MAX_FILES,
+    /** Byte ceiling the pass reached, in bytes. */
+    public val maxTotalBytes: Long = DriveLogRetention.DEFAULT_MAX_TOTAL_BYTES,
+    /** How many newest sessions the policy keeps whatever else it does. */
+    public val keepNewest: Int = DriveLogRetention.DEFAULT_KEEP_NEWEST,
+    /** Age past which a session is dropped even inside the ceilings, in millis. */
+    public val maxAgeMillis: Long = DriveLogRetention.DEFAULT_MAX_AGE_MILLIS,
+) {
+    /** How many sessions the held pass would delete. */
+    public val count: Int get() = pendingIds.size
+}
 
 /**
  * State of the OS-level device-presence subscription that wakes the app in the background.
@@ -173,6 +206,13 @@ public class DriveSessionController(
     private val exhaustSynth: ExhaustSynth? = null,
     /** The start slate beep, or `null` on a host that cannot play one. */
     private val syncSlate: SyncSlatePlayer? = null,
+    /**
+     * Whether the first destructive retention pass has been agreed to.
+     *
+     * A host that cannot persist the answer (tests, previews) gets [NeverAcknowledgedRetentionGuard],
+     * which keeps the pass held: deleting nothing is the only safe default for an unknown install.
+     */
+    private val retentionGuard: RetentionGuardStore = NeverAcknowledgedRetentionGuard,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -324,23 +364,124 @@ public class DriveSessionController(
         ensureObdLink()
         // A finished drive is the natural moment to prune: the directory has just changed, nothing is
         // being written to it any more, and the pass costs one directory listing.
-        runCatching { store.enforceRetention(time.nowMillis()) }
+        val retentionDeleted = retentionPass(time.nowMillis())
+        val retentionClause = when {
+            mutableState.value.retention != null -> "보관 정리 확인 필요"
+            retentionDeleted != null && retentionDeleted > 0 -> "오래된 로그 ${retentionDeleted}개 정리"
+            else -> null
+        }
         refreshSessions()
         if (finished != null) {
+            val savedMessage = when {
+                finished.saved -> "주행 로그를 저장했습니다 · ${finished.stats.sampleCount}개 지점"
+                finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
+                finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동 거리가 짧아 저장하지 않았습니다"
+                else -> null
+            }
             mutableState.update {
                 it.copy(
                     lastFinished = finished,
-                    message = overrideMessage ?: when {
-                        finished.saved -> "주행 로그를 저장했습니다 · ${finished.stats.sampleCount}개 지점"
-                        finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
-                        finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동 거리가 짧아 저장하지 않았습니다"
-                        else -> null
-                    },
+                    message = overrideMessage ?: joinedMessages(savedMessage, retentionClause),
                 )
             }
         }
         return finished
     }
+
+    /**
+     * The launch retention pass.
+     *
+     * It runs after recovery and before the car link, so a pass can never race the session the previous
+     * process left open. What it adds over a bare [DriveLogStore.enforceRetention] is the guard: on an
+     * install that has never agreed to the policy, a pass that would delete anything says so and deletes
+     * nothing until [approveRetention].
+     */
+    public suspend fun applyRetentionAtLaunch() {
+        val deleted = retentionPass(time.nowMillis())
+        if (deleted != null && deleted > 0) {
+            postMessage("보관 정책으로 오래된 로그 ${deleted}개를 정리했습니다")
+        }
+    }
+
+    /**
+     * Approves the held pass: records the agreement, then deletes what the policy no longer keeps.
+     *
+     * The agreement is written after the pass, not before, so a pass that fails to delete anything is
+     * still remembered as agreed (the driver approved the policy, not a particular file count) while a
+     * crash mid-pass leaves the next launch still held.
+     */
+    public suspend fun approveRetention() {
+        val now = time.nowMillis()
+        val deleted = runCatching { store.enforceRetention(now) }.getOrDefault(emptyList())
+        runCatching { retentionGuard.acknowledge(now) }
+        publishRetention(null)
+        refreshSessions()
+        postMessage(
+            if (deleted.isEmpty()) {
+                "보관 한도 안에 있어 정리할 로그가 없습니다"
+            } else {
+                "보관 정책으로 오래된 로그 ${deleted.size}개를 정리했습니다"
+            },
+        )
+    }
+
+    /** Hides the notice for this session; the sessions stay and the pass stays held. */
+    public fun dismissRetentionNotice() {
+        publishRetention(null)
+    }
+
+    /**
+     * Writes the sessions the held pass would delete into a ZIP at [destinationPath], and returns how
+     * many it wrote.
+     *
+     * With no held pass it archives every stored session, which is also the only whole-directory export
+     * the app has: the sessions are excluded from cloud backup and device transfer, so this archive is
+     * the driver's copy.
+     */
+    public suspend fun exportPendingRetention(destinationPath: String): Int =
+        runCatching { store.exportArchive(destinationPath, mutableState.value.retention?.pendingIds) }
+            .getOrDefault(0)
+
+    /**
+     * One retention pass behind the guard, returning how many sessions it deleted (`null` when the
+     * directory is inside every ceiling or the pass is held).
+     */
+    private suspend fun retentionPass(nowMillis: Long): Int? {
+        val plan = runCatching { store.pendingRetention(nowMillis) }.getOrNull() ?: return null
+        if (plan.isEmpty) {
+            publishRetention(null)
+            return null
+        }
+        if (!retentionAgreed()) {
+            publishRetention(plan.notice())
+            return null
+        }
+        val deleted = runCatching { store.enforceRetention(nowMillis) }.getOrDefault(emptyList())
+        publishRetention(null)
+        return deleted.size
+    }
+
+    /** True once this install has agreed to a pass; an unreadable guard counts as not agreed. */
+    private suspend fun retentionAgreed(): Boolean =
+        runCatching { retentionGuard.acknowledgedAtMillis() }.getOrNull() != null
+
+    private fun publishRetention(notice: RetentionNotice?) {
+        if (mutableState.value.retention == notice) return
+        mutableState.update { current -> current.copy(retention = notice) }
+    }
+
+    private fun DriveLogRetentionPlan.notice(): RetentionNotice = RetentionNotice(
+        pendingIds = ids,
+        pendingBytes = bytes,
+        maxFiles = maxFiles,
+        maxTotalBytes = maxTotalBytes,
+        keepNewest = keepNewest,
+        maxAgeMillis = maxAgeMillis,
+    )
+
+    /** Joins the parts of a snackbar message with the separator the rest of the app uses. */
+    private fun joinedMessages(vararg parts: String?): String? =
+        parts.filterNotNull().takeIf { kept -> kept.isNotEmpty() }?.joinToString(" · ")
 
     public suspend fun updateSettings(transform: (RecorderSettings) -> RecorderSettings) {
         val updated = transform(mutableState.value.settings)
@@ -953,7 +1094,15 @@ public class DriveSessionController(
                     startIgnitionMonitor()
                     restartObdLinkForRecording()
                     playStartSyncSlate()
-                    mutableState.update { it.copy(message = "차량 블루투스 연결로 기록을 시작했습니다") }
+                    mutableState.update { state ->
+                        state.copy(
+                            message = if (state.settings.carSelectionIsWirelessProxy()) {
+                                WIRELESS_PROXY_START_MESSAGE
+                            } else {
+                                CAR_LINK_START_MESSAGE
+                            },
+                        )
+                    }
                 }
             }
 
@@ -1356,6 +1505,19 @@ public class DriveSessionController(
 
         /** Status notice shown when the session ends automatically because the engine stopped. */
         const val IGNITION_OFF_STOP_MESSAGE: String = "시동이 꺼진 것으로 보여 기록을 종료했습니다"
+
+        /** Status notice shown when the car link opened the session. */
+        const val CAR_LINK_START_MESSAGE: String = "차량 블루투스 연결로 기록을 시작했습니다"
+
+        /**
+         * Status notice shown when the session was opened by the wireless AA proxy instead of the car.
+         *
+         * It is said at the start, not in the settings only, because the moment the driver sees it is
+         * the moment the recording is following the wrong device: the dongle drops its link after the
+         * AA handshake, the grace window expires, and the session is thrown away as too short.
+         */
+        const val WIRELESS_PROXY_START_MESSAGE: String =
+            "무선 안드로이드 오토 동글로 기록을 시작했습니다 · 차량 헤드유닛을 선택해야 주행이 기록됩니다"
 
         /** Status notice shown when the car link stayed down through the grace window. */
         const val CAR_LINK_STOP_MESSAGE: String = "차량 블루투스 연결이 끊겨 기록을 종료했습니다"

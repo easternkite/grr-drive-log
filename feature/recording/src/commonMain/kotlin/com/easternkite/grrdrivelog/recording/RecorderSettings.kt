@@ -109,6 +109,21 @@ public data class RecorderSettings(
         return selectedName.equals(name, ignoreCase = true)
     }
 
+    /**
+     * True when the stored car selection is a wireless Android Auto proxy, not the head unit.
+     *
+     * The bonded-device list holds the dongle the driver paired for wireless AA next to the head
+     * unit, and the system's association chooser can hand back whatever was picked in it, so the
+     * selection can point at the dongle. Automatic recording then follows the dongle's own link —
+     * which the dongle drops right after the AA handshake — so the real drive is never seen and a
+     * short session is opened and discarded on every connect.
+     *
+     * Nothing is refused on the strength of this: the settings row and the start notice say what the
+     * selection will do, and the driver can pick the head unit instead.
+     */
+    public fun carSelectionIsWirelessProxy(): Boolean =
+        WirelessCarProxyNames.looksLikeWirelessProxy(selectedCarBluetoothName)
+
     /** True when the user picked an OBD-II adapter, which is what enables telemetry at all. */
     public fun hasObdAdapterSelection(): Boolean =
         !selectedObdAdapterAddress?.trim().isNullOrEmpty() || !selectedObdAdapterName?.trim().isNullOrEmpty()

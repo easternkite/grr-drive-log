@@ -5,12 +5,15 @@ import com.easternkite.grrdrivelog.core.DriveLog
 import com.easternkite.grrdrivelog.core.DriveLogCodec
 import com.easternkite.grrdrivelog.core.DriveLogFile
 import com.easternkite.grrdrivelog.core.DriveLogRetention
+import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.summary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Stores one JSON file per session under `files/drive-logs/<id>.json`.
@@ -76,11 +79,51 @@ public class FileDriveLogStore(
      * missing or unreadable simply leaves the recent-write window as the only guard.
      */
     override suspend fun enforceRetention(nowMillis: Long): List<String> = withContext(Dispatchers.IO) {
-        val files = directory.listFiles { file -> file.isFile && file.name.endsWith(".json") }
-            ?: return@withContext emptyList()
-        if (files.isEmpty()) return@withContext emptyList()
+        val stored = entries()
+        if (stored.isEmpty()) return@withContext emptyList()
+        retention.deletions(stored, nowMillis).filter { id -> fileFor(id).delete() }
+    }
+
+    override suspend fun pendingRetention(nowMillis: Long): DriveLogRetentionPlan = withContext(Dispatchers.IO) {
+        val stored = entries()
+        if (stored.isEmpty()) return@withContext DriveLogRetentionPlan()
+        retention.plan(stored, nowMillis)
+    }
+
+    /**
+     * Zips the stored JSON files, byte for byte, into one archive.
+     *
+     * The files are copied rather than decoded and re-encoded: the archive is a backup of what the
+     * recorder wrote, and a body this build cannot decode is exactly the one a driver must not lose.
+     */
+    override suspend fun exportArchive(destinationPath: String, ids: List<String>?): Int =
+        withContext(Dispatchers.IO) {
+            val targets = (ids ?: idsInDirectory())
+                .map { id -> fileFor(id) }
+                .filter { file -> file.isFile }
+            if (targets.isEmpty()) return@withContext 0
+            val target = File(destinationPath)
+            target.parentFile?.mkdirs()
+            var written = 0
+            ZipOutputStream(target.outputStream().buffered()).use { archive ->
+                for (file in targets) {
+                    archive.putNextEntry(ZipEntry(file.name))
+                    file.inputStream().use { input -> input.copyTo(archive) }
+                    archive.closeEntry()
+                    written++
+                }
+            }
+            written
+        }
+
+    /** One metadata entry per stored session; the pass and the plan read the same list. */
+    private fun entries(): List<DriveLogFile> {
+        val files = directory.listFiles { file ->
+            file.isFile && file.name.endsWith(".json")
+        } ?: return emptyList()
+        if (files.isEmpty()) return emptyList()
         val openId = readMarkerId()
-        val entries = files.map { file ->
+        return files.map { file ->
             val id = file.name.removeSuffix(".json")
             DriveLogFile(
                 id = id,
@@ -89,8 +132,12 @@ public class FileDriveLogStore(
                 open = id == openId,
             )
         }
-        retention.deletions(entries, nowMillis).filter { id -> fileFor(id).delete() }
     }
+
+    private fun idsInDirectory(): List<String> =
+        directory.listFiles { file -> file.isFile && file.name.endsWith(".json") }
+            ?.map { file -> file.name.removeSuffix(".json") }
+            .orEmpty()
 
     /** The id of the session a live recorder owns, or `null` when no marker points at one. */
     private fun readMarkerId(): String? {

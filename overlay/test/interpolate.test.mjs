@@ -130,3 +130,39 @@ test('holds the gear across a span and leaves it absent without a reading', () =
   const plain = createTrack(makeLog(straight));
   assert.equal(sampleAt(plain, 500).gear, null);
 });
+
+test('a coarse fix never adds distance and the route resumes from the last trusted point', () => {
+  // A tunnel: the car runs north, the receiver hands over one network fix a block east, then a good
+  // fix again. The leg into the coarse point, and the one out of it, must not move the odometer.
+  const tunnel = [
+    { t: 0, lat: 37.5, lon: 127.0, kph: 60, brg: 0 },
+    { t: 1000, lat: 37.501, lon: 127.0, kph: 60, brg: 0 },
+    { t: 2000, lat: 37.502, lon: 127.002, kph: 60, apx: true },
+    { t: 3000, lat: 37.503, lon: 127.0, kph: 60, brg: 0 },
+  ];
+  const track = createTrack(makeLog(tunnel));
+  assert.equal(track.approx[0], false);
+  assert.equal(track.approx[2], true);
+  // The tunnel is crossed by one straight leg between trusted fixes (111 m + 222 m); the 170 m
+  // detour through the network fix is not in it.
+  assert.ok(Math.abs(track.totalMeters - 333.6) < 2, `total ${track.totalMeters}`);
+  const atCoarse = sampleAt(track, 2000);
+  assert.ok(Math.abs(atCoarse.distanceMeters - 111.2) < 2, `distance ${atCoarse.distanceMeters}`);
+  assert.equal(atCoarse.coarseFix, true);
+  assert.equal(sampleAt(track, 1000).coarseFix, false);
+});
+
+test('a heading is never derived from a leg that touches a coarse fix', () => {
+  const tunnel = [
+    { t: 0, lat: 37.5, lon: 127.0, kph: 60, brg: 355 },
+    { t: 1000, lat: 37.501, lon: 127.0, kph: 60 },
+    { t: 2000, lat: 37.5012, lon: 127.004, kph: 60, apx: true },
+    { t: 3000, lat: 37.503, lon: 127.0, kph: 60 },
+  ];
+  const track = createTrack(makeLog(tunnel));
+  // 355 from the first fix, then the coarse fix holds it instead of pointing east at the network fix.
+  assert.equal(track.bearings[0], 355);
+  assert.ok(track.bearings[2] < 1 || track.bearings[2] > 354, `bearing ${track.bearings[2]}`);
+  // The trusted fix after the coarse one is measured against the last trusted point, not the coarse one.
+  assert.ok(Math.abs(track.bearings[3]) < 1e-6, `bearing ${track.bearings[3]}`);
+});

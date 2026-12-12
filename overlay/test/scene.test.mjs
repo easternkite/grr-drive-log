@@ -69,3 +69,26 @@ test('an empty track still produces a drawable scene', () => {
   assert.deepEqual(scene.marker, { x: 0.5, y: 0.5 });
   assert.equal(scene.progress, 0);
 });
+
+test('a coarse fix is drawn but left out of the frame the card is fitted to', () => {
+  // The network fix under the tunnel sits well east of the road: fitting the card to it would squeeze
+  // the whole drive into a corner, so only the trusted fixes decide the frame.
+  const withTunnel = samples.map((sample, index) =>
+    index === 2 ? { ...sample, lon: 127.02, apx: true } : sample,
+  );
+  const track = createTrack(makeLog(withTunnel));
+  const cache = createSceneCache(track);
+  const trustedBounds = boundsOf(projectTrack(samples).points);
+  assert.ok(Math.abs(cache.normalized.bounds.width - trustedBounds.width) < 1e-6);
+  // The coarse point keeps its place in the point list (the marker and the progress need it), and it
+  // lands outside the unit box, where the card clips it.
+  assert.equal(track.approx.length, samples.length);
+  assert.ok(cache.normalized.points[2].x > 1, `coarse x ${cache.normalized.points[2].x}`);
+
+  const scene = buildScene(track, 2000, cache);
+  assert.equal(scene.positionApprox, true);
+  assert.deepEqual(scene.approx, [false, false, true, false]);
+
+  const plain = createTrack(makeLog(samples));
+  assert.equal(buildScene(plain, 2000, createSceneCache(plain)).positionApprox, false);
+});

@@ -75,9 +75,11 @@ import com.easternkite.grrdrivelog.recording.ObdConnectionState
 import com.easternkite.grrdrivelog.recording.ObdStatus
 import com.easternkite.grrdrivelog.recording.RecorderSettings
 import com.easternkite.grrdrivelog.recording.RecorderSnapshot
+import com.easternkite.grrdrivelog.recording.RetentionNotice
 import com.easternkite.grrdrivelog.recording.UdsDiffPhase
 import com.easternkite.grrdrivelog.recording.UdsDiffState
 import com.easternkite.grrdrivelog.recording.UdsProbeState
+import com.easternkite.grrdrivelog.recording.WirelessCarProxyNames
 import com.easternkite.grrdrivelog.recording.exhaust.ExhaustPreset
 import run.thespot.weft.core.Weft
 import run.thespot.weft.core.WeftApp
@@ -139,6 +141,12 @@ public data class GrrActions(
     public val onCloseSession: () -> Unit = {},
     public val onShareSession: (String) -> Unit = {},
     public val onDeleteSession: (String) -> Unit = {},
+    /** Approves the retention pass the card is holding; this is the only action that deletes. */
+    public val onApproveRetention: () -> Unit = {},
+    /** Hides the retention card for this session; the files stay and the pass stays held. */
+    public val onDismissRetention: () -> Unit = {},
+    /** Zips the sessions the held pass would delete and opens the share sheet. */
+    public val onExportRetentionBackup: () -> Unit = {},
     public val onRefresh: () -> Unit = {},
     public val onDismissMessage: () -> Unit = {},
 )
@@ -150,6 +158,9 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
     var carBluetoothSheetOpen by remember { mutableStateOf(false) }
     var obdAdapterSheetOpen by remember { mutableStateOf(false) }
     var exhaustSheetOpen by remember { mutableStateOf(false) }
+    // The retention card's destructive action goes through a dialog: the pass deletes the only copy of
+    // a drive, and a button that deletes on one tap is not how the app treats the session list either.
+    var retentionConfirmOpen by remember { mutableStateOf(false) }
     // The pinned bar reports its measured height. The installed design system lays the scaffold's
     // snackbar host on the bottom edge of the frame, over a bottom bar, so a message is lifted by
     // exactly that height to sit above the start/stop button instead of covering it. Measuring keeps
@@ -214,6 +225,16 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
             ) {
                 item(key = "recording-card") {
                     RecordingCard(state = state, offsetMillis = offsetMillis)
+                }
+                state.retention?.let { notice ->
+                    item(key = "retention-card") {
+                        RetentionNoticeCard(
+                            notice = notice,
+                            onApprove = { retentionConfirmOpen = true },
+                            onExport = actions.onExportRetentionBackup,
+                            onDismiss = actions.onDismissRetention,
+                        )
+                    }
                 }
                 item(key = "settings-card") {
                     SettingsCard(
@@ -281,6 +302,30 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
             )
         }
     }
+
+    WeftDialog(
+        visible = retentionConfirmOpen,
+        onDismissRequest = { retentionConfirmOpen = false },
+        title = "주행 로그를 정리할까요?",
+        text = "보관 한도를 넘은 오래된 로그를 삭제합니다. 삭제한 기록은 복구할 수 없고, " +
+            "앱은 백업을 쓰지 않으므로 필요하면 먼저 내보내세요.",
+        dismissButton = {
+            InlineTextAction(
+                label = "취소",
+                onClick = { retentionConfirmOpen = false },
+            )
+        },
+        confirmButton = {
+            WeftButton(
+                text = "정리",
+                onClick = {
+                    retentionConfirmOpen = false
+                    actions.onApproveRetention()
+                },
+                variant = WeftButtonVariant.Secondary,
+            )
+        },
+    )
 }
 
 @Composable
@@ -514,6 +559,66 @@ private fun HomeBottomBar(
     }
 }
 
+/**
+ * The retention pass the guard is holding, as a card above the settings.
+ *
+ * v0.2.23 pruned `files/drive-logs/` on every launch without saying so. The app also excludes those
+ * files from cloud backup and device transfer, so a pruned drive exists nowhere else; an install that
+ * upgrades with more than the ceilings' worth of logs would have lost drives it was never warned about.
+ * This card states what the pass would delete, offers the archive first, and leaves the deletion to an
+ * explicit second tap through the dialog.
+ */
+@Composable
+private fun RetentionNoticeCard(
+    notice: RetentionNotice,
+    onApprove: () -> Unit,
+    onExport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.surfaceVariant,
+        shape = theme.shapes.large,
+    ) {
+        Column(Modifier.padding(horizontal = theme.spacing.lg, vertical = theme.spacing.md)) {
+            WeftText("보관 정리 확인이 필요합니다", role = WeftTextRole.Title, color = colors.onSurface)
+            Spacer(Modifier.height(theme.spacing.xs))
+            WeftText(
+                "보관 한도(최대 ${notice.maxFiles}개 · ${formatBytes(notice.maxTotalBytes)})를 넘어 오래된 로그 " +
+                    "${notice.count}개(${formatBytes(notice.pendingBytes)})가 정리 대상입니다. " +
+                    "가장 최근 ${notice.keepNewest}개는 그대로 남습니다.",
+                role = WeftTextRole.Caption,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(
+                "이 앱은 백업을 쓰지 않아 삭제한 기록은 되돌릴 수 없습니다. 필요한 기록은 먼저 내보내세요.",
+                role = WeftTextRole.Caption,
+                color = colors.error,
+            )
+            Spacer(Modifier.height(theme.spacing.sm))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.spacing.sm)) {
+                WeftButton(
+                    text = "백업 내보내기",
+                    onClick = onExport,
+                    modifier = Modifier.weight(1f),
+                    variant = WeftButtonVariant.Secondary,
+                )
+                WeftButton(
+                    text = "정리 실행",
+                    onClick = onApprove,
+                    modifier = Modifier.weight(1f),
+                    variant = WeftButtonVariant.Primary,
+                )
+            }
+            Spacer(Modifier.height(theme.spacing.xs))
+            InlineTextAction(label = "나중에", onClick = onDismiss)
+        }
+    }
+}
+
 @Composable
 private fun SettingsCard(
     state: ControllerState,
@@ -693,6 +798,18 @@ private fun CarBluetoothSection(
                 onClick = onOpenPicker,
             )
         }
+        if (hasSelection && state.settings.carSelectionIsWirelessProxy()) {
+            // The dongle the driver paired for wireless Android Auto is in the same bonded list as
+            // the head unit, and picking it makes recording follow the dongle's own link — which it
+            // drops right after the AA handshake. Say so where the selection is shown.
+            Spacer(Modifier.height(theme.spacing.xxs))
+            WeftText(
+                "무선 안드로이드 오토 동글로 보이는 기기입니다. 차량 헤드유닛을 선택해야 주행이 기록됩니다",
+                modifier = Modifier.fillMaxWidth(),
+                role = WeftTextRole.Caption,
+                color = colors.error,
+            )
+        }
         if (hasSelection && state.carDevicePresence.supported) {
             val presence = state.carDevicePresence
             Spacer(Modifier.height(theme.spacing.xxs))
@@ -860,6 +977,14 @@ private fun CarBluetoothDeviceRow(
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                 )
+                if (WirelessCarProxyNames.looksLikeWirelessProxy(it.name)) {
+                    Spacer(Modifier.height(theme.spacing.xxs))
+                    WeftText(
+                        "무선 안드로이드 오토 동글",
+                        role = WeftTextRole.Caption,
+                        color = colors.error,
+                    )
+                }
             }
         }
         if (selected) {
@@ -1701,6 +1826,12 @@ private const val PREVIEW_EARBUD_ADDRESS: String = "A4:5E:60:12:34:56"
 
 private val previewActions: GrrActions = GrrActions()
 
+/** The pass a fresh install would be shown: 37 sessions past the 500-file ceiling, 46 MB together. */
+private fun previewRetentionNotice(): RetentionNotice = RetentionNotice(
+    pendingIds = (1..37).map { index -> "preview-pending-$index" },
+    pendingBytes = 48_300_000L,
+)
+
 private val previewVehicle: VehicleProfile = VehicleProfile(name = PREVIEW_CAR_NAME)
 
 private fun previewObdAdapters(): List<ObdAdapterDevice> = listOf(
@@ -1846,6 +1977,7 @@ private fun previewControllerState(
     obdPermissionGranted: Boolean = true,
     udsProbe: UdsProbeState = UdsProbeState(),
     exhaust: ExhaustSoundState = ExhaustSoundState(),
+    retention: RetentionNotice? = null,
 ): ControllerState = ControllerState(
     recorder = recorder,
     carLink = carLink,
@@ -1863,6 +1995,7 @@ private fun previewControllerState(
     obdPermissionGranted = obdPermissionGranted,
     udsProbe = udsProbe,
     exhaust = exhaust,
+    retention = retention,
 )
 
 /**
@@ -2154,6 +2287,23 @@ private fun HomeBottomBarPreview() {
             HomeBottomBar(isRecording = false, onStart = {}, onStop = {})
             Spacer(Modifier.height(LocalWeftTheme.current.spacing.md))
             HomeBottomBar(isRecording = true, onStart = {}, onStop = {})
+        }
+    }
+}
+
+@Preview(name = "RetentionCard · 보관 정리 보류", showBackground = true, widthDp = 372)
+@Composable
+private fun RetentionNoticeCardPreview() {
+    WeftApp(previewWeft) {
+        WeftSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
+                RetentionNoticeCard(
+                    notice = previewRetentionNotice(),
+                    onApprove = {},
+                    onExport = {},
+                    onDismiss = {},
+                )
+            }
         }
     }
 }

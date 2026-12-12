@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createTrack } from '../src/interpolate.js';
 import { buildScene, createSceneCache } from '../src/scene.js';
-import { paintFrame, roundRectPath } from '../src/paint.js';
+import { paintFrame, roundRectPath, routeRuns } from '../src/paint.js';
 import { createLayout } from '../src/theme.js';
 
 const log = {
@@ -117,4 +117,37 @@ test('paints the gear chip only when the log carries a gear', () => {
   paintFrame(plainCtx, buildScene(plainTrack, 1500, createSceneCache(plainTrack)), { width, height });
   const empty = pixelAt(plainCtx.getImageData(0, 0, width, height).data, width, chipCenter.x, chipCenter.y);
   assert.equal(empty[3], 0, 'no chip without a gear reading');
+});
+
+test('the route is drawn in pieces around a coarse fix', () => {
+  assert.deepEqual(routeRuns([false, false, true, false, false], 4), [[0, 1], [3, 4]]);
+  assert.deepEqual(routeRuns([true, false, false], 2), [[1, 2]]);
+  assert.deepEqual(routeRuns([true, true], 1), []);
+  assert.deepEqual(routeRuns(null, 3), [[0, 3]]);
+  // A traveled prefix that ends on the coarse fix has nothing to draw past the gap.
+  assert.deepEqual(routeRuns([false, true, false, false], 1), []);
+});
+
+test('paints a route with a coarse fix and marks the position as approximate', () => {
+  const width = 960;
+  const height = 540;
+  const coarseLog = {
+    ...log,
+    samples: log.samples.map((sample, index) => (index === 2 ? { ...sample, apx: true } : sample)),
+  };
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  const track = createTrack(coarseLog);
+  const scene = buildScene(track, 2000, createSceneCache(track));
+  assert.equal(scene.positionApprox, true);
+  paintFrame(ctx, scene, { width, height });
+  const { data } = ctx.getImageData(0, 0, width, height);
+  const layout = createLayout(width, height);
+  let painted = 0;
+  for (let y = Math.floor(layout.minimap.y); y < layout.minimap.y + layout.minimap.height; y += 2) {
+    for (let x = Math.floor(layout.minimap.x); x < layout.minimap.x + layout.minimap.width; x += 2) {
+      if (pixelAt(data, width, x, y)[3] > 0) painted += 1;
+    }
+  }
+  assert.ok(painted > 500, `minimap painted ${painted} sampled pixels`);
 });

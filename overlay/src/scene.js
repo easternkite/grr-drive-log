@@ -11,10 +11,17 @@ import { sampleAt } from './interpolate.js';
 /**
  * Normalizes projected meters into a unit box (0..1) with aspect preserved, y down.
  * The painter scales this into whatever minimap rectangle the layout chose.
+ *
+ * [approx] marks the coarse fixes, and they are left out of the frame the box is fitted to: one
+ * tunnel fix a block off the road would otherwise squeeze the whole drive into a corner of the card.
+ * They still get a normalized point, so the marker and the progress fraction keep their place; that
+ * point may sit outside 0..1 and the card clips it.
  */
-export function normalizePoints(points) {
+export function normalizePoints(points, approx = null) {
   if (points.length === 0) return { points: [], bounds: boundsOf(points) };
-  const bounds = boundsOf(points);
+  const trusted = approx ? points.filter((_, index) => !approx[index]) : points;
+  // An all-coarse route still needs a frame: fall back to every point rather than dividing by zero.
+  const bounds = boundsOf(trusted.length > 0 ? trusted : points);
   const span = Math.max(bounds.width, bounds.height, 1e-6);
   const offsetX = (1 - bounds.width / span) / 2;
   const offsetY = (1 - bounds.height / span) / 2;
@@ -49,7 +56,7 @@ function pointAtFraction(points, fraction) {
  */
 export function buildScene(track, timeMs, cache = {}) {
   const state = sampleAt(track, timeMs);
-  const normalized = cache.normalized ?? normalizePoints(track.points);
+  const normalized = cache.normalized ?? normalizePoints(track.points, track.approx);
   const sampleCount = track.samples.length;
   const current = track.samples[state.index];
   const next = track.samples[state.index + 1];
@@ -68,6 +75,8 @@ export function buildScene(track, timeMs, cache = {}) {
     maxSpeedKph: track.maxSpeedKph,
     sampleCount,
     track: normalized.points,
+    approx: track.approx,
+    positionApprox: state.coarseFix === true,
     fraction,
     marker: pointAtFraction(normalized.points, fraction),
     session: track.log.session,
@@ -76,5 +85,5 @@ export function buildScene(track, timeMs, cache = {}) {
 
 /** Precomputes the normalized track once for repeated frames. */
 export function createSceneCache(track) {
-  return { normalized: normalizePoints(track.points) };
+  return { normalized: normalizePoints(track.points, track.approx) };
 }

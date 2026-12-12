@@ -22,9 +22,11 @@ grr-drive-log/
 ## Build and test
 
 Requirements: JDK 17, Android SDK platform **37.1**, and a Weft checkout beside the repository at
-`../weft` (its `main` at the commit you want to test against). When that checkout is absent the build
-resolves the published Weft release pinned as `weft` in `gradle/libs.versions.toml` (`0.4.4`), so a
-clean clone builds without one; `-Pgrr.useLocalWeft=true` demands the source layout and fails instead
+`../weft` (its tree at the tag `release.yml` pins — `0.9.0` — unless you are deliberately testing
+another commit). When that checkout is absent the build resolves the published Weft release named by
+`weft` in `gradle/libs.versions.toml` (`0.9.0`), so a clean clone builds without one — and the
+pull-request gate builds exactly that way;
+`-Pgrr.useLocalWeft=true` demands the source layout and fails instead
 of falling back. With the checkout present the app consumes `weft-core`, `weft-designsystem-montage`,
 `weft-gps`, `weft-bluetooth`, `weft-live` and `weft-navigation` from it through
 `includeBuild("../weft")`; nothing has to be published first. The one design system the app installs
@@ -374,3 +376,14 @@ npm test
   length). Backups are off: `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml`
   excludes every domain from both cloud backup and device-to-device transfer, because the app's data is
   a GPS trail and the chosen car's Bluetooth address.
+- **Retention guard.** Because backups are off, a pruned drive exists nowhere else, so the first pass
+  that would delete anything is held: `RetentionGuardStore` (`SharedPreferencesRetentionGuardStore` on
+  Android) is empty on an install that has never agreed, and `DriveSessionController.retentionPass`
+  then publishes a `RetentionNotice` — count, bytes, and the ceilings that decided them — instead of
+  deleting. The home screen shows it above the session list with `백업 내보내기` (a ZIP of exactly the
+  sessions the pass would delete, written out of `files/drive-logs/` into `cache/share/`), `정리 실행`
+  (a dialog, then `approveRetention`, which records the agreement and runs the pass) and `나중에` (hides
+  the card for this session; the files stay and the next pass holds again). Every pass that does delete
+  reports it — in the stop message or as a snackbar on launch — so a log never disappears silently. The
+  archive is also the app's only whole-directory export path; a session list entry still shares one
+  session as JSON.

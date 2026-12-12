@@ -4,8 +4,8 @@ An Android drive recorder for the "모닝 그르릉" channel: it watches the pho
 records GPS traces into a versioned JSON session, and shows the sessions in a Compose Multiplatform UI
 written against the Weft design-system contract (Montage is the one installed leaf). The repository is a
 Weft app (`kmp-core-client-only` profile): top-level `core/<capability>` and `feature/<capability>`
-modules, a `build-logic` included build, no `shared/` wrapper. Weft main `e3a58ea` is consumed from
-source through a composite build.
+modules, a `build-logic` included build, no `shared/` wrapper. Weft `0.9.0` is consumed from
+source through a composite build when `../weft` is present, and from the published `0.9.0` otherwise.
 
 ## Module map
 
@@ -35,7 +35,7 @@ export ANDROID_HOME=/path/to/android-sdk
 cd overlay && npm test
 ```
 
-`../weft` must be a checkout of Weft main (`e3a58ea` or newer) with
+`../weft` must be a checkout of Weft at the tag `release.yml` pins (`0.9.0`) or newer with
 `./gradlew :weft-gradle-plugin:publishToMavenLocal` run once (add `:weft-core` and
 `:weft-designsystem:montage` when you want the leaf artifacts in `mavenLocal` for inspection), because
 the build includes it as a composite build and substitutes `weft-core`, `weft-designsystem-montage`,

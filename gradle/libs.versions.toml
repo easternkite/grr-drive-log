@@ -10,7 +10,12 @@ koin = "4.2.2"
 koin-compiler = "1.2.1"
 serialization = "1.11.0"
 activity = "1.13.0"
-weft = "0.4.4"
+# The one Weft version the build names: it selects `run.thespot.weft:weft-gradle-plugin` for
+# build-logic and is the fallback for a clone with no `../weft` sibling. `.github/workflows/
+# release.yml` pins the Weft SOURCE tree the APK is built from, and `verify.yml` fails when the two
+# disagree. No `weft-bom`: its calendar version would be a second number to keep in step.
+# See WEFT.md, "Weft version pins".
+weft = "0.9.0"
 navigation3 = "1.2.0"
 
 [libraries]

@@ -42,6 +42,12 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
   `CarLinkProbePolicy` — silence is retried, not read as a disconnect.
 - `RecorderSettingsStore` (with `InMemoryRecorderSettingsStore`) and `TimeSource` are the seams that
   make the controller testable.
+- Retention guard: `applyRetentionAtLaunch()`, `approveRetention()`, `dismissRetentionNotice()` and
+  `exportPendingRetention(destinationPath)` wrap `DriveLogStore.enforceRetention` in `retentionPass`,
+  which asks `pendingRetention` first and publishes a `ControllerState.retention` notice instead of
+  deleting while `RetentionGuardStore.acknowledgedAtMillis()` is `null` (the first pass on an install
+  that never agreed). `RetentionGuardStore` is the seam: `SharedPreferencesRetentionGuardStore` in the
+  app, `NeverAcknowledgedRetentionGuard` (holds forever) as the default for tests and previews.
 - OBD-II: `ObdTelemetrySource` (`status`, `canScan()`, `scan()`, `connect()`, `poll()`, `probe()`,
   `disconnect()`), `ObdStatus`, `ObdAdapterDevice`, `TimedObdTelemetry` and `UdsProbeState` are the
   platform-neutral contract; `AndroidElm327TelemetrySource` implements them over `weft-bluetooth`
@@ -129,7 +135,7 @@ stays plain Kotlin with injected time, scope and stores; only the Bluetooth/Andr
 It depends on `:core:drivelog` for the schema, codec and store contract, on `weft-core`, `weft-gps`,
 `weft-bluetooth`, `weft-live` and Koin, and on coroutines. `:feature:home` and `:androidApp` depend on it; it never
 depends on them. Android types are limited to `androidMain` (`AndroidCarLinkSource`,
-`SharedPreferencesSettingsStore`, `FileDriveLogStore`). The parent map is
+`SharedPreferencesSettingsStore`, `SharedPreferencesRetentionGuardStore`, `FileDriveLogStore`). The parent map is
 [the repository AGENTS.md](../../AGENTS.md).
 
 ## Rules

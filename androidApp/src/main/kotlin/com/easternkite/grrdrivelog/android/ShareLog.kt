@@ -27,6 +27,24 @@ object ShareLog {
         )
     }
 
+    /**
+     * Hands a ZIP the controller already wrote to another app.
+     *
+     * The archive sits under `cache/share/`, which is the one directory `res/xml/file_paths.xml`
+     * exposes; nothing here copies its bytes a second time, so a backup of a few hundred sessions costs
+     * no extra storage.
+     */
+    fun shareArchive(activity: Activity, archive: File, sessionCount: Int) {
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", archive)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "GRR Drive Log 보관 백업 ($sessionCount)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        activity.startActivity(Intent.createChooser(send, "주행 로그 백업 내보내기"))
+    }
+
     private fun shareFile(
         activity: Activity,
         json: String,

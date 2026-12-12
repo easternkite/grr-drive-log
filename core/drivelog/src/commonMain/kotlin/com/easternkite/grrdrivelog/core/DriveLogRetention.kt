@@ -20,6 +20,34 @@ public data class DriveLogFile(
 )
 
 /**
+ * What one retention pass would delete, in the terms the driver has to judge it by.
+ *
+ * The policy is fixed by the app, so the only thing a driver can be shown before a pass is what the
+ * pass is about to cost: how many sessions, how many bytes, and the ceilings that decided it. A plan
+ * with no [ids] is the ordinary case and means the directory is inside every ceiling.
+ */
+public data class DriveLogRetentionPlan(
+    /** Ids the pass would delete, oldest first, exactly as [DriveLogRetention.deletions] orders them. */
+    public val ids: List<String> = emptyList(),
+    /** Bytes those sessions occupy together, counted from the file metadata the pass already read. */
+    public val bytes: Long = 0L,
+    /** Count ceiling the plan was computed against, for the notice that quotes it. */
+    public val maxFiles: Int = DriveLogRetention.DEFAULT_MAX_FILES,
+    /** Byte ceiling the plan was computed against, in bytes. */
+    public val maxTotalBytes: Long = DriveLogRetention.DEFAULT_MAX_TOTAL_BYTES,
+    /** How many newest sessions the policy protects whatever else it does. */
+    public val keepNewest: Int = DriveLogRetention.DEFAULT_KEEP_NEWEST,
+    /** Age past which the policy drops a session whatever the size of the directory, in millis. */
+    public val maxAgeMillis: Long = DriveLogRetention.DEFAULT_MAX_AGE_MILLIS,
+) {
+    /** How many sessions the pass would delete. */
+    public val count: Int get() = ids.size
+
+    /** True when the directory is inside every ceiling and a pass would delete nothing. */
+    public val isEmpty: Boolean get() = ids.isEmpty()
+}
+
+/**
  * How many drive logs the app keeps, and which ones it drops.
  *
  * Nothing used to prune `files/drive-logs/`: a session keeps its samples and its 5–10 Hz `motion`
@@ -49,6 +77,34 @@ public data class DriveLogRetention(
     public val maxAgeMillis: Long = DEFAULT_MAX_AGE_MILLIS,
     public val recentlyWrittenMillis: Long = DEFAULT_RECENTLY_WRITTEN_MILLIS,
 ) {
+    /**
+     * What a pass would delete for [files] at [nowMillis], without deleting anything.
+     *
+     * The same [deletions] list, with the bytes those sessions occupy and the ceilings that decided it,
+     * so a caller can show the driver what a pass is about to cost before it runs. Nothing here reads a
+     * file body: the numbers come from the metadata the policy already needs.
+     */
+    public fun plan(files: List<DriveLogFile>, nowMillis: Long): DriveLogRetentionPlan {
+        val ids = deletions(files, nowMillis)
+        if (ids.isEmpty()) {
+            return DriveLogRetentionPlan(
+                maxFiles = maxFiles,
+                maxTotalBytes = maxTotalBytes,
+                keepNewest = keepNewest,
+                maxAgeMillis = maxAgeMillis,
+            )
+        }
+        val byId = files.associateBy { file -> file.id }
+        return DriveLogRetentionPlan(
+            ids = ids,
+            bytes = ids.sumOf { id -> byId[id]?.sizeBytes?.coerceAtLeast(0L) ?: 0L },
+            maxFiles = maxFiles,
+            maxTotalBytes = maxTotalBytes,
+            keepNewest = keepNewest,
+            maxAgeMillis = maxAgeMillis,
+        )
+    }
+
     /**
      * The ids to delete for [files] at [nowMillis], oldest first.
      *

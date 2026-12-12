@@ -57,7 +57,30 @@ included build.
 | Koin | 4.2.2 with Annotations; Compiler Plugin 1.2.1 | Weft catalog and Koin plugin |
 | Navigation 3 | 1.2.0 | AndroidX `navigation3-runtime` |
 | Ktor / Ktorfit | not used | client-only app, no HTTP |
-| Weft | main `e3a58ea` (PR #30 merge) via composite build (`weft-core`, `weft-designsystem-montage`, `weft-gps`, `weft-bluetooth`, `weft-live`, `weft-navigation`) | `includeBuild("../weft")` |
+| Weft | `0.9.0` tag via composite build (`weft-core`, `weft-designsystem-montage`, `weft-gps`, `weft-bluetooth`, `weft-live`, `weft-navigation`); the same number is the Maven Central fallback | `includeBuild("../weft")` / `release.yml` `ref:` |
+
+### Weft version pins
+
+Three numbers can describe Weft here, and this project uses two of them.
+
+| Where | What it names | Value |
+| --- | --- | --- |
+| `gradle/libs.versions.toml` `weft` | the `run.thespot.weft:weft-gradle-plugin` build-logic applies, and the published artifacts a clone with no `../weft` sibling compiles against | `0.9.0` |
+| `.github/workflows/release.yml` `ref:` | the Weft source tag the release APK is built from through the composite build | `0.9.0` |
+| `run.thespot.weft:weft-bom` | not declared. The platform carries a calendar version (`2026.12.10` for `0.9.0`) and constrains the same leaves the single `version.ref` already pins, so it would add a second number to keep in step and remove nothing | — |
+
+- The two values are equal, and `.github/workflows/verify.yml` fails the PR gate when they are not.
+  Before that guard, v0.2.22 and v0.2.23 released against the 0.7.0 source tree while a clean clone
+  still compiled against 0.4.4 — the gate proved nothing about the artifact users install.
+- Move them in one commit, with a verified build: `./gradlew check` on a clean clone (published
+  artifacts, no `../weft`) and an `assembleDebug` against the source tag. If that fails, revert both
+  numbers in the same change.
+- `0.9.0` is additive over `0.7.0` for everything this app calls: the slot `WeftTopBar` is unchanged,
+  `WeftSlider` and `WeftSegmentedControl` are new (`GrrSlider` exists because the pin lacked the
+  former), the data `WeftTopBar` only gained a defaulted `subtitle`, and `run.thespot.weft.verify`
+  differs by one capability-registry entry. The toolchain pairing is unchanged — 0.7.0, 0.8.0 and
+  0.9.0 all ship Kotlin 2.5.0/AGP 9.3.1 while this app compiles with Kotlin 2.4.21, as it already
+  does against the 0.7.0 tree.
 
 ## Design system and edge-to-edge
 

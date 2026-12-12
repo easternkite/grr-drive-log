@@ -6,6 +6,12 @@
  * not spin the marker the wrong way, and a long gap (tunnel, lost fix) holds the car in place instead
  * of sliding it across the map.
  *
+ * A coarse fix (`apx`) is the one exception on the position channels. The recorder keeps it so the
+ * route does not tear, but its accuracy is measured in tens to hundreds of meters — a tunnel's
+ * network fix can sit a block off the road. So a leg is measured only between trusted fixes: an
+ * approximate point never adds distance, and the route carries its gap rather than a plausible-looking
+ * detour. The bearing is never derived from a leg that touches one, either.
+ *
  * The HUD channels are a different problem: interpolating the speed, the RPM or the brake between two
  * fixes a second apart is why a hard stop arrived half a beat late. When the log carries the high-rate
  * `motion` timeline, the entry in effect at the frame time supplies those channels (and the g values
@@ -39,11 +45,35 @@ export function createTrack(log, options = {}) {
   const samples = log.samples;
   const motion = Array.isArray(log.motion) ? log.motion : [];
   const count = samples.length;
+  const approx = samples.map((sample) => sample.apx === true);
   const cumulative = new Float64Array(count);
-  for (let i = 1; i < count; i += 1) {
-    const a = samples[i - 1];
-    const b = samples[i];
-    cumulative[i] = cumulative[i - 1] + haversineMeters(a.lat, a.lon, b.lat, b.lon);
+  // Distance is measured between trusted fixes: a coarse point's own error would be added to every
+  // leg it takes part in, and the recorder wrote it to keep the route continuous, not to move it.
+  let lastTrusted = -1;
+  for (let i = 0; i < count; i += 1) {
+    if (approx[i]) {
+      cumulative[i] = lastTrusted >= 0 ? cumulative[lastTrusted] : 0;
+      continue;
+    }
+    if (lastTrusted >= 0) {
+      const a = samples[lastTrusted];
+      const b = samples[i];
+      cumulative[i] = cumulative[lastTrusted] + haversineMeters(a.lat, a.lon, b.lat, b.lon);
+    }
+    lastTrusted = i;
+  }
+
+  const previousTrusted = new Int32Array(count).fill(-1);
+  let seen = -1;
+  for (let i = 0; i < count; i += 1) {
+    if (!approx[i]) seen = i;
+    previousTrusted[i] = seen;
+  }
+  const nextTrusted = new Int32Array(count).fill(-1);
+  seen = -1;
+  for (let i = count - 1; i >= 0; i -= 1) {
+    if (!approx[i]) seen = i;
+    nextTrusted[i] = seen;
   }
 
   const bearings = new Float64Array(count);
@@ -53,8 +83,13 @@ export function createTrack(log, options = {}) {
       bearings[i] = sample.brg;
       continue;
     }
-    const previous = samples[i - 1];
-    const next = samples[i + 1];
+    // A coarse fix says nothing about which way the car points: hold the last real heading.
+    if (approx[i]) {
+      bearings[i] = i > 0 ? bearings[i - 1] : 0;
+      continue;
+    }
+    const previous = i > 0 && previousTrusted[i - 1] >= 0 ? samples[previousTrusted[i - 1]] : null;
+    const next = i + 1 < count && nextTrusted[i + 1] >= 0 ? samples[nextTrusted[i + 1]] : null;
     if (previous && haversineMeters(previous.lat, previous.lon, sample.lat, sample.lon) > STATIONARY_METERS) {
       bearings[i] = bearingDegrees(previous.lat, previous.lon, sample.lat, sample.lon);
     } else if (next && haversineMeters(sample.lat, sample.lon, next.lat, next.lon) > STATIONARY_METERS) {
@@ -77,6 +112,7 @@ export function createTrack(log, options = {}) {
     bearings,
     cumulative,
     points,
+    approx,
     durationMs: sessionDurationMs(log),
     totalMeters: count > 0 ? cumulative[count - 1] : 0,
     maxSpeedKph,
@@ -180,6 +216,7 @@ export function sampleAt(track, timeMs, options = {}) {
       lateralG: null,
       longitudinalG: null,
       obdHold: false,
+      coarseFix: false,
       index: -1,
       held: false,
     };
@@ -209,6 +246,7 @@ export function sampleAt(track, timeMs, options = {}) {
         lateralG: current.glat ?? null,
         longitudinalG: current.glon ?? null,
         obdHold: current.ohd === true,
+        coarseFix: current.apx === true,
         index,
         held,
       },
@@ -253,6 +291,8 @@ export function sampleAt(track, timeMs, options = {}) {
       lateralG: lerpNullable(current.glat, next.glat, ratio),
       longitudinalG: lerpNullable(current.glon, next.glon, ratio),
       obdHold: false,
+      // Once the frame moves off the fix toward a coarse one, its position is coarse too.
+      coarseFix: current.apx === true || (ratio > 0 && next.apx === true),
       index,
       held: false,
     },

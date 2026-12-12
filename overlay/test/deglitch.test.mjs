@@ -54,15 +54,17 @@ test('keeps folding a torn pair the recorded course supports', () => {
 
 test('releases a fold when the trusted angle is the stale one', () => {
   // 27° adopted while parking, then a straight 30 km/h stretch: the honest 1.6° readings are one
-  // tier below the stale angle and would fold onto it for as long as the drive lasts.
+  // tier below the stale angle and would fold onto it for as long as the drive lasts. The reading
+  // already folded before the course could outvote the angle is corrected with the rest.
   const straight = (angles) => angles.map((str, index) => ({ t: index * 1000, kph: 30, str, brg: 90 }));
   const withCourse = deglitchSamples(straight([27, 27, 1.6, 1.6, 1.6, 1.6]));
   assert.deepEqual(
     withCourse.samples.map((sample) => sample.str),
-    [27, 27, 27.2, 1.6, 1.6, 1.6],
+    [27, 27, 1.6, 1.6, 1.6, 1.6],
   );
   assert.equal(withCourse.released, 1);
-  assert.equal(withCourse.folded, 1);
+  assert.equal(withCourse.folded, 0);
+  assert.equal(withCourse.corrected, 1);
 
   // The same log without a course keeps the old rules, which cannot see the stale angle at all.
   const withoutCourse = deglitchSamples(straight([27, 27, 1.6, 1.6, 1.6, 1.6]).map(({ brg, ...rest }) => rest));
@@ -71,6 +73,29 @@ test('releases a fold when the trusted angle is the stale one', () => {
     [27, 27, 27.2, 27.2, 27.2, 27.2],
   );
   assert.equal(withoutCourse.released, 0);
+  assert.equal(withoutCourse.corrected, 0);
+});
+
+test('corrects the folds a release proves wrong and leaves later readings alone', () => {
+  // A stale 27° anchor holds a straight 24 km/h stretch (each honest reading folds onto it) until the
+  // course releases it. Every folded reading is rewritten, and the glat derived from the wrong angle
+  // is recomputed from the right one.
+  const inputs = [
+    { t: 0, kph: 20, str: 27, brg: 90, glat: 0.2 },
+    { t: 1000, kph: 24, str: 1.6, brg: 90, glat: 0.19 },
+    { t: 2000, kph: 24, str: 1.6, brg: 90, glat: 0.19 },
+    { t: 3000, kph: 24, str: 1.6, brg: 90, glat: 0.19 },
+  ];
+  const { samples, corrected, released, gRecomputed } = deglitchSamples(inputs);
+  assert.deepEqual(
+    samples.map((sample) => sample.str),
+    [27, 1.6, 1.6, 1.6],
+  );
+  assert.equal(released, 1);
+  assert.equal(corrected, 2);
+  assert.ok(gRecomputed >= corrected);
+  // A corrected fold is the input sample again, glat included: the tool never invents a channel.
+  assert.deepEqual(samples[1], inputs[1]);
 });
 
 test('follows a real tier-sized movement the recorded course confirms', () => {
@@ -97,13 +122,14 @@ test('keeps folding a torn reading that arrives after the guard has warmed up', 
     { t: 3000, kph: 60, str: 26.0, brg: 121 },
     { t: 4000, kph: 60, str: -25.4, brg: 131.2 },
   ];
-  const { samples, folded, released } = deglitchSamples(inputs);
+  const { samples, folded, released, corrected } = deglitchSamples(inputs);
   assert.deepEqual(
     samples.map((sample) => sample.str),
-    [0.2, 0.2, 0.2, 26, 25.8],
+    [0.2, 25.8, 25.8, 26, 25.8],
   );
-  assert.equal(folded, 3);
+  assert.equal(folded, 1);
   assert.equal(released, 1);
+  assert.equal(corrected, 2);
 });
 
 test('reaches the course evidence span at the recorder half-second cadence', () => {
@@ -111,12 +137,13 @@ test('reaches the course evidence span at the recorder half-second cadence', () 
   // be kept by coverage, or the guard abstains for the whole drive.
   const inputs = Array.from({ length: 8 }, (_, index) => ({ t: index * 500, kph: 30, str: 1.6, brg: 90 }));
   inputs[0] = { t: 0, kph: 30, str: 27, brg: 90 };
-  const { samples, released } = deglitchSamples(inputs);
+  const { samples, released, corrected } = deglitchSamples(inputs);
   assert.deepEqual(
     samples.map((sample) => sample.str),
-    [27, 27.2, 27.2, 27.2, 1.6, 1.6, 1.6, 1.6],
+    [27, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6],
   );
   assert.equal(released, 1);
+  assert.equal(corrected, 3);
 });
 
 test('folds two tiers at highway speed but only one between 20 and 40 km/h', () => {

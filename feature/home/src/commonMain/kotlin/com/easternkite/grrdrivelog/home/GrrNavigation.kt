@@ -216,6 +216,9 @@ private fun grrActions(
             navigator.pop()
         }
     },
+    onApproveRetention = { scope.launch { controller.approveRetention() } },
+    onDismissRetention = { controller.dismissRetentionNotice() },
+    onExportRetentionBackup = { host.shareRetentionBackup() },
     onRefresh = { scope.launch { controller.refreshSessions() } },
     onDismissMessage = { controller.clearMessage() },
 )

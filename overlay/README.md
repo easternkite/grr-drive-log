@@ -67,9 +67,15 @@ the recorder's 500 ms cadence still reaches it — and the reading being release
 course change it produced, so an older stretch of honest readings cannot admit a new torn one. A
 log without a course is cleaned exactly as before.
 
+A release needs a couple of seconds of course, so the first reading or two of a stale stretch is
+already folded by the time the evidence arrives (the 12/06 log publishes `-1.1°` as `-26.7°` for one
+second at 24 km/h). The app cannot go back over a sample it has written; this tool can, so it
+rewrites the folds the release proves wrong and reports them as `corrected`. That is the only
+difference from the live filter — the rules are the same.
+
 ```bash
 node tools/deglitch-steering.mjs --in grr-drive-20261206T063354-c4a5.json --out clean.json
-# wrote clean.json: 1256 samples, 1255 with str, 293 tier step(s) folded, 2 spike(s) held, ...
+# wrote clean.json: 1256 samples, 1255 with str, 293 tier step(s) folded, 2 spike(s) held, 7 fold(s) released by the course, 3 corrected, ...
 ```
 
 ### Browser preview

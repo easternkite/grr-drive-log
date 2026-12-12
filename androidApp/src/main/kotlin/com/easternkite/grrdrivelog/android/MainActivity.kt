@@ -22,6 +22,7 @@ import com.easternkite.grrdrivelog.home.GrrApp
 import com.easternkite.grrdrivelog.home.GrrHostActions
 import com.easternkite.grrdrivelog.recording.BondedBluetoothDevice
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.TimeZone
 
 /** The single screen host and adapter for actions that require the Android lifecycle. */
@@ -258,6 +259,27 @@ class MainActivity : ComponentActivity(), GrrHostActions {
 
     override fun shareProbe(fileName: String, json: String) {
         ShareLog.shareProbe(this, json, fileName)
+    }
+
+    /**
+     * Writes the sessions a held retention pass would delete into one ZIP and opens the share sheet.
+     *
+     * The files are zipped straight out of `files/drive-logs/` into `cache/share/`, so the driver can
+     * put them somewhere safe before the pass runs; the chooser is the only way out of the app, and a
+     * share that nobody completes leaves the sessions where they were.
+     */
+    override fun shareRetentionBackup() {
+        app.appScope.launch {
+            val directory = File(cacheDir, "share").apply { mkdirs() }
+            val name = "grr-drive-logs-backup-${System.currentTimeMillis()}.zip"
+            val archive = File(directory, name)
+            val count = app.controller.exportPendingRetention(archive.absolutePath)
+            if (count > 0) {
+                ShareLog.shareArchive(this@MainActivity, archive, count)
+            } else {
+                app.controller.postMessage("내보낼 로그가 없습니다")
+            }
+        }
     }
 
     /**

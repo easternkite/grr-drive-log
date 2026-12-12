@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.android
 
 import android.app.Application
+import android.util.Log
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
@@ -27,6 +28,10 @@ import run.thespot.weft.sensor.gps.initializeWeftGps
  * [GrrAppModule], and Koin owns the wiring while Compose reads plain state flows.
  */
 class GrrApplication : Application() {
+    private companion object {
+        const val TAG: String = "GrrApplication"
+    }
+
     public lateinit var koin: Koin
         private set
     lateinit var weft: Weft
@@ -86,8 +91,10 @@ class GrrApplication : Application() {
                 controller.postMessage("이전 주행 기록을 복구했습니다 · ${recovered.stats.sampleCount}개 지점")
             }
             // Then prune: a phone that records a commute every day would otherwise keep every track
-            // forever. A pass reads file metadata only and never touches the session just recovered.
-            runCatching { store.enforceRetention(System.currentTimeMillis()) }
+            // forever. A pass reads file metadata only and never touches the session just recovered,
+            // and the controller holds the first pass on an install that never agreed to one — the
+            // directory that has just been pruned is the only copy of those drives.
+            runCatching { controller.applyRetentionAtLaunch() }
             carLinkSource.start()
             controller.start()
         }
@@ -127,12 +134,21 @@ class GrrApplication : Application() {
      * never seen and then miss the day it really went. The profiles are re-read instead, and a link
      * that is really up publishes `CONNECTED` from that answer, which is what starts the session (and
      * cancels a grace stop the same callback had scheduled).
+     *
+     * The callback names the device that appeared, and an association can outlast the car it was made
+     * for (a new head unit, or the wireless Android Auto dongle the driver picked in the chooser).
+     * Only the selected car may start the service: the order stays synchronous because the start has
+     * to land inside the callback's allowed window, and the re-read below runs either way.
      */
     fun onCompanionDeviceAppeared(deviceAddress: String?) {
+        if (carLinkSource.isSelectedCarAddress(deviceAddress)) {
+            DriveSessionService.startFromCarLink(this)
+        } else {
+            Log.i(TAG, "presence for a device that is not the selected car: $deviceAddress")
+        }
         appScope.launch {
             runCatching { carLinkSource.confirmConnected() }
         }
-        DriveSessionService.startFromCarLink(this)
     }
 
     /** Called by the CompanionDeviceManager service when the associated car disappears. */
