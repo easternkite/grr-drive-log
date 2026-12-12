@@ -378,10 +378,17 @@ public class DriveSessionController(
                 finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동 거리가 짧아 저장하지 않았습니다"
                 else -> null
             }
+            // A close-out whose write did not reach the disk is not "saved"; saying so is the only
+            // signal the driver gets, and it is true even when a cause message is overridden in.
+            val saveFailed = !finished.saved && finished.discardReason == null
             mutableState.update {
                 it.copy(
                     lastFinished = finished,
-                    message = overrideMessage ?: joinedMessages(savedMessage, retentionClause),
+                    message = if (saveFailed) {
+                        SAVE_FAILED_MESSAGE
+                    } else {
+                        overrideMessage ?: joinedMessages(savedMessage, retentionClause)
+                    },
                 )
             }
         }
@@ -1505,6 +1512,9 @@ public class DriveSessionController(
 
         /** Status notice shown when the session ends automatically because the engine stopped. */
         const val IGNITION_OFF_STOP_MESSAGE: String = "시동이 꺼진 것으로 보여 기록을 종료했습니다"
+
+        /** Shown when the final write did not reach the disk; the session marker is kept for recovery. */
+        const val SAVE_FAILED_MESSAGE: String = "주행 로그 저장에 실패했습니다 · 이전 기록은 다음 실행에서 복구됩니다"
 
         /** Status notice shown when the car link opened the session. */
         const val CAR_LINK_START_MESSAGE: String = "차량 블루투스 연결로 기록을 시작했습니다"

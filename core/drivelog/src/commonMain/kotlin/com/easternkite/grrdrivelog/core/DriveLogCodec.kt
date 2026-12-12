@@ -154,6 +154,7 @@ public object DriveLogCodec {
             "approx" to gps.approximateSamples,
             "gaps" to gps.gapCount,
             "reacquire" to gps.noFixReacquireCount,
+            "freezeGaps" to gps.freezeGaps,
         )
         counters.firstOrNull { (_, value) -> value < 0 }?.let { (name, value) ->
             throw DriveLogFormatException(
@@ -165,6 +166,12 @@ public object DriveLogCodec {
             throw DriveLogFormatException(
                 reason = DriveLogFormatException.Reason.INVALID_DIAG,
                 message = "diag gapMillis is negative: ${gps.gapMillis}",
+            )
+        }
+        if (gps.freezeGapMillis < 0L) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag freezeGapMillis is negative: ${gps.freezeGapMillis}",
             )
         }
     }

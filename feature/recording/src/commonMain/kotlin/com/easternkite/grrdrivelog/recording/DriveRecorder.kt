@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToLong
 
@@ -120,6 +122,16 @@ public class DriveRecorder(
     private val steeringFilter: SteeringAngleFilter = SteeringAngleFilter()
     private val gForces: GForceEstimator = GForceEstimator()
     private val lock = RecorderLock()
+    /**
+     * Serializes the two writers of one session file: the periodic checkpoint and the close-out.
+     *
+     * A checkpoint write is a blocking file write on `Dispatchers.IO`. Android freezes a whole process
+     * mid-write (the 12/12 log stopped exactly on a checkpoint at 736 s and resumed two hours later),
+     * so a checkpoint can come back to life after the close-out and put its older snapshot on top of
+     * the finished log. The two writes now run one after the other, and the checkpoint re-checks the
+     * session inside the lock before it writes.
+     */
+    private val writeMutex = Mutex()
     /** What the GPS pipeline rejected and where it stalled; copied into the log at every write. */
     private val diag: MutableGpsDiag = MutableGpsDiag()
 
@@ -261,15 +273,20 @@ public class DriveRecorder(
         val stats = pending.log.stats()
         val reason = CarTriggerPolicy(settings).discardReason(meta.trigger.kind, stats, pending.hasObdTelemetry)
         val keep = reason == null
-        // File I/O stays outside the lock: the GPS collector must not wait for the disk.
-        val saved = if (keep) {
-            runCatching { store.save(pending.log) }.isSuccess
-        } else {
-            runCatching { store.delete(meta.id) }.isSuccess
+        // File I/O stays outside the lock: the GPS collector must not wait for the disk. It does hold
+        // the write mutex, so a checkpoint resumed after a freeze cannot overwrite this close-out.
+        val saved = writeMutex.withMutex {
+            if (keep) {
+                runCatching { store.save(pending.log) }.isSuccess
+            } else {
+                runCatching { store.delete(meta.id) }.isSuccess
+            }
         }
-        // The marker goes only after the final write, so a death between the two leaves a marker whose
-        // log already carries an end time — and recovery clears it without touching the log.
-        runCatching { markers.clear(meta.id) }
+        // The marker goes only after the final write reached the disk, so a death between the two leaves
+        // a marker whose log already carries an end time — and recovery clears it without touching the
+        // log. A write that failed keeps it: the marker is the only pointer a later run has to the
+        // checkpoint that is still open, and dropping it is what left the 12/12 log to an orphan pass.
+        if (saved) runCatching { markers.clear(meta.id) }
         lock.withLock {
             current = null
             samples.clear()
@@ -541,11 +558,15 @@ public class DriveRecorder(
             if (!running) return
             val log = lock.withLock {
                 val meta = current ?: return@withLock null
-                if (samples.isEmpty()) null else buildLog(meta)
+                if (stopping || samples.isEmpty()) null else buildLog(meta)
             }
             // The snapshot is taken under the lock; the disk write is not. A failing checkpoint must
             // not escape into the app scope, where an uncaught exception ends the process.
-            if (log != null) runCatching { store.save(log) }
+            if (log == null) continue
+            writeMutex.withMutex {
+                // A close-out may have run while this checkpoint waited for the write lock.
+                if (lock.withLock { current != null && !stopping }) runCatching { store.save(log) }
+            }
         }
     }
 
@@ -557,6 +578,7 @@ public class DriveRecorder(
      * instant the recovered log closes at.
      */
     private suspend fun heartbeatLoop(id: String) {
+        var previousBeatAt = 0L
         while (true) {
             kotlinx.coroutines.delay(settings().heartbeatIntervalMillis.coerceAtLeast(MIN_HEARTBEAT_INTERVAL_MILLIS))
             val now = time.nowMillis()
@@ -564,6 +586,15 @@ public class DriveRecorder(
             lock.withLock {
                 val meta = current
                 if (meta != null) {
+                    // A beat that arrives long after its delay says the process was not running: Android's
+                    // App Freezer stopped every thread, or the phone slept. Nothing was recorded in that
+                    // stretch, so the log says how long it was instead of leaving a silent hole that a
+                    // reader would take for a drive.
+                    if (previousBeatAt > 0L && now - previousBeatAt >= FREEZE_GAP_MIN_MILLIS) {
+                        diag.freezeGaps += 1
+                        diag.freezeGapMillis += now - previousBeatAt
+                    }
+                    previousBeatAt = now
                     current = meta.copy(heartbeatAtMillis = now)
                     running = true
                 }
@@ -648,6 +679,14 @@ public class DriveRecorder(
 
         /** How often the no-fix watchdog looks at the clock. */
         const val GPS_WATCHDOG_TICK_MILLIS: Long = 5_000L
+
+        /**
+         * A heartbeat later than this after its own delay means the process was stopped, not slow.
+         *
+         * Twelve heartbeat periods: long enough that a loaded phone or a short doze does not count,
+         * short enough that one freeze is one counted stretch.
+         */
+        const val FREEZE_GAP_MIN_MILLIS: Long = 60_000L
     }
 
     /** Mutable counters for one session, copied into the log at every write. */
@@ -659,6 +698,8 @@ public class DriveRecorder(
         var gapCount: Int = 0
         var gapMillis: Long = 0L
         var noFixReacquireCount: Int = 0
+        var freezeGaps: Int = 0
+        var freezeGapMillis: Long = 0L
 
         fun reset() {
             droppedLowAccuracy = 0
@@ -668,6 +709,8 @@ public class DriveRecorder(
             gapCount = 0
             gapMillis = 0L
             noFixReacquireCount = 0
+            freezeGaps = 0
+            freezeGapMillis = 0L
         }
 
         /** Records one hole in the fix stream: no fix at all arrived for [holeMillis]. */
@@ -686,6 +729,8 @@ public class DriveRecorder(
                 gapCount = gapCount,
                 gapMillis = gapMillis,
                 noFixReacquireCount = noFixReacquireCount,
+                freezeGaps = freezeGaps,
+                freezeGapMillis = freezeGapMillis,
             )
         }
     }

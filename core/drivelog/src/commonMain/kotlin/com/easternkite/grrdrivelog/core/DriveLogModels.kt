@@ -341,11 +341,25 @@ public data class GpsDiag(
 
     /** Times the GPS listener was torn down and re-registered after [GPS_STALL_MIN_MILLIS] of silence. */
     @SerialName("reacquire") public val noFixReacquireCount: Int = 0,
+
+    /**
+     * Times the process stopped running in the middle of the session (Android's App Freezer, or sleep).
+     *
+     * The recorder's heartbeat is a gap-free clock while the process runs, so a beat that arrives far
+     * after its delay is the one signal an app has that the platform stopped it. Nothing was recorded
+     * in that stretch; the 12/12 drive lost two hours to one such stop, and the log used to say nothing
+     * about it.
+     */
+    @SerialName("freezeGaps") public val freezeGaps: Int = 0,
+
+    /** Total length of those stopped stretches, in milliseconds. */
+    @SerialName("freezeGapMillis") public val freezeGapMillis: Long = 0L,
 ) {
     /** True when nothing was measured, so the block is not written at all. */
     public val isEmpty: Boolean
         get() = droppedLowAccuracy == 0 && droppedImplausibleJump == 0 && swallowedStationary == 0 &&
-            approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0
+            approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0 &&
+            freezeGaps == 0 && freezeGapMillis == 0L
 }
 
 /** A gap between two incoming fixes shorter than this is ordinary 1 Hz jitter. */

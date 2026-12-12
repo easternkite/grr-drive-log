@@ -154,10 +154,14 @@ class DriveSessionService : Service() {
         isRunning = false
         // The system can destroy the service while a session is still open (reclaiming the process's
         // foreground slot, or the task being swiped away). The session is closed on the process scope
-        // and uncancellable, because this service scope is cancelled on the next line.
+        // and uncancellable, because this service scope is cancelled on the next line. The result is
+        // posted from here as well: the observer that normally reports it dies with this scope, so a
+        // stop this service performs itself used to write a log and tell the driver nothing.
         if (::app.isInitialized && app.controller.state.value.recorder.isRecording) {
+            val context = applicationContext
             app.appScope.launch {
-                withContext(NonCancellable) { app.controller.stopRecording(StopCause.SERVICE_DESTROY) }
+                val finished = withContext(NonCancellable) { app.controller.stopRecording(StopCause.SERVICE_DESTROY) }
+                if (finished != null) postFinishedNotification(context, finished)
             }
         }
         releaseWakeLock()
@@ -311,8 +315,10 @@ class DriveSessionService : Service() {
      * It uses its own id, so it survives the foreground notification disappearing and stays in the
      * shade until the driver reads it; tapping it opens the app.
      */
-    private fun postFinishedNotification(finished: FinishedSession?) {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
+    private fun postFinishedNotification(finished: FinishedSession?) = postFinishedNotification(this, finished)
+
+    private fun postFinishedNotification(context: Context, finished: FinishedSession?) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val text = when {
             finished == null -> "기록이 끝났습니다"
             finished.saved -> buildString {
@@ -328,12 +334,12 @@ class DriveSessionService : Service() {
             else -> "저장하지 않았습니다"
         }
         val open = PendingIntent.getActivity(
-            this,
+            context,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
             .setContentTitle("주행 기록이 종료되었습니다")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
