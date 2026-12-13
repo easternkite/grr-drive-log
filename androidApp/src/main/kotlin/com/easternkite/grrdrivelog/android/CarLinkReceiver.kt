@@ -43,6 +43,16 @@ class CarLinkReceiver : BroadcastReceiver() {
                 return
             }
 
+            BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                // The transport under both profiles came up. It names no profile, which is why it is
+                // passed through [GrrApplication.onSystemCarEvent]'s ACL branch rather than being
+                // folded into a profile claim — but it is what a head unit whose profile query stays
+                // silent still produces, and it is what wakes the app for that drive.
+                device = intent.device()
+                connected = true
+                profile = null
+            }
+
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                 // The ACL link is the transport under both profiles: if it drops, the car is gone.
                 device = intent.device()

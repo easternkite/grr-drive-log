@@ -21,6 +21,7 @@ import com.easternkite.grrdrivelog.home.formatDuration
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.DiscardReason
 import com.easternkite.grrdrivelog.recording.FinishedSession
+import com.easternkite.grrdrivelog.recording.drive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,22 @@ class DriveSessionService : Service() {
         app = application as GrrApplication
         isRunning = true
         createChannel()
+        app.diagEvents.record("svc:create", null)
+    }
+
+    /**
+     * A memory-pressure callback is the one place the app is told the process is a candidate for the
+     * system's next kill. It used to be ignored entirely, so a drive that ended under memory pressure
+     * had nothing to say for itself; it is a line in the black box now.
+     */
+    override fun onTrimMemory(level: Int) {
+        if (::app.isInitialized) app.diagEvents.record("mem:trim", level.toString())
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        if (::app.isInitialized) app.diagEvents.record("mem:low", null)
+        super.onLowMemory()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -79,6 +96,7 @@ class DriveSessionService : Service() {
             ACTION_CAR_LINK -> startedFromCarLink = true
             ACTION_START -> startedFromCarLink = false
         }
+        app.diagEvents.record("svc:start", "action=${intent?.action ?: "restart"} carLink=$startedFromCarLink")
         if (!startForegroundSafely()) {
             // No host means no start: a request the controller is holding must not be applied, or the
             // session would record with no notification, no wake lock and no foreground slot — the ghost
@@ -133,11 +151,15 @@ class DriveSessionService : Service() {
             if (startedFromCarLink) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             if (tryStartForeground(notification, types)) {
                 mediaTypeApplied = mediaTypeApplied || exhaustPlaying
+                app.diagEvents.record("fgs:ok", "types=$types")
                 return true
             }
             Log.w(TAG, "foreground types $types refused; retrying with location only")
+            app.diagEvents.record("fgs:retry", "types=$types")
         }
-        return tryStartForeground(notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        val started = tryStartForeground(notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        app.diagEvents.record(if (started) "fgs:ok" else "fgs:refused", "types=location")
+        return started
     }
 
     private fun tryStartForeground(notification: Notification, types: Int): Boolean = try {
@@ -149,12 +171,15 @@ class DriveSessionService : Service() {
         true
     } catch (error: SecurityException) {
         Log.w(TAG, "foreground start refused: missing permission or type precondition", error)
+        app.diagEvents.record("fgs:security", "types=$types ${error.message}")
         false
     } catch (error: IllegalStateException) {
         Log.w(TAG, "foreground start not allowed", error)
+        app.diagEvents.record("fgs:not_allowed", "types=$types ${error.message}")
         false
     } catch (error: RuntimeException) {
         Log.w(TAG, "foreground start failed", error)
+        app.diagEvents.record("fgs:failed", "types=$types ${error.message}")
         false
     }
 
@@ -162,6 +187,7 @@ class DriveSessionService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (::app.isInitialized) app.diagEvents.record("svc:destroy", "recording=${app.controller.state.value.recorder.isRecording}")
         // The service is going away and with it the only thing that keeps the process foreground: a start
         // request that arrives from here on has to wait for the next host instead of recording unattended.
         if (::app.isInitialized) app.controller.setRecordingHost(false)
@@ -207,9 +233,11 @@ class DriveSessionService : Service() {
         val acquired = runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MILLIS) }.isSuccess
         if (!acquired) {
             Log.w(TAG, "partial wake lock refused; check the WAKE_LOCK permission")
+            if (::app.isInitialized) app.diagEvents.record("wake:refused", null)
             return
         }
         wakeLock = lock
+        if (::app.isInitialized) app.diagEvents.record("wake:ok", null)
     }
 
     private fun releaseWakeLock() {
@@ -223,7 +251,11 @@ class DriveSessionService : Service() {
         observer = scope.launch {
             launch { stopWhenIdle() }
             app.controller.state.collect { state ->
-                val recording = state.recorder.isRecording
+                // One derivation for both surfaces: the shade and the home screen render the same
+                // [DriveStatus], so `주행 기록 중` in the notification and `연결 확인 중` on the card
+                // can no longer be two halves of the same moment (2026-12-13 14:58).
+                val status = state.drive
+                val recording = status.isRecording
                 val exhaustPlaying = state.exhaust.playing
                 if (recording) {
                     wasRecording = true
@@ -234,22 +266,27 @@ class DriveSessionService : Service() {
                     if (!wakeAlarmArmed) {
                         DriveSessionAlarm.schedule(applicationContext)
                         wakeAlarmArmed = true
+                        app.diagEvents.record("alarm:armed", null)
                     }
                     val session = state.recorder.session
                     val manager = getSystemService(NotificationManager::class.java)
+                    // The first line is the state word the app shows; the second carries the numbers and,
+                    // when the car is not confirmed, the same note the home card shows under them.
+                    val text = buildString {
+                        append(formatDuration(session?.durationMillis ?: 0L))
+                        append(" · ")
+                        append(formatDistance(session?.distanceMeters ?: 0.0))
+                        append(" · ")
+                        append("${session?.sampleCount ?: 0}개 지점")
+                        status.detail?.let { note ->
+                            append(" · ")
+                            append(note)
+                        }
+                    }
                     runCatching {
                         manager?.notify(
                             NOTIFICATION_ID,
-                            buildNotification(
-                                title = "주행 기록 중",
-                                text = buildString {
-                                    append(formatDuration(session?.durationMillis ?: 0L))
-                                    append(" · ")
-                                    append(formatDistance(session?.distanceMeters ?: 0.0))
-                                    append(" · ")
-                                    append("${session?.sampleCount ?: 0}개 지점")
-                                },
-                            ),
+                            buildNotification(title = status.headline, text = text),
                         )
                     }
                 } else if (wasRecording) {
@@ -274,6 +311,20 @@ class DriveSessionService : Service() {
                             ),
                         )
                     }
+                } else {
+                    // The service is up and waiting for the car (a presence callback started it but the
+                    // link is not confirmed yet, or the driver opened the app). The shade says exactly
+                    // what the screen says it is waiting for.
+                    val manager = getSystemService(NotificationManager::class.java)
+                    runCatching {
+                        manager?.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(
+                                title = status.headline,
+                                text = status.detail ?: WAITING_DEFAULT_TEXT,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -294,6 +345,7 @@ class DriveSessionService : Service() {
                 (state.exhaust.enabled && state.carLink.status == CarLinkStatus.CONNECTED)
             idleChecks = if (needed) 0 else idleChecks + 1
             if (idleChecks >= IDLE_CHECKS_BEFORE_STOP) {
+                app.diagEvents.record("svc:idle_stop", null)
                 stopSelf()
                 return
             }
@@ -302,7 +354,7 @@ class DriveSessionService : Service() {
 
     private fun buildNotification(
         title: String = "GRR 주행 기록",
-        text: String = "시동과 블루투스 연결을 기다리는 중입니다",
+        text: String = WAITING_DEFAULT_TEXT,
     ): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -437,6 +489,9 @@ class DriveSessionService : Service() {
 
         /** Four idle steps (~20 s) without a session or an exhaust note end the service. */
         private const val IDLE_CHECKS_BEFORE_STOP: Int = 4
+
+        /** What the shade says when the app is up and waiting, and the status has no line of its own. */
+        private const val WAITING_DEFAULT_TEXT: String = "시동과 블루투스 연결을 기다리는 중입니다"
 
         /** Starts the service from the shared app shell (button press or the exhaust toggle). */
         fun start(context: Context) {

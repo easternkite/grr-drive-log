@@ -169,4 +169,33 @@ class CarTriggerPolicyTest {
         assertEquals(TriggerDecision.None, policy.onGraceElapsed(stillConnected = null))
         assertEquals(TriggerDecision.None, policy.onGraceElapsed(stillConnected = false))
     }
+
+    @Test
+    fun theAdapterLinkAloneDoesNotStartADrive() {
+        // The adapter stays linked while the car stands in the driveway; a session that began from that
+        // would be a recording of a parked car every time the app opened beside it.
+        val linked = event(CarLinkStatus.CONNECTED).copy(source = "obd_link", witness = CarWitness.OBD_LINK)
+
+        assertEquals(
+            TriggerDecision.None,
+            policy.onCarLink(linked, isRecording = false, nowMillis = 1_000L),
+        )
+    }
+
+    @Test
+    fun theAdapterAnswerStillStartsADrive() {
+        val answered = event(CarLinkStatus.CONNECTED).copy(source = "obd", witness = CarWitness.OBD)
+
+        assertIs<TriggerDecision.StartSession>(policy.onCarLink(answered, isRecording = false, nowMillis = 1_000L))
+    }
+
+    @Test
+    fun theAdapterLinkStillCancelsAGraceStop() {
+        val linked = event(CarLinkStatus.CONNECTED).copy(source = "obd_link", witness = CarWitness.OBD_LINK)
+
+        assertEquals(
+            TriggerDecision.CancelScheduledStop,
+            policy.onCarLink(linked, isRecording = true, nowMillis = 1_000L),
+        )
+    }
 }

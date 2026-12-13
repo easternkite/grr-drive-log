@@ -67,6 +67,11 @@ class SessionRecoveryTest {
         override suspend fun save(log: DriveLog) {
             throw IllegalStateException("No space left on device")
         }
+
+        // The recorder writes through the recovering entry point, so a store that cannot write has to fail
+        // there too — otherwise `by delegate` would route the call to the working in-memory store.
+        override suspend fun saveRecovering(log: DriveLog): com.easternkite.grrdrivelog.core.DriveLogWrite =
+            throw IllegalStateException("No space left on device")
     }
 
     /**

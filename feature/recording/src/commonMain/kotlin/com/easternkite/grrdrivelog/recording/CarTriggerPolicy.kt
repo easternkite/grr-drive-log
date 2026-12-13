@@ -43,11 +43,17 @@ public class CarTriggerPolicy(
         return when (event.status) {
             CarLinkStatus.CONNECTED -> when {
                 isRecording && current.autoStopOnCarDisconnect -> TriggerDecision.CancelScheduledStop
-                !isRecording && current.autoStartOnCarBluetooth -> TriggerDecision.StartSession(
-                    trigger = TriggerKind.CAR_BLUETOOTH,
-                    deviceName = event.deviceName,
-                    deviceAddress = event.deviceAddress,
-                )
+                // The adapter's link says the car is here, not that a drive began: the ELM327 keeps its
+                // Bluetooth link while the car stands in the driveway, and starting a recording from that
+                // would make every app launch beside a parked car a false session. A profile, the ACL, the
+                // audio route or live adapter data still start one — those are the head unit being used.
+                !isRecording && current.autoStartOnCarBluetooth && event.witness != CarWitness.OBD_LINK ->
+                    TriggerDecision.StartSession(
+                        trigger = TriggerKind.CAR_BLUETOOTH,
+                        deviceName = event.deviceName,
+                        deviceAddress = event.deviceAddress,
+                    )
+
                 else -> TriggerDecision.None
             }
 

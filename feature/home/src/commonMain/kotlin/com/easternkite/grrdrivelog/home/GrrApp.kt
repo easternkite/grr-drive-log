@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import com.easternkite.grrdrivelog.core.DriveLog
+import com.easternkite.grrdrivelog.core.DriveLogDiag
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveSample
 import com.easternkite.grrdrivelog.core.GearRange
@@ -57,6 +58,7 @@ import com.easternkite.grrdrivelog.core.GearSelector
 import com.easternkite.grrdrivelog.core.ObdTelemetry
 import com.easternkite.grrdrivelog.core.DriveStats
 import com.easternkite.grrdrivelog.core.SessionMeta
+import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import com.easternkite.grrdrivelog.core.UdsProbePlan
@@ -70,6 +72,11 @@ import com.easternkite.grrdrivelog.recording.CarDevicePresenceState
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ControllerState
+import com.easternkite.grrdrivelog.recording.DrivePhase
+import com.easternkite.grrdrivelog.recording.DriveStatus
+import com.easternkite.grrdrivelog.recording.DriveStatusRules
+import com.easternkite.grrdrivelog.recording.DriveTone
+import com.easternkite.grrdrivelog.recording.drive
 import com.easternkite.grrdrivelog.recording.ExhaustSoundState
 import com.easternkite.grrdrivelog.recording.GpsState
 import com.easternkite.grrdrivelog.recording.ObdAdapterDevice
@@ -153,6 +160,9 @@ public data class GrrActions(
     public val onDismissMessage: () -> Unit = {},
 )
 
+/** How many black-box lines the session diagnosis card shows; the file keeps up to a hundred. */
+private const val DIAG_EVENTS_SHOWN: Int = 5
+
 @Composable
 internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: GrrActions) {
     val spacing = LocalWeftTheme.current.spacing
@@ -194,7 +204,7 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
             topBar = {
                 WeftTopBar(
                     title = "GRR DRIVE LOG",
-                    actions = { DeviceStatusBadge(state.carLink.status, state.carLink.deviceName) },
+                    actions = { DeviceStatusBadge(state.drive) },
                 )
             },
             bottomBar = {
@@ -331,9 +341,14 @@ internal fun HomeScreen(state: ControllerState, offsetMillis: Long, actions: Grr
 }
 
 @Composable
-private fun DeviceStatusBadge(carLink: CarLinkStatus, deviceName: String?) {
+private fun DeviceStatusBadge(status: DriveStatus) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
+    val color = when (status.tone) {
+        DriveTone.ACTIVE -> colors.success
+        DriveTone.PENDING -> colors.onSurfaceVariant
+        DriveTone.WARNING -> colors.primary
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
             modifier = Modifier
@@ -341,15 +356,10 @@ private fun DeviceStatusBadge(carLink: CarLinkStatus, deviceName: String?) {
                 .padding(horizontal = theme.spacing.md, vertical = theme.spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val (label, color) = when (carLink) {
-                CarLinkStatus.CONNECTED -> (deviceName ?: "차량 연결됨") to colors.success
-                CarLinkStatus.DISCONNECTED -> "차량 연결 없음" to colors.onSurfaceVariant
-                CarLinkStatus.UNKNOWN -> "연결 확인 중" to colors.onSurfaceVariant
-            }
             Box(Modifier.size(theme.spacing.sm).background(color, CircleShape))
             Spacer(Modifier.width(theme.spacing.xs))
             WeftText(
-                label,
+                status.badge,
                 role = WeftTextRole.Caption,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
@@ -364,7 +374,8 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
     val session = state.recorder.session
-    val recording = session != null
+    val status = state.drive
+    val recording = status.isRecording
 
     WeftSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -412,12 +423,14 @@ private fun RecordingCard(state: ControllerState, offsetMillis: Long) {
                 Spacer(Modifier.height(theme.spacing.sm))
                 ObdTelemetryRow(telemetry)
             }
-            if (state.pendingStopAtMillis != null) {
+            // One line for the state under the numbers: the same string the notification carries, so a
+            // driver who looks at the phone and then at the shade is never told two different things.
+            status.detail?.let { note ->
                 Spacer(Modifier.height(theme.spacing.sm))
                 WeftText(
-                    "차량 연결이 끊겨 잠시 후 자동 종료합니다",
+                    note,
                     role = WeftTextRole.Caption,
-                    color = colors.primary,
+                    color = if (status.phase == DrivePhase.STOP_GRACE) colors.primary else colors.onSurfaceVariant,
                 )
             }
             state.recorder.gpsMessage?.takeIf { state.recorder.gpsState != GpsState.LIVE }?.let { message ->
@@ -685,8 +698,9 @@ private fun SettingsCard(
                 onCheckedChange = actions.onToggleAutoStop,
             )
             WeftDivider()
-            BatteryOptimizationRow(
+            DriveHealthRow(
                 battery = state.batteryOptimization,
+                presence = state.carDevicePresence,
                 onRequestExemption = actions.onRequestBatteryExemption,
             )
             WeftDivider()
@@ -708,42 +722,93 @@ private fun SettingsCard(
 }
 
 /**
- * The battery-optimization exemption, as a settings row.
+ * The settings that decide whether a screen-off drive survives, as one block.
  *
  * A foreground service is what keeps a screen-off drive recording, and an OEM power manager can still
- * destroy it. The row states whether the exemption is on, because the previous build only offered a link
- * into the system list and the exemption stayed off invisibly.
+ * destroy it; a location service started from a Bluetooth broadcast also needs the background location
+ * grant. The previous build offered one row — the battery exemption — and left the other two to be
+ * guessed at.
+ *
+ * The 12/13 drive had the exemption and `항상 허용` and still lost twenty-six minutes, so this block does
+ * not present them as the answer: it states all three facts, marks the missing one in the error colour,
+ * and leaves the explanation to the session's own diagnosis card.
  */
 @Composable
-private fun BatteryOptimizationRow(
+private fun DriveHealthRow(
     battery: BatteryOptimizationState,
+    presence: CarDevicePresenceState,
     onRequestExemption: () -> Unit,
 ) {
     val theme = LocalWeftTheme.current
     val colors = theme.colors
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                WeftText(
+                    "배터리 최적화 예외",
+                    role = WeftTextRole.Label,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(theme.spacing.xxs))
+                WeftText(
+                    when (battery.exempt) {
+                        true -> "적용됨 · 화면이 꺼져도 기록이 유지됩니다"
+                        false -> "화면이 꺼진 주행에서 기록이 끊길 수 있습니다"
+                        null -> "이 기기에서는 상태를 읽을 수 없습니다"
+                    },
+                    role = WeftTextRole.Caption,
+                    color = if (battery.exempt == false) colors.error else colors.onSurfaceVariant,
+                )
+            }
+            if (battery.exempt == false) {
+                Spacer(Modifier.width(theme.spacing.sm))
+                InlineTextAction(label = "허용", onClick = onRequestExemption)
+            }
+        }
+        Spacer(Modifier.height(theme.spacing.sm))
+        HealthFactRow(
+            label = "백그라운드 위치",
+            value = when (battery.backgroundLocation) {
+                true -> "항상 허용 · 블루투스로 시작해도 기록됩니다"
+                false -> "사용 중에만 · 차에서 자동 기록이 시작되지 않을 수 있습니다"
+                null -> "확인할 수 없음"
+            },
+            warn = battery.backgroundLocation == false,
+        )
+        Spacer(Modifier.height(theme.spacing.xs))
+        HealthFactRow(
+            label = "차량 연결 감지",
+            value = when {
+                !presence.supported -> "이 기기에서는 블루투스 방송으로 감지합니다"
+                presence.associated -> "등록됨 · 차에 타면 OS가 앱을 깨웁니다"
+                else -> "등록 안 됨 · 차량 행에서 '연결 허용'을 눌러 주세요"
+            },
+            warn = presence.supported && !presence.associated,
+        )
+    }
+}
+
+/** One fact of the health block: a label on the left, its state on the right. */
+@Composable
+private fun HealthFactRow(label: String, value: String, warn: Boolean) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            WeftText(
-                "배터리 최적화 예외",
-                role = WeftTextRole.Label,
-                color = colors.onSurface,
-                maxLines = 1,
-            )
-            Spacer(Modifier.height(theme.spacing.xxs))
-            WeftText(
-                when (battery.exempt) {
-                    true -> "적용됨 · 화면이 꺼져도 기록이 유지됩니다"
-                    false -> "화면이 꺼진 주행에서 기록이 끊길 수 있습니다"
-                    null -> "이 기기에서는 상태를 읽을 수 없습니다"
-                },
-                role = WeftTextRole.Caption,
-                color = if (battery.exempt == false) colors.error else colors.onSurfaceVariant,
-            )
-        }
-        if (battery.exempt == false) {
-            Spacer(Modifier.width(theme.spacing.sm))
-            InlineTextAction(label = "허용", onClick = onRequestExemption)
-        }
+        WeftText(
+            label,
+            modifier = Modifier.weight(1f),
+            role = WeftTextRole.Caption,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(theme.spacing.sm))
+        WeftText(
+            value,
+            modifier = Modifier.weight(1.6f, fill = false),
+            role = WeftTextRole.Caption,
+            color = if (warn) colors.error else colors.onSurface,
+        )
     }
 }
 
@@ -1682,6 +1747,13 @@ internal fun SessionDetailScreen(
             item(key = "session-stats") {
                 StatsGrid(log = log, summary = summary)
             }
+            // The drive's own account of itself, when it has one: the black box, the main-thread stalls and
+            // the platform's exit reason. A session with a clean run writes no diag block and shows no card.
+            log?.diag?.let { diag ->
+                item(key = "session-diagnosis") {
+                    SessionDiagnosisCard(log = log, diag = diag)
+                }
+            }
             item(key = "session-actions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.spacing.sm)) {
                     WeftButton(
@@ -1722,6 +1794,117 @@ internal fun SessionDetailScreen(
             )
         },
     )
+}
+
+/**
+ * What the session says about its own recording, for the drive that did not go to plan.
+ *
+ * A driver who shares a log — or opens it after a bad drive — used to see the same numbers whether the
+ * app recorded cleanly or lost twenty-six minutes: the file's `diag` block was invisible. These lines
+ * are the readable half of it, and each one is only shown when it says something: the platform's exit
+ * reason (which the OS wrote, not the app), a main-thread stall, the GPS re-acquisitions and the
+ * recorder's own fixes, the adapter's silences, and the last few black-box lines.
+ */
+@Composable
+private fun SessionDiagnosisCard(log: DriveLog, diag: DriveLogDiag) {
+    val theme = LocalWeftTheme.current
+    val colors = theme.colors
+    val gps = diag.gps
+    val main = diag.mainThread
+    val exit = diag.exit
+    val lines = buildList {
+        log.session.stopCause?.let { cause -> add("종료 경로" to stopCauseLabel(cause)) }
+        exit?.let { info ->
+            add(
+                "OS 종료 사유" to buildString {
+                    append(exitReasonLabel(info.reasonName))
+                    info.description?.takeIf { it.isNotBlank() }?.let { description ->
+                        append(" · ")
+                        append(description)
+                    }
+                },
+            )
+        }
+        main?.let { stall ->
+            add(
+                "메인 스레드 정지" to buildString {
+                    append("${stall.stalls}회 · 최대 ${formatDuration(stall.maxMillis)}")
+                    stall.lastAtMillis?.let { offset -> append(" · 마지막 ${formatDuration(offset)}") }
+                },
+            )
+        }
+        if (gps.noFixReacquireCount > 0 || gps.gapCount > 0 || gps.fallbackFixes > 0) {
+            add(
+                "GPS" to buildString {
+                    append("재구독 ${gps.noFixReacquireCount}회")
+                    if (gps.fallbackFixes > 0) append(" · 자체 수신 ${gps.fallbackFixes}개")
+                    if (gps.primaryStreamEnds > 0) append(" · 스트림 종료 ${gps.primaryStreamEnds}회")
+                    if (gps.gapCount > 0) append(" · 공백 ${formatDuration(gps.gapMillis)}")
+                },
+            )
+        }
+        if (gps.obdSilenceCount > 0) {
+            add("OBD" to "응답 없음 ${gps.obdSilenceCount}회 · 합계 ${formatDuration(gps.obdSilenceMillis)}")
+        }
+        if (gps.freezeGaps > 0) {
+            add("프로세스 정지" to "${gps.freezeGaps}회 · 합계 ${formatDuration(gps.freezeGapMillis)}")
+        }
+    }
+    val events = diag.events.takeLast(DIAG_EVENTS_SHOWN)
+    if (lines.isEmpty() && events.isEmpty()) return
+    WeftSurface(
+        modifier = Modifier.fillMaxWidth(),
+        color = theme.colors.surfaceVariant,
+        shape = theme.shapes.large,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(theme.spacing.md)) {
+            WeftText("기록 진단", role = WeftTextRole.Label, color = colors.onSurface)
+            lines.forEach { (label, value) ->
+                Spacer(Modifier.height(theme.spacing.xs))
+                HealthFactRow(label = label, value = value, warn = exit != null || (main?.stalls ?: 0) > 0)
+            }
+            if (events.isNotEmpty()) {
+                Spacer(Modifier.height(theme.spacing.sm))
+                WeftText("최근 기록", role = WeftTextRole.Caption, color = colors.onSurfaceVariant)
+                events.forEach { event ->
+                    Spacer(Modifier.height(theme.spacing.xxs))
+                    WeftText(
+                        "${formatDuration(event.offsetMillis)} · ${event.kind}" +
+                            (event.detail?.let { detail -> " · $detail" } ?: ""),
+                        role = WeftTextRole.Caption,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The close-out path that wrote the file, in the driver's words. */
+private fun stopCauseLabel(cause: StopCause): String = when (cause) {
+    StopCause.MANUAL -> "직접 종료"
+    StopCause.BT_GRACE -> "차량 연결 끊김"
+    StopCause.IGNITION -> "시동 꺼짐"
+    StopCause.SERVICE_DESTROY -> "서비스 종료"
+    StopCause.PROCESS_LOST -> "프로세스 소실 · 다음 실행에서 복구"
+}
+
+/** The platform's exit reason, in the driver's words. */
+private fun exitReasonLabel(reasonName: String): String = when (reasonName) {
+    "LOW_MEMORY" -> "메모리 부족으로 종료"
+    "ANR" -> "응답 없음(ANR)으로 종료"
+    "CRASH" -> "앱 오류로 종료"
+    "CRASH_NATIVE" -> "네이티브 오류로 종료"
+    "SIGNALED" -> "시스템 신호로 종료"
+    "FREEZER" -> "OS가 프로세스를 정지함"
+    "EXCESSIVE_RESOURCE_USAGE" -> "자원 과다 사용으로 종료"
+    "USER_REQUESTED" -> "사용자가 앱을 종료함"
+    "USER_STOPPED" -> "사용자가 앱을 강제 종료함"
+    "PERMISSION_CHANGE" -> "권한 변경으로 재시작"
+    "DEPENDENCY_DIED" -> "의존 프로세스 종료"
+    "OTHER" -> "OS가 종료함(사유 미기재)"
+    else -> reasonName
 }
 
 @Composable
@@ -2061,13 +2244,14 @@ private fun previewRouteLog(): DriveLog {
     )
 }
 
-@Preview(name = "배터리 최적화 예외 · 미적용", showBackground = true, widthDp = 412)
+@Preview(name = "주행 유지 설정 · 위치·배터리 미적용", showBackground = true, widthDp = 412)
 @Composable
-private fun BatteryOptimizationRowPreview() {
+private fun DriveHealthRowPreview() {
     WeftApp(previewWeft) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            BatteryOptimizationRow(
-                battery = BatteryOptimizationState(exempt = false),
+            DriveHealthRow(
+                battery = BatteryOptimizationState(exempt = false, backgroundLocation = false),
+                presence = CarDevicePresenceState(supported = true, associated = false),
                 onRequestExemption = {},
             )
         }
@@ -2162,7 +2346,11 @@ private fun DeviceStatusBadgePreview() {
     WeftApp(previewWeft) {
         WeftSurface(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(LocalWeftTheme.current.spacing.lg)) {
-                DeviceStatusBadge(CarLinkStatus.CONNECTED, PREVIEW_CAR_NAME)
+                DeviceStatusBadge(
+                    DriveStatusRules.of(
+                        previewControllerState(),
+                    ),
+                )
             }
         }
     }

@@ -2,6 +2,7 @@ package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.GForceEstimator
 import com.easternkite.grrdrivelog.core.MotionSample
+import com.easternkite.grrdrivelog.core.DriveSampleSanitizer
 
 /**
  * The high-rate telemetry timeline of one recording session: one [MotionSample] per adapter reading.
@@ -93,7 +94,7 @@ public class MotionTimeline(
         if (speed != null && speed <= STATIONARY_SPEED_KPH) {
             telemetry.rpm?.let { lastStationaryRpm = it }
         }
-        append(entry)
+        append(DriveSampleSanitizer.sanitize(entry))
         lastReadingAtMillis = at
         return true
     }
@@ -109,14 +110,16 @@ public class MotionTimeline(
     public fun hold(offsetMillis: Long): Boolean {
         if (!fits(offsetMillis)) return false
         append(
-            MotionSample(
-                offsetMillis = offsetMillis,
-                rpm = lastStationaryRpm,
-                obdSpeedKph = 0.0,
-                accelPedalPercent = 0.0,
-                lateralG = 0.0,
-                longitudinalG = 0.0,
-                obdHold = true,
+            DriveSampleSanitizer.sanitize(
+                MotionSample(
+                    offsetMillis = offsetMillis,
+                    rpm = lastStationaryRpm,
+                    obdSpeedKph = 0.0,
+                    accelPedalPercent = 0.0,
+                    lateralG = 0.0,
+                    longitudinalG = 0.0,
+                    obdHold = true,
+                ),
             ),
         )
         return true

@@ -6,10 +6,13 @@ import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
 import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.AndroidElm327TelemetrySource
+import com.easternkite.grrdrivelog.recording.DiagEventLog
 import com.easternkite.grrdrivelog.recording.DriveRecorder
 import com.easternkite.grrdrivelog.recording.DriveSessionController
+import com.easternkite.grrdrivelog.recording.FallbackLocationSource
 import com.easternkite.grrdrivelog.recording.FileDriveLogStore
 import com.easternkite.grrdrivelog.recording.FileSessionMarkerStore
+import com.easternkite.grrdrivelog.recording.HandlerThreadLocationSource
 import com.easternkite.grrdrivelog.recording.RecorderSettingsStore
 import com.easternkite.grrdrivelog.recording.RetentionGuardStore
 import com.easternkite.grrdrivelog.recording.SessionMarkerStore
@@ -22,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Configuration
 import org.koin.core.annotation.Module
@@ -114,6 +118,26 @@ public class GrrAppModule(private val application: GrrApplication) {
     @Single
     public fun sessionMarkerStore(app: GrrApplication): SessionMarkerStore = FileSessionMarkerStore(app)
 
+    /**
+     * The process-wide black box: the service, the adapter source and the recorder write into one buffer.
+     *
+     * It is one instance rather than one per owner because the lines that matter most happen before a
+     * session exists — a refused foreground start, a memory trim — and a session that never starts still
+     * leaves no file of its own to carry them.
+     */
+    @Single
+    public fun diagEventLog(): DiagEventLog = DiagEventLog(clock = { System.currentTimeMillis() })
+
+    /**
+     * The location request that reports on a thread of its own.
+     *
+     * Injected into the recorder so a silent primary stream can be filled in from a source the main
+     * thread's stall cannot reach; see [HandlerThreadLocationSource].
+     */
+    @Single
+    public fun fallbackLocationSource(app: GrrApplication): FallbackLocationSource =
+        HandlerThreadLocationSource(app)
+
     /** Closes a session a dead process left open; runs once per launch and on a sticky service restart. */
     @Single
     public fun sessionRecovery(
@@ -127,6 +151,11 @@ public class GrrAppModule(private val application: GrrApplication) {
         markers = markers,
         settings = { settings.current },
         time = time,
+        // The platform's own record of how the previous process died, asked when a lost session is
+        // closed; see AndroidExitReasons for why the app cannot know this any other way.
+        exitReasons = { startedAtMillis, endedAtMillis ->
+            AndroidExitReasons.between(app, startedAtMillis, endedAtMillis)
+        },
         // Read lazily: the recovery singleton is built during the application's own start, and this
         // is only asked when a pass runs. A sticky service restart can happen in a process whose
         // recorder never stopped, and that session's checkpoint must not be closed under it. An
@@ -157,10 +186,12 @@ public class GrrAppModule(private val application: GrrApplication) {
         app: GrrApplication,
         bluetooth: BluetoothPlugin,
         scope: CoroutineScope,
+        diagEvents: DiagEventLog,
     ): AndroidElm327TelemetrySource = AndroidElm327TelemetrySource(
         context = app,
         bluetooth = bluetooth,
         scope = scope,
+        onDiag = diagEvents::record,
     )
 
     @Single
@@ -173,6 +204,8 @@ public class GrrAppModule(private val application: GrrApplication) {
         settings: RecorderSettingsHolder,
         obd: AndroidElm327TelemetrySource,
         markers: SessionMarkerStore,
+        diagEvents: DiagEventLog,
+        fallbackLocations: FallbackLocationSource,
     ): DriveRecorder = DriveRecorder(
         gps = gps,
         store = store,
@@ -185,6 +218,11 @@ public class GrrAppModule(private val application: GrrApplication) {
             val status = obd.status.value
             status.telemetry?.let { telemetry -> TimedObdTelemetry(telemetry, status.readingAtMillis) }
         },
+        diagEvents = diagEvents,
+        fallbackLocations = fallbackLocations,
+        // Both streams the recorder needs are delivered on the main thread; this is the only way to know
+        // whether that thread is still running them. The recorder wraps it in a timeout.
+        mainThreadProbe = { withContext(Dispatchers.Main) { true } },
     )
 
     /**
@@ -236,6 +274,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         exhaustSynth: AndroidExhaustSynth,
         syncSlate: AndroidSyncSlatePlayer,
         retentionGuard: RetentionGuardStore,
+        diagEvents: DiagEventLog,
     ): DriveSessionController = DriveSessionController(
         recorder = recorder,
         carLink = carLink,
@@ -249,6 +288,7 @@ public class GrrAppModule(private val application: GrrApplication) {
         exhaustSynth = exhaustSynth,
         syncSlate = syncSlate,
         retentionGuard = retentionGuard,
+        diagEvents = diagEvents,
     ).also { controller ->
         // The graph is built before any foreground service exists, so the host gate starts closed: the first
         // start request (a car-link broadcast, the wake-up alarm, the start button) is held until

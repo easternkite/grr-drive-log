@@ -214,11 +214,12 @@ class DriveSessionControllerTest {
         )
     }
 
-    private fun location(clock: Clock, offsetMillis: Long) = GpsLocation(
+    private fun location(clock: Clock, offsetMillis: Long, accuracyMeters: Double? = null) = GpsLocation(
         latitude = 37.5,
         longitude = 127.0,
         speedMetersPerSecond = 15.0,
         bearingDegrees = 0.0,
+        horizontalAccuracyMeters = accuracyMeters,
         timestampMillis = clock.now + offsetMillis,
     )
 
@@ -361,7 +362,10 @@ class DriveSessionControllerTest {
 
         fixture.controller.startManual()
         runCurrent()
-        advanceTimeBy(1_000L)
+        // The retry that runs while the session is recording is what carries the notice (the first
+        // connect attempt happened before the manual start), and the backoff ladder starts at 5 s.
+        fixture.clock.now += 6_000L
+        advanceTimeBy(6_000L)
         runCurrent()
 
         assertNotNull(fixture.controller.state.value.recorder.session, "telemetry must never end a drive")
@@ -928,6 +932,10 @@ class DriveSessionControllerTest {
             ),
             obd = obd,
         )
+        // The app lowers the host gate before anything can start (GrrAppModule), and the adapter is only
+        // polled while something is standing: a process with no foreground service does not hold the
+        // adapter, which is what leaves it free for the driver's other diagnostic apps.
+        fixture.controller.setRecordingHost(false)
         fixture.controller.start()
         runCurrent()
         assertEquals(0, obd.connectCalls)
@@ -1094,13 +1102,105 @@ class DriveSessionControllerTest {
         assertNull(guard.acknowledged)
     }
 
+    @Test
+    fun anAutomaticSessionEndsWhenTheCarAndTheAdapterBothGoSilent() = runTest {
+        // 2026-12-13 14:58: the engine was off, the profile query had never answered, and the phone
+        // still said `주행 기록 중`. Nothing the old code watched could end it — the grace window needs a
+        // DISCONNECTED event, and the ignition stop needs a fresh RPM. The liveness rule ends it.
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "acl", confidence = CarLinkConfidence.CONFIRMED))
+        runCurrent()
+        fixture.gps.source.emit(location(fixture.clock, 0))
+        runCurrent()
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        // The link goes back to unknown (no broadcast, no profile answer) and nothing else reports.
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.UNKNOWN, "GRANDEUR", "AA:BB", "watch"))
+        runCurrent()
+
+        repeat(300) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+
+        assertNull(fixture.controller.state.value.recorder.session)
+        assertEquals("차량 신호가 모두 끊겨 주행 기록을 마쳤습니다", fixture.controller.state.value.message)
+    }
+
+    @Test
+    fun aConfirmedCarKeepsTheSessionPastTheSilenceWindow() = runTest {
+        // The case the liveness rule must not break: the head unit stays linked on a motorway drive
+        // with no adapter at all, so the only evidence is the link itself.
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "headset"))
+        runCurrent()
+
+        repeat(360) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aDriveThatKeepsMovingIsNotEndedByASilentLink() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.CONNECTED, "GRANDEUR", "AA:BB", "acl", confidence = CarLinkConfidence.CONFIRMED))
+        runCurrent()
+        fixture.carLink.source.emit(CarLinkEvent(CarLinkStatus.UNKNOWN, "GRANDEUR", "AA:BB", "watch"))
+        runCurrent()
+
+        // Six minutes of a drive the platform will not confirm: GPS keeps reporting movement, and a fix
+        // without an accuracy radius would be filtered out before the recorder ever saw it.
+        repeat(72) { step ->
+            fixture.gps.source.emit(location(fixture.clock, step * 5_000L, accuracyMeters = 4.0))
+            repeat(5) {
+                fixture.clock.now += 1_000L
+                advanceTimeBy(1_000L)
+                runCurrent()
+            }
+        }
+
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        fixture.controller.stopRecording()
+    }
+
+    @Test
+    fun aManualSessionIsNotEndedBySilence() = runTest {
+        // The driver pressed start: only the engine going quiet or the driver's own stop ends it.
+        val fixture = Fixture(backgroundScope)
+        fixture.controller.start()
+        runCurrent()
+        fixture.controller.startManual()
+        runCurrent()
+        assertNotNull(fixture.controller.state.value.recorder.session)
+
+        repeat(360) {
+            fixture.clock.now += 1_000L
+            advanceTimeBy(1_000L)
+            runCurrent()
+        }
+
+        assertNotNull(fixture.controller.state.value.recorder.session)
+        fixture.controller.stopRecording()
+    }
+
     /**
      * A store whose directory is always over the ceiling, so a pass always has something to delete.
      *
      * The in-memory store keeps everything by design, which is why the guard's cases cannot be written
      * against it: they need a pass that would really delete.
-     */
-    private class OverCeilingStore(
+     */    private class OverCeilingStore(
         private val doomed: List<String> = listOf("s1", "s2"),
     ) : DriveLogStore by InMemoryDriveLogStore() {
         /** How many times a pass actually ran (the held case must leave this at zero). */

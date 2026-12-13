@@ -6,12 +6,39 @@ import run.thespot.weft.live.LiveActivity
 import run.thespot.weft.live.LiveActivityPlugin
 import run.thespot.weft.live.LiveActivityStatus
 
-/** Sends the current recording state to Weft's platform-neutral live-activity capability. */
+/**
+ * Sends the current recording state to Weft's platform-neutral live-activity capability.
+ *
+ * A recording has **one** ongoing notification, and this class is only allowed to be it where the host has
+ * no foreground service of its own. On Android `DriveSessionService` must post a foreground notification
+ * anyway, and that notification already renders the same [DriveStatus] — so a live activity beside it is a
+ * second notification saying the same sentence. On 2026-12-13 the phone ended up with three: the service's
+ * `주행 기록 중`, and two `주행 기록 중 · Grandeur IG` activities left behind by earlier sessions. The
+ * duplicates were a policy hole in two places:
+ *
+ * - a session that started while another activity was live **replaced** the tracked activity without
+ *   ending it ([onRecorderSnapshot]), so the old notification stayed Active for good;
+ * - [onFinished] only ended an activity it still tracked, so the one just replaced could never be ended.
+ *
+ * Both are closed here: a replacement ends its predecessor first, a finish ends the session's activity by
+ * its own id whether or not it is the tracked one, and [hosted] keeps the live activity out of a recording
+ * that already has a foreground notification. A host that does use live activities (no foreground service)
+ * gets exactly one at a time.
+ */
 public class DriveLiveActivityPresenter(
     private val liveActivity: LiveActivityPlugin? = null,
     private val time: TimeSource,
     private val vehicleName: () -> String,
     private val minUpdateIntervalMillis: Long = 2_500L,
+    /**
+     * True while a foreground service is hosting the status.
+     *
+     * The service's notification is mandatory on Android, so while it stands this presenter stays silent
+     * and ends anything it had posted — two notifications for one drive is what the driver reported.
+     */
+    private val hosted: () -> Boolean = { false },
+    /** Where a failure goes when the platform refuses a post or an end; the black box, normally. */
+    private val recordDiag: (String, String?) -> Unit = { _, _ -> },
 ) {
     private var activeActivity: LiveActivity? = null
     private var lastUpdateAtMillis: Long? = null
@@ -22,11 +49,20 @@ public class DriveLiveActivityPresenter(
         try {
             val plugin = liveActivity ?: return
             val session = snapshot.session ?: return
+            if (hosted()) {
+                // The foreground notification is this recording's one ongoing surface. Anything this
+                // presenter posted earlier is a duplicate now and is ended, not merely forgotten.
+                endTracked(plugin, reason = "hosted")
+                return
+            }
             val activityId = "drive-${session.id}"
             val current = activeActivity
 
             if (current == null || current.id != activityId) {
                 if (session.id in suppressedSessionIds) return
+                // A new session does not inherit the last one's notification: end it first, or the shade
+                // keeps a drive that finished hours ago.
+                if (current != null) endTracked(plugin, reason = "replaced")
 
                 val activity = LiveActivity(
                     id = activityId,
@@ -40,6 +76,7 @@ public class DriveLiveActivityPresenter(
                     lastUpdateAtMillis = time.nowMillis()
                 } else {
                     suppressedSessionIds += session.id
+                    recordDiag("live:start_failed", activityId)
                 }
                 return
             }
@@ -67,10 +104,12 @@ public class DriveLiveActivityPresenter(
         val activityId = "drive-$sessionId"
         try {
             val plugin = liveActivity ?: return
-            val current = activeActivity
-            if (current == null || current.id != activityId) return
-
-            val terminal = current.copy(
+            // Only an activity this presenter is showing is ended here: the predecessor of a replacement
+            // was already ended when it was replaced, and a notification a previous process left behind is
+            // removed by the host's channel sweep. Ending an id with no live notification would make the
+            // platform throw `invalidState` on every ordinary stop.
+            val tracked = activeActivity?.takeIf { it.id == activityId } ?: return
+            val terminal = tracked.copy(
                 subtitle = if (finished.saved) {
                     "${formatDistance(finished.stats)} · 저장 완료"
                 } else {
@@ -78,7 +117,11 @@ public class DriveLiveActivityPresenter(
                 },
                 status = if (finished.saved) LiveActivityStatus.Completed else LiveActivityStatus.Cancelled,
             )
-            runCatching { plugin.end(terminal) }
+            // A completed activity is re-posted as "저장 완료", a discarded one is removed. A failed end is
+            // reported rather than swallowed: a silent failure here is how the leftovers stayed.
+            if (runCatching { plugin.end(terminal) }.isFailure) {
+                recordDiag("live:end_failed", activityId)
+            }
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Throwable) {
@@ -90,6 +133,23 @@ public class DriveLiveActivityPresenter(
             }
             suppressedSessionIds -= sessionId
         }
+    }
+
+    /**
+     * Ends whatever this presenter is showing, as cancelled.
+     *
+     * The platform refuses `end` for an activity whose notification is not active (`invalidState`), which is
+     * the normal answer for a notification the user already dismissed — so the failure is reported to the
+     * black box and not treated as a problem of its own.
+     */
+    private suspend fun endTracked(plugin: LiveActivityPlugin, reason: String) {
+        val current = activeActivity ?: return
+        val terminal = current.copy(status = LiveActivityStatus.Cancelled, subtitle = "기록하지 않고 종료")
+        if (runCatching { plugin.end(terminal) }.isFailure) {
+            recordDiag("live:end_failed", "${current.id} ($reason)")
+        }
+        activeActivity = null
+        lastUpdateAtMillis = null
     }
 
     private fun safeVehicleName(): String {

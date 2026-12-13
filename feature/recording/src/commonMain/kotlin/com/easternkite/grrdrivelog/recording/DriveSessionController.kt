@@ -120,6 +120,16 @@ public data class CarDevicePresenceState(
  */
 public data class BatteryOptimizationState(
     public val exempt: Boolean? = null,
+    /**
+     * Whether the app holds `ACCESS_BACKGROUND_LOCATION` (`항상 허용`).
+     *
+     * A location foreground service started from a Bluetooth broadcast needs it on Android 14+, and a
+     * driver who granted `사용 중에만` sees an automatic start fail with no explanation. `null` until the
+     * host reads it. It is shown beside the exemption because the two settings are what a driver is
+     * usually told to check — and the 12/13 drive had both, so the row states them rather than blaming
+     * them.
+     */
+    public val backgroundLocation: Boolean? = null,
 )
 
 /** What the home screen shows about the virtual exhaust. */
@@ -213,6 +223,19 @@ public class DriveSessionController(
      * which keeps the pass held: deleting nothing is the only safe default for an unknown install.
      */
     private val retentionGuard: RetentionGuardStore = NeverAcknowledgedRetentionGuard,
+    /**
+     * The black box, so a link confirmed from the adapter can say so in the session's file.
+     */
+    private val diagEvents: DiagEventLog? = null,
+    /**
+     * Whether a foreground notification is already showing this recording's status.
+     *
+     * `null` means "ask the host" ([hostAvailable]), which is what Android does: the service must post a
+     * notification, and it renders the same [DriveStatus], so the live activity would be a second copy of
+     * one drive. A host with no foreground notification of its own passes `{ false }` and gets the live
+     * activity; a test uses the same seam to exercise it without a service.
+     */
+    private val hostedByForegroundNotification: (() -> Boolean)? = null,
 ) {
     private val mutableState = MutableStateFlow(ControllerState())
     public val state: StateFlow<ControllerState> = mutableState.asStateFlow()
@@ -220,9 +243,29 @@ public class DriveSessionController(
         liveActivity = liveActivity,
         time = time,
         vehicleName = { mutableState.value.settings.vehicleName },
+        // The foreground service's notification is mandatory on Android and renders the same DriveStatus,
+        // so a live activity beside it is a second copy of one drive's status (2026-12-13: three of them).
+        hosted = { hostedByForegroundNotification?.invoke() ?: hostAvailable },
+        recordDiag = { kind, detail -> diagEvents?.record(kind, detail) },
     )
 
+    /** Last instant the car link was confirmed from adapter traffic; see [confirmCarLinkFromTelemetry]. */
+    private var telemetryLinkConfirmedAtMillis: Long = 0L
+
+    /** Last instant any car-link observation said the car was attached; the liveness floor. */
+    private var lastCarLinkedAtMillis: Long = 0L
+
+    /** Last instant the session saw the car move; a drive that stands still is ending. */
+    private var lastMotionAtMillis: Long = 0L
+
+    /** Distance at the previous motion tick, so a fix without a speed can still show movement. */
+    private var lastDistanceMeters: Double = 0.0
+
+    /** Last instant the adapter produced a reading; the stalled-drive stop counts from here. */
+    private var lastFreshTelemetryAtMillis: Long = 0L
+
     private val ignitionPolicy: IgnitionStopPolicy = IgnitionStopPolicy()
+
     /** Watches for the deliberate pre-drive brake mark that ties the log to a video frame. */
     private val brakeAnchorDetector: BrakeAnchorDetector = BrakeAnchorDetector()
     private val obdConnectMutex: Mutex = Mutex()
@@ -311,6 +354,9 @@ public class DriveSessionController(
                 launch {
                     source.status.collect { status ->
                         mutableState.update { it.copy(obd = status) }
+                        if (status.telemetry != null && status.readingAtMillis > lastFreshTelemetryAtMillis) {
+                            lastFreshTelemetryAtMillis = status.readingAtMillis
+                        }
                         applyExhaustSound()
                         checkIgnitionStop()
                         if (status.connection == ObdConnectionState.ERROR && obdLinkJob?.isActive != true) {
@@ -426,6 +472,10 @@ public class DriveSessionController(
         if (!recorder.start(trigger)) return false
         ignitionPolicy.reset()
         brakeAnchorDetector.reset()
+        // The liveness clock belongs to the session: a previous drive's last movement must not keep a
+        // new parked session alive, nor its silence end one that just began.
+        lastMotionAtMillis = 0L
+        lastDistanceMeters = 0.0
         startIgnitionMonitor()
         restartObdLinkForRecording()
         if (playSlate) playStartSyncSlate()
@@ -1211,6 +1261,9 @@ public class DriveSessionController(
 
     private fun onCarLink(event: CarLinkEvent) {
         mutableState.update { it.copy(carLink = event) }
+        if (event.status == CarLinkStatus.CONNECTED) {
+            lastCarLinkedAtMillis = time.nowMillis()
+        }
         when (val decision = CarTriggerPolicy { mutableState.value.settings }
             .onCarLink(event, recorder.isRecording, time.nowMillis())) {
             is TriggerDecision.StartSession -> {
@@ -1281,9 +1334,18 @@ public class DriveSessionController(
         if (obd == null) return false
         val state = mutableState.value
         val address = state.settings.selectedObdAdapterAddress?.takeIf(String::isNotBlank) ?: return false
+        // The last clause is what makes 14:51 survivable: a foreground host stands (the companion callback
+        // started the service), a car is selected, and the Bluetooth profiles have not answered either way
+        // — Android Auto's usual state. Without polling the adapter here, the link could never be confirmed
+        // from it, because the adapter was only polled once something else had already confirmed the car.
         return state.settings.obdTelemetryEnabled &&
             !obdLinkSuppressed &&
-            (recorder.isRecording || appInForeground || state.carLink.status == CarLinkStatus.CONNECTED)
+            (
+                recorder.isRecording || appInForeground ||
+                    state.carLink.status == CarLinkStatus.CONNECTED ||
+                    (hostAvailable && state.carLink.status == CarLinkStatus.UNKNOWN &&
+                        !state.settings.selectedCarBluetoothAddress.isNullOrBlank())
+                )
     }
 
     /**
@@ -1364,6 +1426,11 @@ public class DriveSessionController(
                 }
             }
             wasConnected = source.status.value.isConnected
+            // The link itself is a witness, not only the data: a recording that has not started yet never
+            // polls, so this is the one channel that answers while the driver sits in a car whose profile
+            // query and audio route are both silent (2026-12-13 14:54: `연결 확인 중` with the adapter
+            // connected). It refreshes the arbiter's TTL on every tick and publishes only on a change.
+            carLink.onAdapterLink(wasConnected)
             // Polling used to depend on an active recording, so an enabled virtual exhaust went quiet
             // with the screen off even though the link stayed up. It now follows the reactive mode too.
             var pollStartedAtMillis = -1L
@@ -1374,11 +1441,17 @@ public class DriveSessionController(
                     observeBrakeAnchor()
                     applyExhaustSound()
                     checkIgnitionStop()
+                    confirmCarLinkFromTelemetry()
+                    // The adapter is a witness in its own right: a platform whose profile query never
+                    // answers can still be told the car is here by the adapter that just answered.
+                    carLink.onAdapterEvidence(source.status.value.telemetry != null)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     wasConnected = false
                     attempt += 1
+                    carLink.onAdapterEvidence(false)
+                    carLink.onAdapterLink(false)
                     if (!obdFailureNoticeShown) {
                         obdFailureNoticeShown = true
                         mutableState.update {
@@ -1395,6 +1468,7 @@ public class DriveSessionController(
                 if (!source.status.value.isConnected) {
                     wasConnected = false
                     attempt = 1
+                    carLink.onAdapterLink(false)
                     delay(reconnectBackoffMillis(attempt))
                     continue
                 }
@@ -1420,6 +1494,9 @@ public class DriveSessionController(
             }
             delay((interval - elapsedMillis).coerceAtLeast(0L))
         }
+        // Leaving the loop drops the link (another app may take it, the screen went off): the arbiter must
+        // not keep a witness of a link this app no longer holds.
+        carLink.onAdapterLink(false)
         obdLinkJob = null
     }
 
@@ -1428,12 +1505,117 @@ public class DriveSessionController(
         return OBD_RECONNECT_BACKOFF_MILLIS[index]
     }
 
+    /**
+     * Confirms the car link from the adapter when the Bluetooth profiles cannot.
+     *
+     * One UI 9 logs the car in Android Auto and the classic profiles stop answering the question this app
+     * asks: `BluetoothHeadset`/`BluetoothA2dp.getConnectedDevices()` do not name the car, the companion
+     * association is fine, and the source keeps publishing `UNKNOWN`. The badge stays on `연결 확인 중`,
+     * the trigger policy never sees a `CONNECTED`, and an automatic start on 2026-12-13 14:51 sat on the
+     * standby notification while the engine was running — the driver had to open the app and press start.
+     *
+     * The adapter is the second witness, and a better one than a profile: an ELM327 answering RPM is in
+     * the car, with the ignition on, inside Bluetooth range. So when the link is `UNKNOWN` (not confirmed
+     * either way), the adapter has a reading, and automatic start is on, this publishes the `CONNECTED` the
+     * policy is waiting for. It does not do so when the profiles said `DISCONNECTED`: a real absence is not
+     * overruled by a reading, or a parked car with the engine idling would restart a stopped drive.
+     */
+    private fun confirmCarLinkFromTelemetry() {
+        val state = mutableState.value
+        if (state.carLink.status != CarLinkStatus.UNKNOWN) return
+        val settings = state.settings
+        if (!settings.autoStartOnCarBluetooth) return
+        val address = settings.selectedCarBluetoothAddress?.takeIf(String::isNotBlank) ?: return
+        val status = obd?.status?.value ?: return
+        if (!status.isConnected) return
+        val reading = status.telemetry ?: return
+        val now = time.nowMillis()
+        if (now - status.readingAtMillis > TELEMETRY_LINK_FRESH_MILLIS) return
+        if (reading.rpm == null && reading.speedKph == null) return
+        if (now - telemetryLinkConfirmedAtMillis < TELEMETRY_LINK_CONFIRM_COOLDOWN_MILLIS) return
+        telemetryLinkConfirmedAtMillis = now
+        diagEvents?.record("carlink:obd_confirm", "profiles unknown; adapter answered")
+        onCarLink(
+            CarLinkEvent(
+                status = CarLinkStatus.CONNECTED,
+                deviceName = settings.selectedCarBluetoothName,
+                deviceAddress = address,
+                source = "obd",
+                atMillis = now,
+                confidence = CarLinkConfidence.CONFIRMED,
+            ),
+        )
+    }
+
     private fun startIgnitionMonitor() {
         ignitionTickerJob?.cancel()
         ignitionTickerJob = scope.launch {
             while (recorder.isRecording) {
                 delay(IGNITION_CHECK_INTERVAL_MILLIS)
+                sampleMotion()
                 checkIgnitionStop()
+                checkStalledDrive()
+            }
+        }
+    }
+
+    /**
+     * Records that the drive is still a drive: the car moved since the last tick.
+     *
+     * This is the third kind of evidence the liveness rule counts. Without it, a session with no
+     * adapter and a car link the platform refuses to confirm had nothing that could prove it was worth
+     * recording — and, more importantly, nothing that could prove the car had stopped, so the session
+     * outlived the ignition (2026-12-13 14:58). Speed is the reading to prefer; the distance delta is
+     * the fallback for a fix that carries no speed.
+     */
+    private fun sampleMotion() {
+        val session = recorder.snapshot.value.session ?: return
+        val now = time.nowMillis()
+        val speed = session.speedKph
+        val moved = (speed != null && speed >= MOTION_MIN_SPEED_KPH) ||
+            session.distanceMeters - lastDistanceMeters >= MOTION_MIN_DISTANCE_METERS
+        lastDistanceMeters = session.distanceMeters
+        if (moved) lastMotionAtMillis = now
+    }
+
+    /**
+     * Ends an automatic session that has lost every sign of the car it was recording.
+     *
+     * [checkIgnitionStop] needs a fresh RPM, and it returns early when the adapter is not connected —
+     * which is exactly the state after the engine is switched off: the ELM327 stops answering, the
+     * car link is already down, and nothing ever ends the session. It also needs an adapter at all, so
+     * a driver with no adapter had no ignition stop whatsoever. On 2026-12-13 14:58 the driver had
+     * switched the engine off and the phone still showed `주행 기록 중`, with the app screen saying
+     * `연결 확인 중`; both were telling the truth about different objects, and neither ended the drive.
+     *
+     * The rule is the one the driver already agreed to, said in terms of evidence instead of events: an
+     * automatic session is justified only while something still says the car is there — a confirmed car
+     * link, a fresh adapter reading, or the drive moving. When all three have been silent for
+     * [STALLED_DRIVE_STOP_MILLIS], the drive is over. A manual session is never ended this way: the
+     * driver pressed the button, and only the engine going quiet or the driver's own stop ends it.
+     *
+     * The anchor is the last evidence, and a session that never had any is measured from its own start,
+     * so a false trigger cannot hold a foreground service, a wake lock and a notification for the rest
+     * of the day.
+     */
+    private fun checkStalledDrive() {
+        if (!recorder.isRecording) return
+        val state = mutableState.value
+        if (!state.settings.autoStopOnCarDisconnect) return
+        if (state.carLink.status == CarLinkStatus.CONNECTED) return
+        val session = state.recorder.session ?: return
+        if (session.trigger.kind == TriggerKind.MANUAL) return
+        val now = time.nowMillis()
+        val lastEvidence = maxOf(lastFreshTelemetryAtMillis, lastMotionAtMillis, lastCarLinkedAtMillis)
+        val anchor = if (lastEvidence > 0L) lastEvidence else session.startedAtMillis
+        if (now - anchor < STALLED_DRIVE_STOP_MILLIS) return
+        diagEvents?.record(
+            "drive:silence_stop",
+            "link=${state.carLink.status} lastEvidence=${if (lastEvidence > 0L) "${(now - lastEvidence) / 1000}s ago" else "never"}",
+        )
+        scope.launch {
+            if (recorder.isRecording) {
+                stopRecordingInternal(overrideMessage = STALLED_DRIVE_STOP_MESSAGE, cause = StopCause.IGNITION)
             }
         }
     }
@@ -1493,8 +1675,15 @@ public class DriveSessionController(
      * The host is the only side that can ask the platform, and the answer changes outside the app (the
      * driver grants the exemption in system settings), so it is pushed in rather than polled here.
      */
-    public fun updateBatteryOptimizationExemption(exempt: Boolean?) {
-        mutableState.update { it.copy(batteryOptimization = BatteryOptimizationState(exempt = exempt)) }
+    public fun updateBatteryOptimizationExemption(exempt: Boolean?, backgroundLocation: Boolean? = null) {
+        mutableState.update {
+            it.copy(
+                batteryOptimization = BatteryOptimizationState(
+                    exempt = exempt,
+                    backgroundLocation = backgroundLocation,
+                ),
+            )
+        }
     }
 
     /** Shows [message] on the home screen snackbar; used by close-out work that runs outside the UI. */
@@ -1633,6 +1822,40 @@ public class DriveSessionController(
 
         /** Backoff ladder before retrying a dropped or unreachable OBD-II adapter link. */
         val OBD_RECONNECT_BACKOFF_MILLIS: List<Long> = listOf(5_000L, 10_000L, 15_000L)
+
+        /**
+         * How fresh an adapter reading must be to stand in for the Bluetooth profile as proof of the car.
+         *
+         * Three times the live poll period: a reading from the engine bay is only evidence while the adapter
+         * is still answering, and a stale one is a link that died with the ignition.
+         */
+        const val TELEMETRY_LINK_FRESH_MILLIS: Long = 10_000L
+
+        /**
+         * How often the adapter may publish the car link on its own.
+         *
+         * The confirmation runs from the poll loop, which is a few times a second; the policy only needs the
+         * transition once, and a per-round event would flood the black box and re-arm a stop countdown.
+         */
+        const val TELEMETRY_LINK_CONFIRM_COOLDOWN_MILLIS: Long = 30_000L
+
+        /**
+         * How long the adapter may produce nothing, with no car link, before the drive is ended.
+         *
+         * Five minutes: longer than a fuel stop with the engine off and the adapter asleep, shorter than the
+         * rest of a commute spent recording a parked car.
+         */
+        const val STALLED_DRIVE_STOP_MILLIS: Long = 5L * 60L * 1_000L
+
+        /** The message a stalled drive is stopped with, so the end notification explains itself. */
+        const val STALLED_DRIVE_STOP_MESSAGE: String =
+            "차량 신호가 모두 끊겨 주행 기록을 마쳤습니다"
+
+        /** Speed that counts as movement for the liveness rule. */
+        const val MOTION_MIN_SPEED_KPH: Double = 3.0
+
+        /** Distance growth that counts as movement when the fix carries no speed. */
+        const val MOTION_MIN_DISTANCE_METERS: Double = 5.0
 
         /** Wait step while a diagnostic probe owns the adapter link. */
         const val PROBE_WAIT_MILLIS: Long = 1_000L

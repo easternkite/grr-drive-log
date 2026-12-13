@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.android
 
 import android.app.Application
+import android.os.Build
 import android.util.Log
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.home.GrrHomeModule
@@ -8,6 +9,7 @@ import com.easternkite.grrdrivelog.recording.AndroidCarLinkSource
 import com.easternkite.grrdrivelog.recording.CarLinkEvent
 import com.easternkite.grrdrivelog.recording.CarLinkStatus
 import com.easternkite.grrdrivelog.recording.ClassicLinkProfile
+import com.easternkite.grrdrivelog.recording.DiagEventLog
 import com.easternkite.grrdrivelog.recording.DriveSessionController
 import com.easternkite.grrdrivelog.recording.SessionRecovery
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +53,10 @@ class GrrApplication : Application() {
     lateinit var recovery: SessionRecovery
         private set
 
+    /** The process black box the service, the adapter source and the recorder share. */
+    lateinit var diagEvents: DiagEventLog
+        private set
+
     /** True while an activity is visible, which is when a foreground service may be started freely. */
     @Volatile
     var appVisible: Boolean = false
@@ -74,7 +80,16 @@ class GrrApplication : Application() {
         controller = koin.get<DriveSessionController>()
         recovery = koin.get<SessionRecovery>()
         appScope = koin.get<CoroutineScope>()
+        diagEvents = koin.get<DiagEventLog>()
         val settings = koin.get<RecorderSettingsHolder>()
+        // The first line of every process: a log that shows it, and the version beside it, is a log that
+        // can be put next to a release without asking which APK was installed.
+        diagEvents.record("app:process_start", "sdk=${Build.VERSION.SDK_INT}")
+        // A live activity outlives the process that posted it. 0.2.25 could leave one per session in the
+        // shade (two of them plus the service's own was the 12/13 report), and this build does not post
+        // one while the service is up — so anything still on its channel at start is a leftover.
+        val swept = LiveActivityCleanup.cancelAll(this)
+        if (swept > 0) diagEvents.record("live:sweep", "cancelled $swept")
 
         appScope.launch {
             controller.state.collect { state ->
@@ -87,6 +102,12 @@ class GrrApplication : Application() {
             // marker says where the drive really stopped. Closing it first means the recovery pass can
             // never mistake a session that just started for the one the last process left behind.
             val recovered = runCatching { recovery.recover() }.getOrNull()
+            if (recovered != null) {
+                diagEvents.record(
+                    "session:recovered",
+                    "${recovered.id} kept=${recovered.kept} samples=${recovered.stats.sampleCount}",
+                )
+            }
             if (recovered != null && recovered.kept) {
                 controller.postMessage("이전 주행 기록을 복구했습니다 · ${recovered.stats.sampleCount}개 지점")
                 // The other half of closing a lost log: if the process died mid-drive, this launch waits for
@@ -145,6 +166,10 @@ class GrrApplication : Application() {
      * to land inside the callback's allowed window, and the re-read below runs either way.
      */
     fun onCompanionDeviceAppeared(deviceAddress: String?) {
+        // The callback's own fact is kept as evidence before the re-read: an appearance is what lets a
+        // car whose profile query never answers be shown as `차량 신호 감지` instead of nothing, and it
+        // keeps the arbiter from calling the car absent while the driver is standing next to it.
+        carLinkSource.acceptPresence(appeared = true, deviceAddress = deviceAddress)
         if (carLinkSource.isSelectedCarAddress(deviceAddress)) {
             DriveSessionService.startFromCarLink(this)
         } else {
@@ -158,8 +183,9 @@ class GrrApplication : Application() {
     /** Called by the CompanionDeviceManager service when the associated car disappears. */
     fun onCompanionDeviceDisappeared(deviceAddress: String?) {
         // Advisory only: the callback also fires on a momentary presence loss, and freezing it into
-        // DISCONNECTED is how a parked car ended a live drive. The link source re-reads the profiles and
-        // only accepts the disconnect when they agree.
+        // DISCONNECTED is how a parked car ended a live drive. The evidence is recorded, then the link
+        // source re-reads the profiles and only accepts the disconnect when they agree.
+        carLinkSource.acceptPresence(appeared = false, deviceAddress = deviceAddress)
         appScope.launch {
             runCatching { carLinkSource.confirmDisconnected() }
         }
@@ -177,20 +203,28 @@ class GrrApplication : Application() {
         deviceName: String?,
         deviceAddress: String?,
         profile: ClassicLinkProfile? = null,
-    ): Boolean = carLinkSource.accept(
-        CarLinkEvent(
-            status = if (connected) CarLinkStatus.CONNECTED else CarLinkStatus.DISCONNECTED,
-            deviceName = deviceName,
-            deviceAddress = deviceAddress,
-            source = when (profile) {
-                ClassicLinkProfile.HEADSET -> "headset"
-                ClassicLinkProfile.A2DP -> "a2dp"
-                null -> "acl"
-            },
-            atMillis = System.currentTimeMillis(),
-        ),
-        profile,
-    )
+    ): Boolean {
+        // An ACL connect names no profile but is real evidence: it is the transport the head unit is
+        // on, and on a phone whose profile query stays silent it is the only Bluetooth signal a drive
+        // gets. It is kept apart from a profile broadcast so the arbiter can weigh it as what it is.
+        if (connected && profile == null) {
+            return carLinkSource.acceptAclConnected(deviceName, deviceAddress)
+        }
+        return carLinkSource.accept(
+            CarLinkEvent(
+                status = if (connected) CarLinkStatus.CONNECTED else CarLinkStatus.DISCONNECTED,
+                deviceName = deviceName,
+                deviceAddress = deviceAddress,
+                source = when (profile) {
+                    ClassicLinkProfile.HEADSET -> "headset"
+                    ClassicLinkProfile.A2DP -> "a2dp"
+                    null -> "acl"
+                },
+                atMillis = System.currentTimeMillis(),
+            ),
+            profile,
+        )
+    }
 
     /**
      * Called when the phone's Bluetooth is switched off.

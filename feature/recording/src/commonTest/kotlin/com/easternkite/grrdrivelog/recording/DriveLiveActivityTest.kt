@@ -1,6 +1,7 @@
 package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.InMemoryDriveLogStore
+import com.easternkite.grrdrivelog.core.TriggerInfo
 import com.easternkite.grrdrivelog.core.TriggerKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -78,6 +79,7 @@ class DriveLiveActivityTest {
         scope: CoroutineScope,
         recorderSettings: RecorderSettings = defaultSettings,
         liveActivity: LiveActivityPlugin? = null,
+        hosted: Boolean = false,
     ) {
         val gps = FakeGps()
         val carLink = FakeCarLink()
@@ -100,6 +102,9 @@ class DriveLiveActivityTest {
             scope = scope,
             time = clock,
             liveActivity = liveActivity,
+            // This fixture has no foreground service unless a test says so: it is the host that gets a
+            // live activity.
+            hostedByForegroundNotification = { hosted },
         )
     }
 
@@ -233,6 +238,79 @@ class DriveLiveActivityTest {
         assertTrue(platform.updated.isEmpty())
         assertTrue(platform.ended.isEmpty())
     }
+
+    @Test
+    fun hostedRecordingKeepsOneNotificationAndPostsNoActivity() = runTest {
+        val platform = FakeLiveActivityPlatform()
+        val fixture = Fixture(backgroundScope, liveActivity = plugin(platform), hosted = true)
+        fixture.controller.start()
+        runCurrent()
+        assertTrue(fixture.controller.startManual())
+        runCurrent()
+        val startedAt = assertNotNull(fixture.controller.state.value.recorder.session).startedAtMillis
+        fixture.gps.source.emit(location(timestampMillis = startedAt))
+        runCurrent()
+        fixture.clock.now += 5_000L
+
+        fixture.controller.stopRecording()
+        runCurrent()
+
+        // The foreground notification is this recording's one ongoing surface; a live activity beside it
+        // was the second and third notification of the 12/13 report.
+        assertTrue(platform.started.isEmpty())
+        assertTrue(platform.updated.isEmpty())
+        assertTrue(platform.ended.isEmpty())
+    }
+
+    @Test
+    fun aNewSessionEndsTheActivityItReplaces() = runTest {
+        val platform = FakeLiveActivityPlatform()
+        val presenter = DriveLiveActivityPresenter(
+            liveActivity = plugin(platform),
+            time = Clock(),
+            vehicleName = { "Grandeur IG" },
+        )
+        presenter.onRecorderSnapshot(snapshot("session-a"))
+        presenter.onRecorderSnapshot(snapshot("session-b"))
+
+        // The predecessor is taken down before the successor is posted, not merely forgotten: forgetting
+        // it is what left two `주행 기록 중 · Grandeur IG` notifications in the shade on 12/13.
+        assertEquals(listOf("drive-session-a"), platform.ended.map { it.id })
+        assertEquals(LiveActivityStatus.Cancelled, platform.ended.single().status)
+        assertEquals(listOf("drive-session-a", "drive-session-b"), platform.started.map { it.id })
+    }
+
+    @Test
+    fun anUntrackedFinishPostsNothingRatherThanFailingEveryStop() = runTest {
+        val platform = FakeLiveActivityPlatform()
+        val presenter = DriveLiveActivityPresenter(
+            liveActivity = plugin(platform),
+            time = Clock(),
+            vehicleName = { "Grandeur IG" },
+        )
+        presenter.onFinished(
+            FinishedSession(id = "session-x", stats = com.easternkite.grrdrivelog.core.DriveStats.EMPTY, saved = true),
+        )
+
+        // Nothing was posted for this id in this process, so nothing is ended: the platform rejects an end
+        // for a notification that is not active, and every ordinary stop would be reported as a failure.
+        assertTrue(platform.ended.isEmpty())
+    }
+
+    private fun snapshot(id: String): RecorderSnapshot = RecorderSnapshot(
+        session = ActiveSession(
+            id = id,
+            trigger = TriggerInfo(TriggerKind.MANUAL),
+            startedAtMillis = Clock().now,
+            sampleCount = 0,
+            distanceMeters = 0.0,
+            durationMillis = 0L,
+            speedKph = null,
+            bearingDegrees = null,
+            latitude = null,
+            longitude = null,
+        ),
+    )
 
     @Test
     fun failedStartIsSwallowedAndNotRetriedForEverySnapshot() = runTest {

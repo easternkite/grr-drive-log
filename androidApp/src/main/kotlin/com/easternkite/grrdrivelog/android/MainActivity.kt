@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         app.controller.setAppInForeground(true)
         app.onAppVisibilityChanged(true)
         refreshCarPresence()
-        refreshBatteryExemption()
+        refreshDriveHealth()
     }
 
     override fun onStop() {
@@ -242,11 +242,25 @@ class MainActivity : ComponentActivity(), GrrHostActions {
         if (!shown) openBatteryOptimizationSettings()
     }
 
-    /** Reads whether Android may freeze the app in the background; the row and its button follow it. */
-    private fun refreshBatteryExemption() {
+    /**
+     * Reads what decides whether a screen-off drive survives: the battery exemption and the background
+     * location grant.
+     *
+     * Both are granted outside the app and can be revoked while it is not looking, so they are re-read on
+     * every visible start and pushed into state rather than polled. The 12/13 drive had both of them and
+     * still stopped, which is exactly why the row shows the two answers instead of claiming they are the
+     * explanation; a missing one is a fact the driver can act on, a granted one is a fact that rules the
+     * setting out.
+     */
+    private fun refreshDriveHealth() {
         val power = getSystemService(PowerManager::class.java)
         val exempt = runCatching { power?.isIgnoringBatteryOptimizations(packageName) }.getOrNull()
-        app.controller.updateBatteryOptimizationExemption(exempt)
+        val backgroundLocation = runCatching {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrNull()
+        app.controller.updateBatteryOptimizationExemption(exempt, backgroundLocation)
+        app.diagEvents.record("health:read", "battery=$exempt backgroundLocation=$backgroundLocation")
     }
 
     override fun shareSession(sessionId: String) {

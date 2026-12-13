@@ -19,7 +19,9 @@ public class CarLinkEventDeduper {
         return previous.status == event.status &&
             previous.source == event.source &&
             previous.deviceName == event.deviceName &&
-            previous.deviceAddress == event.deviceAddress
+            previous.deviceAddress == event.deviceAddress &&
+            // A weak signal becoming a confirmed one is news even when the status does not move.
+            previous.confidence == event.confidence
     }
 
     /** Remembers [event] as delivered. Call it only once the event reached the stream. */

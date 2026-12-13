@@ -1,5 +1,33 @@
 package com.easternkite.grrdrivelog.core
 
+/** What a write had to change before the payload reached the disk. */
+public data class DriveLogWrite(
+    /** True when the payload was repaired (or shortened) to be written at all. */
+    public val repaired: Boolean = false,
+    /** Each repair, named: the black box and the report both read this. */
+    public val repairs: List<String> = emptyList(),
+    /** Samples the write had to leave out of the body. */
+    public val samplesDropped: Int = 0,
+    /** True when the body had to be shortened, not just clamped. */
+    public val truncated: Boolean = false,
+) {
+    public companion object {
+        /** A write that changed nothing. */
+        public val Clean: DriveLogWrite = DriveLogWrite()
+    }
+
+    /** One short line for a diagnostics event, or `null` when there is nothing to say. */
+    public val summary: String?
+        get() = when {
+            !repaired -> null
+            else -> buildString {
+                append(repairs.take(6).joinToString(", "))
+                if (repairs.size > 6) append(", +${repairs.size - 6} more")
+                if (samplesDropped > 0) append(" (dropped $samplesDropped)")
+            }
+        }
+}
+
 /** Persistent home for recorded sessions. Implementations own their storage format. */
 public interface DriveLogStore {
     /** Every stored session, newest first. */
@@ -10,6 +38,19 @@ public interface DriveLogStore {
 
     /** Creates or replaces the session with the log's own id. */
     public suspend fun save(log: DriveLog)
+
+    /**
+     * Writes [log] the way a recorder writes a live session: a payload the contract rejects is repaired
+     * rather than dropped, and the write reports what it cost.
+     *
+     * A store without a repair step (the in-memory one, a test fake) keeps the strict behaviour — this
+     * default body calls [save] and reports a clean write — because "repair" is a property of a file that
+     * a driver expects to find after the drive, not of every store.
+     */
+    public suspend fun saveRecovering(log: DriveLog): DriveLogWrite {
+        save(log)
+        return DriveLogWrite.Clean
+    }
 
     /** Removes [id]; returns whether a stored session was removed. */
     public suspend fun delete(id: String): Boolean

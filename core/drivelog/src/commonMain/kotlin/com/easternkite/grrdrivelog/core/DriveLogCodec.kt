@@ -17,6 +17,118 @@ public object DriveLogCodec {
         return json.encodeToString(DriveLog.serializer(), log)
     }
 
+    /**
+     * Encodes [log] for storage, repairing what the contract rejects instead of failing the write.
+     *
+     * [encode] is the reader's contract and stays strict; this is the writer's last step, and the two are
+     * not the same job. A strict encode of a two-hour drive fails on one bad number, and a checkpoint that
+     * fails writes nothing — which is exactly how 2026-12-13 lost everything after 15:16:23. So the ladder
+     * here is:
+     *
+     * 1. strict, unchanged payload → nothing to report;
+     * 2. [DriveLogRepair] (clamp the header, sanitize the body, order the diagnostics) → strict again;
+     * 3. shorten the body until it encodes (samples first, then the motion timeline);
+     * 4. the header alone, with an empty body.
+     *
+     * Every step down the ladder is named in [StorageEncoding.repairs], and the text returned by 2–4 has
+     * passed [validate] before it is handed back: a repaired file is still a valid file, and the repair is
+     * what the driver is told about, not a licence to write a broken one.
+     *
+     * Throws only when even the header cannot be written (a blank session id, an unknown schema), which is
+     * a payload with no home on disk rather than a body this build could not fit.
+     */
+    public fun encodeForStorage(log: DriveLog): StorageEncoding {
+        runCatching { return StorageEncoding(text = encode(log)) }
+        val repaired = DriveLogRepair.repair(log)
+        try {
+            return StorageEncoding(
+                text = encode(repaired.log),
+                repairs = repaired.repairs,
+                samplesDropped = repaired.samplesDropped,
+            )
+        } catch (_: Exception) {
+            // Fall through to the truncation ladder: the header is still worth writing.
+        }
+
+        // The header is fine but the body is not: keep the longest prefix that encodes, so the drive up to
+        // the point the file could describe is kept instead of all of it being thrown away.
+        val body = repaired.log
+        val keptSamples = longestPrefix(body.samples.size) { count ->
+            runCatching { encode(body.copy(samples = body.samples.take(count))) }.isSuccess
+        }
+        if (keptSamples > 0) {
+            val keptMotion = longestPrefix(body.motion.size) { count ->
+                runCatching {
+                    encode(
+                        body.copy(
+                            samples = body.samples.take(keptSamples),
+                            motion = body.motion.take(count),
+                        ),
+                    )
+                }.isSuccess
+            }
+            val dropped = body.samples.size - keptSamples
+            return StorageEncoding(
+                text = encode(
+                    body.copy(
+                        samples = body.samples.take(keptSamples),
+                        motion = body.motion.take(keptMotion),
+                    ),
+                ),
+                repairs = repaired.repairs + "samples truncated to $keptSamples (+$dropped not written)",
+                samplesDropped = repaired.samplesDropped + dropped,
+                truncated = true,
+            )
+        }
+
+        val headerOnly = body.copy(
+            samples = emptyList(),
+            motion = emptyList(),
+            diag = body.diag?.copy(events = emptyList()),
+        )
+        return StorageEncoding(
+            text = encode(headerOnly),
+            repairs = repaired.repairs + "body dropped: ${body.samples.size} samples could not be written",
+            samplesDropped = repaired.samplesDropped + body.samples.size,
+            truncated = true,
+        )
+    }
+
+    /**
+     * The largest `count` in `0..size` for which [encodes] is true, assuming it is true for every smaller
+     * count: a body that fails at sample `k` fails for every prefix that includes `k`.
+     */
+    private inline fun longestPrefix(size: Int, encodes: (Int) -> Boolean): Int {
+        if (size == 0) return 0
+        if (encodes(size)) return size
+        var low = 0
+        var high = size
+        var best = 0
+        while (low <= high) {
+            val middle = (low + high) / 2
+            if (encodes(middle)) {
+                best = middle
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return best
+    }
+
+    /** The text to write plus what it cost to make it writable. */
+    public data class StorageEncoding(
+        public val text: String,
+        /** Named repairs, empty when the payload encoded unchanged. */
+        public val repairs: List<String> = emptyList(),
+        /** Samples the repair (or the truncation) removed from the body. */
+        public val samplesDropped: Int = 0,
+        /** True when the body had to be shortened to be written at all. */
+        public val truncated: Boolean = false,
+    ) {
+        public val repaired: Boolean get() = repairs.isNotEmpty()
+    }
+
     /** Decodes and fully validates [text]; throws [DriveLogFormatException] with the rejection reason. */
     public fun decode(text: String): DriveLog {
         val log = try {
@@ -174,6 +286,17 @@ public object DriveLogCodec {
             "freezeGaps" to gps.freezeGaps,
             "fixes" to gps.fixCount,
             "sampleGaps" to gps.sampleGapCount,
+            "fbFixes" to gps.fallbackFixes,
+            "fbStarts" to gps.fallbackStarts,
+            "streamEnds" to gps.primaryStreamEnds,
+            "obdSilences" to gps.obdSilenceCount,
+            "sanitized" to gps.sanitizedSamples,
+            "tBack" to gps.offsetRegressions,
+            "clamped" to gps.clampedFields,
+            "dropBad" to gps.droppedInvalidFixes,
+            "saveFails" to gps.saveFailures,
+            "repaired" to gps.repairedWrites,
+            "truncated" to gps.truncatedSamples,
         )
         counters.firstOrNull { (_, value) -> value < 0 }?.let { (name, value) ->
             throw DriveLogFormatException(
@@ -198,6 +321,68 @@ public object DriveLogCodec {
                 reason = DriveLogFormatException.Reason.INVALID_DIAG,
                 message = "diag sampleGapMillis is negative: ${gps.sampleGapMillis}",
             )
+        }
+        if (gps.obdSilenceMillis < 0L) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag obdSilenceMillis is negative: ${gps.obdSilenceMillis}",
+            )
+        }
+        // A fallback fix is a fix: it is counted in `fixes` too, so it cannot exceed it. The same holds
+        // for the starts that produced them — a session cannot report more streams than starts.
+        if (gps.fallbackFixes > gps.fixCount) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag counts ${gps.fallbackFixes} fallback fixes in ${gps.fixCount} fixes",
+            )
+        }
+        if (diag.events.size > DIAG_EVENT_CAPACITY) {
+            throw DriveLogFormatException(
+                reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                message = "diag carries ${diag.events.size} events, more than $DIAG_EVENT_CAPACITY",
+            )
+        }
+        var previousEventOffset = Long.MIN_VALUE
+        diag.events.forEachIndexed { index, event ->
+            if (event.offsetMillis < 0L || event.offsetMillis < previousEventOffset) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                    message = "diag event $index has offset ${event.offsetMillis} after $previousEventOffset",
+                )
+            }
+            previousEventOffset = event.offsetMillis
+            if (event.kind.isBlank()) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                    message = "diag event $index has no kind",
+                )
+            }
+        }
+        diag.mainThread?.let { main ->
+            val mainCounters = listOf(
+                "main.stalls" to main.stalls,
+                "main.maxMillis" to main.maxMillis.toInt(),
+            )
+            mainCounters.firstOrNull { (_, value) -> value < 0 }?.let { (name, value) ->
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                    message = "diag $name is negative: $value",
+                )
+            }
+            if (main.totalMillis < 0L) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                    message = "diag main totalMillis is negative: ${main.totalMillis}",
+                )
+            }
+        }
+        diag.exit?.let { exit ->
+            if (exit.reasonName.isBlank() || exit.timestampMillis < 0L) {
+                throw DriveLogFormatException(
+                    reason = DriveLogFormatException.Reason.INVALID_DIAG,
+                    message = "diag exit is not a recorded exit: ${exit.reasonName} at ${exit.timestampMillis}",
+                )
+            }
         }
         // A running count cannot exceed the fixes that were delivered: a file that says otherwise was
         // not written by the recorder, and every reconciliation built on these numbers would be wrong.
@@ -296,17 +481,17 @@ public object DriveLogCodec {
         }
     }
 
-    private const val MAX_RPM: Double = 20_000.0
-    private const val MAX_OBD_SPEED_KPH: Double = 500.0
-    private const val MIN_COOLANT_C: Double = -40.0
-    private const val MAX_COOLANT_C: Double = 250.0
-    private const val MIN_STEERING_DEG: Double = -720.0
-    private const val MAX_STEERING_DEG: Double = 720.0
-    private const val MAX_PERCENT: Double = 100.0
+    private const val MAX_RPM: Double = DriveLogLimits.MAX_RPM
+    private const val MAX_OBD_SPEED_KPH: Double = DriveLogLimits.MAX_OBD_SPEED_KPH
+    private const val MIN_COOLANT_C: Double = DriveLogLimits.MIN_COOLANT_C
+    private const val MAX_COOLANT_C: Double = DriveLogLimits.MAX_COOLANT_C
+    private const val MIN_STEERING_DEG: Double = DriveLogLimits.MIN_STEERING_DEG
+    private const val MAX_STEERING_DEG: Double = DriveLogLimits.MAX_STEERING_DEG
+    private const val MAX_PERCENT: Double = DriveLogLimits.MAX_PERCENT
 
     /** `01A4` reports `0` for neutral or park; no gearbox has more than [MAX_GEAR] forward gears. */
-    private const val MIN_GEAR: Int = 0
+    private const val MIN_GEAR: Int = DriveLogLimits.MIN_GEAR
 
     /** The estimator clamps at this value; anything larger in a file is corruption. */
-    private const val MAX_G: Double = 2.0
+    private const val MAX_G: Double = DriveLogLimits.MAX_G
 }

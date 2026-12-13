@@ -8,6 +8,7 @@ import com.easternkite.grrdrivelog.core.DriveLogRetention
 import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveLogSummary
+import com.easternkite.grrdrivelog.core.DriveLogWrite
 import com.easternkite.grrdrivelog.core.summary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,10 +50,32 @@ public class FileDriveLogStore(
     }
 
     override suspend fun save(log: DriveLog) = withContext(Dispatchers.IO) {
+        writeFile(log.session.id, DriveLogCodec.encode(log))
+    }
+
+    /**
+     * Writes a live session the way the recorder needs it: repair first, never lose the drive.
+     *
+     * [DriveLogCodec.encodeForStorage] is the ladder — strict, repaired, shortened, header-only — and it
+     * returns text that has already passed the validator. The caller is told what the ladder cost so the
+     * black box can say so; nothing here decides that a failed write is acceptable.
+     */
+    override suspend fun saveRecovering(log: DriveLog): DriveLogWrite = withContext(Dispatchers.IO) {
+        val encoded = DriveLogCodec.encodeForStorage(log)
+        writeFile(log.session.id, encoded.text)
+        DriveLogWrite(
+            repaired = encoded.repaired,
+            repairs = encoded.repairs,
+            samplesDropped = encoded.samplesDropped,
+            truncated = encoded.truncated,
+        )
+    }
+
+    /** One atomic replace: the temporary file is renamed over the target, so a crash cannot tear a log. */
+    private fun writeFile(id: String, text: String) {
         directory.mkdirs()
-        val text = DriveLogCodec.encode(log)
-        val target = fileFor(log.session.id)
-        val temporary = File(directory, "${log.session.id}.json.tmp")
+        val target = fileFor(id)
+        val temporary = File(directory, "$id.json.tmp")
         temporary.writeText(text)
         if (!temporary.renameTo(target)) {
             target.writeText(text)

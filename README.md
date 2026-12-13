@@ -295,6 +295,35 @@ as an impossible jump (`dropJump`), fixes held out of the track while the car st
 the listener was re-registered after 30 s of silence (`reacquire`). It is written only when something
 was counted, so an ordinary log keeps its shape.
 
+The same block carries what the *writer* had to repair, because a drive that is written down imperfectly
+is a fact the next investigation needs: samples brought inside the file's windows as they arrived
+(`sanitized`, `clamped`), fixes whose own timestamp stepped back (`tBack`), fixes dropped because their
+position was unusable (`dropBad`), writes that failed (`saveFails`), writes that only reached the disk
+after the payload was repaired (`repaired`), and samples cut from the end of the body so the session
+could be stored at all (`truncated`).
+
+### A write never costs the drive
+
+The codec's validator is the reader's contract: a file whose `t` steps back, whose pedal reads 118 %, or
+whose diagnostics are out of order is a file no reader can trust. It used to be the writer's contract too
+— `encode` validated, and the write path swallowed the refusal — so one bad value failed every
+checkpoint from that second onward and the final write along with them. The 2026-12-13 drive lost two
+hours past its last good checkpoint that way.
+
+The contract is now enforced on both sides of the file instead of at the write:
+
+- **At ingress** (`DriveSampleSanitizer`), a value outside its window is brought to the window and counted,
+a value that cannot mean anything (`NaN`, an infinite speed) becomes absent, and a fix without a usable
+position is dropped. `offsetMillis` is clamped up to the previous sample's instant, so a receiver that
+stamps a fix a hair early cannot break the order.
+- **At egress** (`DriveLogCodec.encodeForStorage`), a payload the contract rejects is repaired
+(`DriveLogRepair`), re-validated, and only then written; if even that fails the body is shortened until it
+encodes, and finally the header alone is written. Every step is named in `diag.events` (`save:checkpoint:repaired`,
+`save:final:failed`) and counted in `diag.gps`.
+- **Every write reports.** A checkpoint or close-out that fails leaves a line in the black box, a counter in
+the file that is eventually written, and `RecorderSnapshot.lastSaveFailure` for the screen — instead of
+being one of the silent failures the driver only discovered by looking for the drive.
+
 ### Sampling: the fix rate and the adapter rate are separate
 
 A location fix arrives once a second or two, which is all a route and a distance need. The HUD does

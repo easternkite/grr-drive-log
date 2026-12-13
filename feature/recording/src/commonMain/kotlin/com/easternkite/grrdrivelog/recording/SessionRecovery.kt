@@ -1,8 +1,10 @@
 package com.easternkite.grrdrivelog.recording
 
 import com.easternkite.grrdrivelog.core.DriveLog
+import com.easternkite.grrdrivelog.core.DriveLogDiag
 import com.easternkite.grrdrivelog.core.DriveLogStore
 import com.easternkite.grrdrivelog.core.DriveStats
+import com.easternkite.grrdrivelog.core.ExitDiag
 import com.easternkite.grrdrivelog.core.StopCause
 import com.easternkite.grrdrivelog.core.stats
 
@@ -55,6 +57,15 @@ public class SessionRecovery(
     private val time: TimeSource,
     /** True while this process is recording; a live session's checkpoint is not a lost one. */
     private val isSessionLive: () -> Boolean = { false },
+    /**
+     * The OS's own record of how the process that wrote the session died, for the window it was alive.
+     *
+     * `null` (a JVM run, a preview, a platform below API 30) writes no exit block. The Android host reads
+     * `ActivityManager.getHistoricalProcessExitReasons` here; it is the one fact the app could never
+     * state before, and it turns `process_lost` — the app's word for "it did not close the file" — into
+     * the platform's reason (`LOW_MEMORY`, `ANR`, `FREEZER`, `SIGNALED`, …).
+     */
+    private val exitReasons: (startedAtMillis: Long, endedAtMillis: Long) -> ExitDiag? = { _, _ -> null },
 ) {
     /** Runs one recovery pass; `null` when no session was left open. */
     public suspend fun recover(): RecoveredSession? {
@@ -110,13 +121,18 @@ public class SessionRecovery(
             markerHeartbeat ?: startedAt,
             log.session.heartbeatAtMillis ?: startedAt,
             startedAt,
-        ).coerceAtMost(now)
+        ).coerceAtMost(maxOf(now, startedAt))
         val recovered = log.copy(
             session = log.session.copy(
                 endedAtMillis = endedAt,
                 stopCause = StopCause.PROCESS_LOST,
                 heartbeatAtMillis = endedAt,
             ),
+            // Asked after the end instant is known: the platform's record is stamped when the OS reaped
+            // the process, which is inside the session window and never after the recovery pass.
+            diag = runCatching { exitReasons(startedAt, endedAt) }.getOrNull()?.let { exit ->
+                (log.diag ?: DriveLogDiag()).copy(exit = exit)
+            } ?: log.diag,
         )
         val stats = recovered.stats()
         val hasObdTelemetry = recovered.samples.any { sample ->
@@ -131,7 +147,10 @@ public class SessionRecovery(
             .discardReason(recovered.session.trigger.kind, stats, hasObdTelemetry)
         val kept = reason == null
         val persisted = if (kept) {
-            runCatching { store.save(recovered) }.isSuccess
+            // The same ladder the recorder writes with: a recovered log is the only copy of a drive whose
+            // process died, and a clock that was corrected while it ran can put its end before its start.
+            // Refusing that write is how a recoverable drive becomes a deleted one.
+            runCatching { store.saveRecovering(recovered) }.isSuccess
         } else {
             runCatching { store.delete(log.session.id) }.isSuccess
         }

@@ -71,6 +71,15 @@ public class AndroidElm327TelemetrySource(
     private val context: Context,
     private val bluetooth: BluetoothPlugin,
     private val scope: CoroutineScope,
+    /**
+     * One line per link transition, for the session's black box.
+     *
+     * The adapter is the half of the pipeline that fails silently: a link that stays "connected" and
+     * answers nothing produces no exception, so the trace of when it was opened, what it said, and when
+     * it went quiet is the only evidence a later investigation has. The host wires this to the recorder's
+     * `recordEvent`; a test passes nothing.
+     */
+    private val onDiag: (kind: String, detail: String?) -> Unit = { _, _ -> },
 ) : ObdTelemetrySource {
     private val mutableStatus = MutableStateFlow(ObdStatus())
     override val status: StateFlow<ObdStatus> = mutableStatus.asStateFlow()
@@ -84,6 +93,15 @@ public class AndroidElm327TelemetrySource(
     private var currentTxHeader: String? = null
     private var currentResponder: String? = null
     private val pollScheduler = ObdPollScheduler()
+
+    /**
+     * Counts rounds that produced no reading at all.
+     *
+     * A dropped link usually throws and is reconnected by the controller's loop; a link that stays
+     * connected and answers nothing throws nothing and is polled forever. This is the only place that
+     * third state can be seen, so it is what turns it into a reconnect.
+     */
+    private val silenceGuard = ObdSilenceGuard()
     /** Composes each fast round from what is overdue; a signal that never answers is backed off. */
     private val planner = ObdAdaptivePlanner()
     /** Keeps the slow tick from re-asking a housekeeping PID the car does not answer. */
@@ -125,6 +143,7 @@ public class AndroidElm327TelemetrySource(
 
     override suspend fun connect(deviceId: String) {
         disconnect()
+        onDiag("obd:connect", deviceId)
         mutableStatus.update {
             it.copy(
                 connection = ObdConnectionState.CONNECTING,
@@ -171,11 +190,14 @@ public class AndroidElm327TelemetrySource(
                     message = null,
                 )
             }
+            silenceGuard.reset()
+            onDiag("obd:connected", identity ?: deviceId)
         } catch (error: CancellationException) {
             closeLink()
             throw error
         } catch (error: Exception) {
             closeLink()
+            onDiag("obd:connect_fail", error.message ?: error::class.simpleName)
             mutableStatus.update {
                 it.copy(
                     connection = ObdConnectionState.ERROR,
@@ -190,7 +212,26 @@ public class AndroidElm327TelemetrySource(
 
     override suspend fun poll(): ObdTelemetry? {
         if (connection == null) return null
-        return if (reactiveExhaustPolling) pollReactiveRound() else pollLiveRound()
+        val reading = if (reactiveExhaustPolling) pollReactiveRound() else pollLiveRound()
+        // A round that answered nothing is not an error the round itself can raise. Two bounds (rounds
+        // and time) must pass before the link is called dead, so a car whose buses are briefly asleep is
+        // not torn down for it; then the link is closed on purpose and the controller's existing backoff
+        // re-opens it, which is the reconnect that never happened on the 12/13 drive.
+        val now = System.currentTimeMillis()
+        when (silenceGuard.observe(answered = reading != null, atMillis = now)) {
+            ObdSilenceVerdict.LINK_LOST -> {
+                onDiag(
+                    "obd:silent_lost",
+                    "no answer for ${silenceGuard.silentMillis(now)} ms in " +
+                        "${silenceGuard.consecutiveSilentRounds} rounds",
+                )
+                markLinkLost(ObdException(ObdFailureReason.NO_RESPONSE, "The adapter stopped answering."))
+                silenceGuard.reset()
+            }
+
+            ObdSilenceVerdict.ALIVE, ObdSilenceVerdict.SILENT -> Unit
+        }
+        return reading
     }
 
     override fun setReactiveExhaustPolling(enabled: Boolean) {
@@ -592,6 +633,7 @@ public class AndroidElm327TelemetrySource(
 
     override suspend fun disconnect() {
         closeLink()
+        onDiag("obd:disconnect", null)
         mutableStatus.update {
             it.copy(
                 connection = ObdConnectionState.DISCONNECTED,
@@ -725,6 +767,8 @@ public class AndroidElm327TelemetrySource(
 
     private suspend fun markLinkLost(error: Exception) {
         closeLink()
+        silenceGuard.reset()
+        onDiag("obd:lost", error.message ?: error::class.simpleName)
         mutableStatus.update {
             it.copy(
                 connection = ObdConnectionState.ERROR,

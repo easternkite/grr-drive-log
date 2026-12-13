@@ -338,16 +338,137 @@ public data class DriveLog(
 )
 
 /**
- * Sensor diagnostics for one session: why fixes were rejected and where the track has holes.
+ * How many state transitions the recorder keeps in a session's black box; see [DiagEvent].
+ *
+ * One hundred lines is enough to hold the last few minutes of a drive at the rate the pipeline changes
+ * state (a fix stall, a re-acquisition, an adapter drop, a foreground start), and small enough that a
+ * 15 s checkpoint stays a few kilobytes.
+ */
+public const val DIAG_EVENT_CAPACITY: Int = 100
+
+/**
+ * Sensor diagnostics for one session: why fixes were rejected, where the track has holes, and what the
+ * pipeline was doing at the moment it stopped.
  *
  * The 12/09 early-stop audit could not tell "no GPS signal" from "every fix was thrown away"
  * because a rejected fix left no trace. These counters are the trace: a session that stops early now
- * carries the evidence for the next investigation.
+ * carries the evidence for the next investigation. The three blocks below answer the question the
+ * counters cannot — *what happened to the process and to the two delivery threads* — and they are
+ * additive within schema v1 (absent in a log recorded before they existed, absent when nothing was
+ * measured), so older readers keep working on the shape they already know.
  */
 @Serializable
 public data class DriveLogDiag(
     public val gps: GpsDiag = GpsDiag(),
+
+    /**
+     * The last few state transitions of the recording pipeline, oldest first.
+     *
+     * The 12/13 drive lost GPS and the adapter at the same second, and the file could not say whether
+     * the app had tried to restart either of them: the re-acquisition counter only proves an attempt in
+     * aggregate, and nothing at all recorded a foreground start, an adapter drop, a memory trim or a
+     * main-thread stall. These lines are the black box for the next one; see [DiagEvent].
+     */
+    @SerialName("events") public val events: List<DiagEvent> = emptyList(),
+
+    /**
+     * How long the **main thread** went without answering during the session.
+     *
+     * Both fix delivery (`LocationListener` on the main looper) and adapter delivery (the GATT callback
+     * executor) arrive on the main thread, while the recorder's own loops run on a background
+     * dispatcher. A session whose fixes and readings stop together while its heartbeat keeps beating is
+     * therefore a main-thread problem, not a sensor problem — and the file used to have no way to say
+     * so. `null` when the host cannot probe (a JVM run, a preview).
+     */
+    @SerialName("main") public val mainThread: MainThreadDiag? = null,
+
+    /**
+     * What the OS itself said about the exit of the process that wrote this session.
+     *
+     * Present only on a recovered session: `SessionRecovery` closes the log a dead process left open,
+     * and the Android host reads `ActivityManager.getHistoricalProcessExitReasons` at that moment. It
+     * turns "the OS killed us, we think" into the platform's own reason (`LOW_MEMORY`, `ANR`, `FREEZER`,
+     * `SIGNALED`, …), which is the one fact a drive log could never carry before.
+     */
+    @SerialName("exit") public val exit: ExitDiag? = null,
 )
+
+/**
+ * One line of a session's black box: a state transition, stamped on both clocks.
+ *
+ * [kind] is a stable short name (`fgs:ok`, `gps:reacquire`, `obd:lost`, `mem:trim`, …), so a reader can
+ * count one kind without parsing prose, and [detail] is free text the writer controls — a counter, a
+ * foreground type mask, an exception message. Neither carries a coordinate or a personal value: the
+ * black box is meant to be attached to a bug report as it is.
+ */
+@Serializable
+public data class DiagEvent(
+    /** Milliseconds since the session started; `0` for a line written just before it started. */
+    @SerialName("t") public val offsetMillis: Long,
+    /** Wall clock, so a line can be lined up with the `logcat`/`dropbox` a bug report carries. */
+    @SerialName("at") public val atMillis: Long,
+    /** Stable short name of the transition, such as `gps:fallback_start`. */
+    @SerialName("ev") public val kind: String,
+    /** Free-form detail the writer chose; never a location or a personal value. */
+    @SerialName("d") public val detail: String? = null,
+)
+
+/**
+ * How the main thread behaved during one session, as seen from the recorder's background watchdog.
+ *
+ * A probe is posted to the main dispatcher every few seconds; on a healthy phone it answers in
+ * milliseconds. An unanswered probe is the only in-app signal that the thread which delivers both GPS
+ * fixes and Bluetooth notifications has stopped, and a session that records it can be read instead of
+ * guessed at.
+ */
+@Serializable
+public data class MainThreadDiag(
+    /** Number of separate stretches in which the main thread did not answer a probe. */
+    @SerialName("stalls") public val stalls: Int = 0,
+    /** The longest single unanswered stretch, in milliseconds. */
+    @SerialName("maxMillis") public val maxMillis: Long = 0L,
+    /** Total unanswered time across those stretches, in milliseconds. */
+    @SerialName("totalMillis") public val totalMillis: Long = 0L,
+    /** Session offset of the last unanswered probe, when one was seen. */
+    @SerialName("lastAt") public val lastAtMillis: Long? = null,
+)
+
+/**
+ * The platform's own record of why the process that wrote a session stopped.
+ *
+ * Mirrors the fields of Android's `ApplicationExitInfo` that survive an encode: the reason code and its
+ * name, the sub-reason and status when the platform sets them, the description (which can name the
+ * component the platform blamed), the instant the OS recorded, and the memory the process held. The
+ * app never wrote any of this before, which is why every process death so far was only ever described
+ * as `process_lost` — the app's own word for "it did not close the file".
+ */
+@Serializable
+public data class ExitDiag(
+    /** `ApplicationExitInfo.getReason()`. */
+    @SerialName("reason") public val reason: Int,
+    /** The platform constant's name, so a reader does not need Android's integer table. */
+    @SerialName("reasonName") public val reasonName: String,
+    /** `getSubReason()`, when the platform reports one. */
+    @SerialName("sub") public val subReason: Int? = null,
+    /** `getStatus()`, when the platform reports one. */
+    @SerialName("status") public val status: Int? = null,
+    /** `getDescription()`: the platform's own words about the exit. */
+    @SerialName("desc") public val description: String? = null,
+    /** When the OS recorded the exit, in wall-clock milliseconds. */
+    @SerialName("at") public val timestampMillis: Long,
+    @SerialName("pssKb") public val pssKb: Int? = null,
+    @SerialName("rssKb") public val rssKb: Int? = null,
+    @SerialName("importance") public val importance: Int? = null,
+) {
+    /**
+     * True when the OS ended the process rather than the app failing: a low-memory kill, a kill on
+     * behalf of another app, or the app freezer. An `ANR`, a `CRASH` or `SIGNALED` is the app's own
+     * failure and reads differently on purpose.
+     */
+    public val killedByOs: Boolean
+        get() = reasonName == "LOW_MEMORY" || reasonName == "KILLED_BY_OTHER" || reasonName == "FREEZER" ||
+            reasonName == "EXCESSIVE_RESOURCE_USAGE"
+}
 
 /** GPS pipeline counters and gap totals for one session. */
 @Serializable
@@ -417,13 +538,95 @@ public data class GpsDiag(
 
     /** Total length of those stopped stretches, in milliseconds. */
     @SerialName("freezeGapMillis") public val freezeGapMillis: Long = 0L,
+
+    /**
+     * Fixes that came from the recorder's own location request rather than from the primary Weft stream.
+     *
+     * That request runs on its own `HandlerThread`, so it keeps delivering while the main thread — the
+     * thread the primary stream reports on — is stalled. A session with a positive count here is a
+     * session the recorder kept alive through a stall of the thread that used to be the only source.
+     */
+    @SerialName("fbFixes") public val fallbackFixes: Int = 0,
+
+    /** Times the fallback request had to be started because the primary stream went silent. */
+    @SerialName("fbStarts") public val fallbackStarts: Int = 0,
+
+    /**
+     * Times the primary location stream ended on its own (it completed, or failed after starting).
+     *
+     * The primary stream lives inside the Weft plugin, so a stream that ends leaves the recorder with a
+     * collector that will never be called again. Counting it separately from [noFixReacquireCount] is
+     * what tells "the plugin closed" apart from "the receiver went silent" in the next investigation.
+     */
+    @SerialName("streamEnds") public val primaryStreamEnds: Int = 0,
+
+    /** Stretches in which the adapter produced no reading at all while a session was recording. */
+    @SerialName("obdSilences") public val obdSilenceCount: Int = 0,
+
+    /** Total length of those adapter silences, in milliseconds. */
+    @SerialName("obdSilenceMillis") public val obdSilenceMillis: Long = 0L,
+
+    /** Samples the collector had to bring into the file's windows before keeping them.
+     *
+     * A PID answer of `118 %`, a lateral g beyond the estimator's clamp or a `NaN` altitude used to be
+     * written untouched and then rejected by the encoder at the next checkpoint — and because the write
+     * path swallowed the rejection, every later checkpoint failed too (2026-12-13: the log kept 15:16:23
+     * and lost the two hours after it). The sample is now repaired as it arrives and this counter says how
+     * often that happened, so a driver whose adapter is noisy can be told why.
+     */
+    @SerialName("sanitized") public val sanitizedSamples: Int = 0,
+
+    /**
+     * Fixes whose own timestamp was earlier than the last kept sample's instant.
+     *
+     * The receiver may re-deliver a fix, the platform may correct the wall clock mid-drive, and a fused
+     * fix can be stamped a hair before the one before it. The sample is kept and its offset is clamped up
+     * to the previous one — but a file whose `t` steps back is one the validator refuses, so the count is
+     * what tells the next investigation that the track's clock needed repairing.
+     */
+    @SerialName("tBack") public val offsetRegressions: Int = 0,
+
+    /** Individual values repaired across those samples: one sample can carry several. */
+    @SerialName("clamped") public val clampedFields: Int = 0,
+
+    /**
+     * Fixes dropped because their position could not be used at all (non-finite or outside ±90/±180).
+     *
+     * A drive sample without a place on Earth is not a sample, so it is the one defect the collector
+     * drops rather than repairs; a fix the filter already rejected is counted in `dropAcc`/`dropJump`
+     * instead, and this one only ever counts a fix that reached the sample builder.
+     */
+    @SerialName("dropBad") public val droppedInvalidFixes: Int = 0,
+
+    /**
+     * Writes that failed, at a checkpoint or at the close-out.
+     *
+     * The recorder used to discard this outcome (`runCatching { store.save(log) }` with nothing read
+     * back), which is why the 12/13 loss was invisible until the driver looked for the drive. A failed
+     * write now leaves a line in the black box and this count in the file that is eventually written.
+     */
+    @SerialName("saveFails") public val saveFailures: Int = 0,
+
+    /** Writes that only reached the disk after [DriveLogRepair] repaired the payload. */
+    @SerialName("repaired") public val repairedWrites: Int = 0,
+
+    /**
+     * Samples cut from the end of the body so the session could still be written.
+     *
+     * The last resort of the write ladder: when even the repaired payload does not encode, the body is
+     * shortened until it does. A log that ends early and says so is worth more than no log at all.
+     */
+    @SerialName("truncated") public val truncatedSamples: Int = 0,
 ) {
     /** True when nothing was measured, so the block is not written at all. */
     public val isEmpty: Boolean
         get() = droppedLowAccuracy == 0 && droppedImplausibleJump == 0 && swallowedStationary == 0 &&
             approximateSamples == 0 && gapCount == 0 && gapMillis == 0L && noFixReacquireCount == 0 &&
             freezeGaps == 0 && freezeGapMillis == 0L && fixCount == 0 && sampleGapCount == 0 &&
-            sampleGapMillis == 0L
+            sampleGapMillis == 0L && fallbackFixes == 0 && fallbackStarts == 0 && primaryStreamEnds == 0 &&
+            obdSilenceCount == 0 && obdSilenceMillis == 0L && sanitizedSamples == 0 && clampedFields == 0 &&
+            droppedInvalidFixes == 0 && saveFailures == 0 && repairedWrites == 0 && truncatedSamples == 0 &&
+            offsetRegressions == 0
 }
 
 /** A gap between two incoming fixes shorter than this is ordinary 1 Hz jitter. */

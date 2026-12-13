@@ -69,6 +69,20 @@ public class ClassicCarLinkState {
         connected += profiles
     }
 
+    /**
+     * Repairs the state from a query round in which [profiles] answered "not connected".
+     *
+     * A round that answered for every profile is the one case in which silence-free evidence of
+     * absence exists, and the app used to drop it: the answer was turned into a `false` return value
+     * and the tracked state kept whatever it had, so a car that never broadcast a disconnect stayed
+     * linked in the app's mind. Only the profiles that actually answered are cleared, and [observed]
+     * becomes true so the empty set is read as "gone" rather than "nothing heard yet".
+     */
+    public fun onProbeAbsent(profiles: Set<ClassicLinkProfile>) {
+        observed = true
+        connected -= profiles
+    }
+
     /** Forgets everything, e.g. when the user picks a different car. */
     public fun reset() {
         observed = false
