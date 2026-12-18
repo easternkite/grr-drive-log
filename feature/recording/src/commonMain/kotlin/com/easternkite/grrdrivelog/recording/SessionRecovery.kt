@@ -135,14 +135,7 @@ public class SessionRecovery(
             } ?: log.diag,
         )
         val stats = recovered.stats()
-        val hasObdTelemetry = recovered.samples.any { sample ->
-            sample.obdHold != true && (
-                sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
-                    sample.coolantTempC != null || sample.engineLoadPct != null ||
-                    sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                    sample.accelPedalPercent != null || sample.gear != null || sample.gearSelector != null
-                )
-        }
+        val hasObdTelemetry = recovered.hasMeasuredObd()
         val reason = CarTriggerPolicy(settings)
             .discardReason(recovered.session.trigger.kind, stats, hasObdTelemetry)
         val kept = reason == null
@@ -166,3 +159,17 @@ public class SessionRecovery(
         )
     }
 }
+
+// GPS can be absent for a whole drive. Synthetic holds alone are not measurements.
+internal fun DriveLog.hasMeasuredObd(): Boolean =
+    motion.any {
+        it.obdHold != true && (it.rpm != null || it.obdSpeedKph != null || it.steeringAngleDeg != null ||
+            it.brakePercent != null || it.accelPedalPercent != null)
+    } || samples.any { sample ->
+        sample.obdHold != true && (
+            sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
+                sample.coolantTempC != null || sample.engineLoadPct != null ||
+                sample.steeringAngleDeg != null || sample.brakePercent != null ||
+                sample.accelPedalPercent != null || sample.gear != null || sample.gearSelector != null
+            )
+    }

@@ -6,7 +6,8 @@ import com.easternkite.grrdrivelog.core.DriveLogCodec
 import com.easternkite.grrdrivelog.core.DriveLogFile
 import com.easternkite.grrdrivelog.core.DriveLogRetention
 import com.easternkite.grrdrivelog.core.DriveLogRetentionPlan
-import com.easternkite.grrdrivelog.core.DriveLogStore
+import com.easternkite.grrdrivelog.core.DriveSample
+import com.easternkite.grrdrivelog.core.MotionSample
 import com.easternkite.grrdrivelog.core.DriveLogSummary
 import com.easternkite.grrdrivelog.core.DriveLogWrite
 import com.easternkite.grrdrivelog.core.summary
@@ -30,23 +31,74 @@ import java.util.zip.ZipOutputStream
 public class FileDriveLogStore(
     context: Context,
     private val retention: DriveLogRetention = DriveLogRetention(),
-) : DriveLogStore {
+) : ChunkedDriveLogStore {
     private val directory: File = File(context.filesDir, "drive-logs")
 
     private fun fileFor(id: String): File = File(directory, "$id.json")
 
+    private fun chunks(id: String): File {
+        require(id.isNotBlank() && '/' !in id && '\\' !in id)
+        return File(directory, "$id.parts")
+    }
+
+    override suspend fun appendChunk(delta: DriveLog, index: Int): DriveLogWrite = withContext(Dispatchers.IO) {
+        val encoded = DriveLogCodec.encodeForStorage(delta)
+        check(!encoded.truncated && encoded.samplesDropped == 0) { "Incomplete checkpoint" }
+        replace(File(chunks(delta.session.id), "$index.part"), encoded.text)
+        DriveLogWrite(repaired = encoded.repaired, repairs = encoded.repairs)
+    }
+
+    private fun replay(id: String, count: Int? = null): DriveLog? {
+        val dir = chunks(id)
+        val size = count ?: dir.listFiles { file -> file.name.endsWith(".part") }?.size ?: return null
+        val samples = ArrayList<DriveSample>()
+        val motion = ArrayList<MotionSample>()
+        var latest: DriveLog? = null
+        repeat(size) { index ->
+            val part = DriveLogCodec.decode(File(dir, "$index.part").readText())
+            check(part.session.id == id)
+            samples.addAll(part.samples)
+            motion.addAll(part.motion)
+            latest = part
+        }
+        return latest?.copy(samples = samples, motion = motion)
+    }
+
+    override suspend fun finishChunks(log: DriveLog, count: Int): DriveLogWrite = withContext(Dispatchers.IO) {
+        val prefix = replay(log.session.id, count)
+        try {
+            saveRecovering(if (prefix == null) log else log.copy(motion = prefix.motion + log.motion))
+        } catch (error: java.io.IOException) {
+            // A complete export may no longer fit, even when the last few seconds still do.
+            // Keep this part open for SessionRecovery. A second close reuses the same index.
+            val tail = log.copy(
+                session = log.session.copy(endedAtMillis = null, stopCause = null),
+                samples = log.samples.drop(prefix?.samples?.size ?: 0),
+            )
+            try {
+                appendChunk(tail, count)
+            } catch (tailFailure: java.io.IOException) {
+                error.addSuppressed(tailFailure)
+            }
+            throw error
+        }
+    }
+
     override suspend fun list(): List<DriveLogSummary> = withContext(Dispatchers.IO) {
-        val files = directory.listFiles { file -> file.isFile && file.name.endsWith(".json") } ?: emptyArray()
-        files.mapNotNull { file ->
-            runCatching { DriveLogCodec.decode(file.readText()) }.getOrNull()
-        }.sortedByDescending { it.session.startedAtMillis }
-            .map { it.summary() }
+        val files = directory.listFiles().orEmpty()
+        val ids = files.mapNotNull {
+            when {
+                it.isFile && it.extension == "json" -> it.nameWithoutExtension
+                it.isDirectory && it.extension == "parts" -> it.nameWithoutExtension
+                else -> null
+            }
+        }.distinct()
+        ids.mapNotNull { read(it)?.summary() }.sortedByDescending { it.startedAtMillis }
     }
 
     override suspend fun read(id: String): DriveLog? = withContext(Dispatchers.IO) {
         val file = fileFor(id)
-        if (!file.isFile) return@withContext null
-        runCatching { DriveLogCodec.decode(file.readText()) }.getOrNull()
+        runCatching { if (file.isFile) DriveLogCodec.decode(file.readText()) else replay(id) }.getOrNull()
     }
 
     override suspend fun save(log: DriveLog) = withContext(Dispatchers.IO) {
@@ -62,6 +114,9 @@ public class FileDriveLogStore(
      */
     override suspend fun saveRecovering(log: DriveLog): DriveLogWrite = withContext(Dispatchers.IO) {
         val encoded = DriveLogCodec.encodeForStorage(log)
+        if (chunks(log.session.id).exists()) {
+            check(!encoded.truncated && encoded.samplesDropped == 0) { "Preserving complete checkpoints" }
+        }
         writeFile(log.session.id, encoded.text)
         DriveLogWrite(
             repaired = encoded.repaired,
@@ -73,23 +128,35 @@ public class FileDriveLogStore(
 
     /** One atomic replace: the temporary file is renamed over the target, so a crash cannot tear a log. */
     private fun writeFile(id: String, text: String) {
-        directory.mkdirs()
-        val target = fileFor(id)
-        val temporary = File(directory, "$id.json.tmp")
-        temporary.writeText(text)
-        if (!temporary.renameTo(target)) {
-            target.writeText(text)
+        replace(fileFor(id), text)
+        chunks(id).deleteRecursively()
+    }
+
+    private fun replace(target: File, text: String) {
+        target.parentFile!!.mkdirs()
+        val temporary = File(target.parentFile, "${target.name}.tmp")
+        try {
+            temporary.outputStream().use { stream ->
+                val writer = stream.bufferedWriter()
+                writer.write(text)
+                writer.flush()
+                stream.fd.sync()
+            }
+            if (!temporary.renameTo(target)) throw java.io.IOException("Cannot replace ${target.name}")
+        } finally {
             temporary.delete()
         }
     }
 
     override suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
-        fileFor(id).delete()
+        val dir = chunks(id)
+        val removed = dir.exists() && dir.deleteRecursively()
+        fileFor(id).delete() || removed
     }
 
     override suspend fun readRaw(id: String): String? = withContext(Dispatchers.IO) {
         val file = fileFor(id)
-        if (!file.isFile) return@withContext null
+        if (!file.isFile) return@withContext read(id)?.let { DriveLogCodec.encode(it) }
         // Validate before handing the payload to another app.
         runCatching { DriveLogCodec.decode(file.readText()) }.getOrNull()?.let { DriveLogCodec.encode(it) }
     }

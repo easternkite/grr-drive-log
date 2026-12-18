@@ -78,6 +78,7 @@ public data class RecorderSnapshot(
      * say it while the drive is still running.
      */
     public val lastSaveFailure: String? = null,
+    public val finished: FinishedSession? = null,
 ) {
     public val isRecording: Boolean get() = session != null
 
@@ -155,6 +156,9 @@ public class DriveRecorder(
 
     private val samples: MutableList<DriveSample> = mutableListOf()
     private val motion = MotionTimeline()
+    private var committedChunks = 0
+    private var committedFixes = 0
+    private var committedObd = false
     private var current: SessionMeta? = null
     private var gpsJob: Job? = null
     private var checkpointJob: Job? = null
@@ -254,13 +258,20 @@ public class DriveRecorder(
      * reason the host wrote just before it can still reach the file.
      */
     public suspend fun checkpointNow() {
-        val log: DriveLog? = lock.withLock {
-            val meta = current
-            if (meta == null || stopping) null else buildLog(meta)
-        }
-        if (log == null) return
-        writeMutex.withMutex {
-            if (lock.withLock { current != null && !stopping }) writeSession(log, "checkpoint")
+        checkpoint(force = true)
+    }
+
+    // Take snapshots in write order so a queued older snapshot cannot win.
+    private suspend fun checkpoint(force: Boolean): Boolean {
+        val id = lock.withLock { current?.id } ?: return true
+        return writeMutex.withMutex {
+            val log = lock.withLock {
+                val meta = current
+                if (meta == null || meta.id != id || stopping) null
+                else if (!force && samples.isEmpty() && motion.lastEntryOffset() == null) null
+                else buildLog(meta)
+            }
+            log == null || writeSession(log, "checkpoint")
         }
     }
 
@@ -278,7 +289,28 @@ public class DriveRecorder(
      * a value this build could have fixed.
      */
     private suspend fun writeSession(log: DriveLog, phase: String): Boolean = try {
-        val write: DriveLogWrite = store.saveRecovering(log)
+        val write = when {
+            store !is ChunkedDriveLogStore -> store.saveRecovering(log)
+            phase == "final" -> store.finishChunks(log, committedChunks)
+            else -> {
+                val delta = log.copy(samples = log.samples.subList(committedFixes, log.samples.size))
+                val result = store.appendChunk(delta, committedChunks)
+                lock.withLock {
+                    // A concurrent stop already holds the complete unacknowledged tail.
+                    if (!stopping) {
+                        committedChunks++
+                        committedFixes = log.samples.size
+                        committedObd = committedObd || delta.hasMeasuredObd()
+                        motion.acknowledge(delta.motion.size)
+                    }
+                }
+                result
+            }
+        }
+        if (lastSaveFailure != null) {
+            lastSaveFailure = null
+            mutableSnapshot.update { it.copy(lastSaveFailure = null) }
+        }
         if (write.repaired) {
             diag.repairedWrites += 1
             diag.truncatedSamples += write.samplesDropped
@@ -325,7 +357,11 @@ public class DriveRecorder(
         distanceMeters = 0.0
         steeringFilter.reset()
         gForces.reset()
+        committedChunks = 0
+        committedFixes = 0
+        committedObd = false
         diag.reset()
+        lastSaveFailure = null
         lastPrimaryFixAtMillis = now
         lastReacquireAtMillis = 0L
         lastObdAtMillis = 0L
@@ -414,15 +450,7 @@ public class DriveRecorder(
                 // The notification and the discard rule both need a trace of the adapter, not just GPS.
                 // A held stationary sample is not a measurement, so it does not make a parked test into
                 // an OBD drive that is kept regardless of distance.
-                val hasObdTelemetry = samples.any { sample ->
-                    sample.obdHold != true && (
-                        sample.rpm != null || sample.obdSpeedKph != null || sample.throttlePct != null ||
-                            sample.coolantTempC != null || sample.engineLoadPct != null ||
-                            sample.steeringAngleDeg != null || sample.brakePercent != null ||
-                            sample.accelPedalPercent != null || sample.gear != null ||
-                            sample.gearSelector != null
-                        )
-                }
+                val hasObdTelemetry = committedObd || provisional.hasMeasuredObd()
                 PendingStop(meta = meta, log = provisional, hasObdTelemetry = hasObdTelemetry)
             }
         } ?: return null
@@ -434,7 +462,10 @@ public class DriveRecorder(
         // the write mutex, so a checkpoint resumed after a freeze cannot overwrite this close-out.
         val saved = writeMutex.withMutex {
             if (keep) {
-                writeSession(pending.log, "final")
+                if (writeSession(pending.log, "final")) true else {
+                    kotlinx.coroutines.delay(300L)
+                    writeSession(lock.withLock { buildLog(pending.log.session) }, "final")
+                }
             } else {
                 runCatching { store.delete(meta.id) }.isSuccess
             }
@@ -456,12 +487,14 @@ public class DriveRecorder(
             stopping = false
             sawObdReading = false
         }
+        val finished = FinishedSession(id = meta.id, stats = stats, saved = keep && saved, discardReason = reason)
         mutableSnapshot.value = RecorderSnapshot.Idle.copy(
+            finished = finished,
             lastDiscardReason = reason,
             lastSavedId = if (keep && saved) meta.id else null,
             lastSaveFailure = lastSaveFailure,
         )
-        return FinishedSession(id = meta.id, stats = stats, saved = keep && saved, discardReason = reason)
+        return finished
     }
 
     /** True while a session is active. */
@@ -790,21 +823,11 @@ public class DriveRecorder(
     )
 
     private suspend fun checkpointLoop() {
+        var retry = false
         while (true) {
-            kotlinx.coroutines.delay(settings().checkpointIntervalMillis)
-            val running = lock.withLock { current != null }
-            if (!running) return
-            val log = lock.withLock {
-                val meta = current ?: return@withLock null
-                if (stopping || samples.isEmpty()) null else buildLog(meta)
-            }
-            // The snapshot is taken under the lock; the disk write is not. A failing checkpoint must
-            // not escape into the app scope, where an uncaught exception ends the process.
-            if (log == null) continue
-            writeMutex.withMutex {
-                // A close-out may have run while this checkpoint waited for the write lock.
-                if (lock.withLock { current != null && !stopping }) writeSession(log, "checkpoint")
-            }
+            val interval = settings().checkpointIntervalMillis
+            kotlinx.coroutines.delay(if (retry) minOf(interval, 2_000L) else interval)
+            retry = !checkpoint(force = false)
         }
     }
 
@@ -895,8 +918,12 @@ public class DriveRecorder(
             if (!running) return
             if (!restart) continue
             events.record("gps:reacquire", "attempt=$attempts streamDown=$primaryStreamDown")
-            gpsJob?.cancel()
-            gpsJob = scope.launch { collectLocations() }
+            // Drain a fix already queued at the watchdog boundary before replacing the collector.
+            kotlinx.coroutines.yield()
+            if (lock.withLock { current == null || stopping || lastPrimaryFixAtMillis >= now }) continue
+            val previous = gpsJob
+            gpsJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { collectLocations() }
+            previous?.cancel()
             mutableSnapshot.update {
                 it.copy(
                     gpsState = GpsState.WAITING_FOR_FIX,

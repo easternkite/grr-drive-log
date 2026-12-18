@@ -31,6 +31,7 @@ import com.easternkite.grrdrivelog.core.DriveSampleSanitizer
 public class MotionTimeline(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
 ) {
+    private var lastSpeed: Double? = null
     private val entries = ArrayList<MotionSample>()
     private val gForces = GForceEstimator()
     private var lastReadingAtMillis: Long? = null
@@ -42,6 +43,7 @@ public class MotionTimeline(
     /** Forgets the session's timeline, its g baseline and its idle reading. */
     public fun reset() {
         entries.clear()
+        lastSpeed = null
         gForces.reset()
         lastReadingAtMillis = null
         lastEntryOffsetMillis = null
@@ -57,7 +59,7 @@ public class MotionTimeline(
     public fun lastEntryOffset(): Long? = lastEntryOffsetMillis
 
     /** The speed the newest entry reports, or `null` while the timeline is empty. */
-    public fun lastSpeedKph(): Double? = entries.lastOrNull()?.obdSpeedKph
+    public fun lastSpeedKph(): Double? = lastSpeed
 
     /** The idle RPM a hold would repeat, or `null` when no stationary reading carried one. */
     public fun idleRpm(): Double? = lastStationaryRpm
@@ -125,6 +127,11 @@ public class MotionTimeline(
         return true
     }
 
+    /** Drop only the prefix acknowledged by durable storage. Preserve the filter state. */
+    internal fun acknowledge(count: Int) {
+        entries.subList(0, count).clear()
+    }
+
     private fun fits(offsetMillis: Long): Boolean {
         if (entries.size >= maxEntries) return false
         val previous = lastEntryOffsetMillis
@@ -133,6 +140,7 @@ public class MotionTimeline(
 
     private fun append(entry: MotionSample) {
         entries += entry
+        lastSpeed = entry.obdSpeedKph
         lastEntryOffsetMillis = entry.offsetMillis
     }
 

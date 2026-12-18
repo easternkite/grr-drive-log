@@ -407,9 +407,8 @@ npm test
   the directory holds at most `maxFiles = 500` files and `maxTotalBytes = 500 MiB`. The limits are a
   fixed internal policy, not a setting: no screen exposes them, so what a drive keeps is decided here
   and changed only in a release. The drives feed a video channel, so nothing is deleted before the
-  directory actually outgrows them. An append-only checkpoint is still the natural follow-up (every
-  15 s checkpoint rewrites the whole file, so the bytes written grow with the square of the drive
-  length). Backups are off: `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml`
+  directory actually outgrows them. Each 15 s checkpoint commits a new file in the session’s `.parts` directory.
+  After a successful final JSON replacement the parts are removed. Backups are off: `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml`
   excludes every domain from both cloud backup and device-to-device transfer, because the app's data is
   a GPS trail and the chosen car's Bluetooth address.
 - **Retention guard.** Because backups are off, a pruned drive exists nowhere else, so the first pass
@@ -423,3 +422,13 @@ npm test
   reports it — in the stop message or as a snackbar on launch — so a log never disappears silently. The
   archive is also the app's only whole-directory export path; a session list entry still shares one
   session as JSON.
+
+## Endurance test
+
+Run `GRR_ENDURANCE=1 ./gradlew -Pgrr.useLocalWeft=false :androidApp:testDebugUnitTest --tests '*DriveEnduranceTest'`.
+The two eight-hour virtual drives use 1 Hz GPS with 5 Hz or 15 Hz OBD. GPS drops out for
+120 seconds at hour one, OBD for 180 seconds at hour three, and both for 300 seconds at hour five.
+See `androidApp/build/endurance-{5,15}/` for the exported logs and counts. Bytes are the sum
+of committed part lengths plus the final JSON length. They exclude filesystem overhead, marker
+updates and physical flash amplification. Virtual time pauses for real host file writes.
+Finalization and recovery currently assemble a complete session in memory.

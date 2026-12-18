@@ -133,6 +133,10 @@ public fun DriveStats.Companion.of(samples: List<DriveSample>, endedAtOffsetMill
 /** Aggregate statistics for a decoded log. */
 public fun DriveLog.stats(): DriveStats {
     val endedOffset = session.endedAtMillis?.let { it - session.startedAtMillis }
+    // A drive can carry measured vehicle telemetry before the first GPS fix.
+    if (samples.isEmpty() && motion.isNotEmpty()) {
+        return DriveStats.EMPTY.copy(durationMillis = (endedOffset ?: motion.last().offsetMillis).coerceAtLeast(0L))
+    }
     return DriveStats.of(samples, endedOffset)
 }
 

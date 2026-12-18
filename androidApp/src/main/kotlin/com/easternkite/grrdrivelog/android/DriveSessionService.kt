@@ -209,6 +209,8 @@ class DriveSessionService : Service() {
         }
         releaseWakeLock()
         observer?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         scope.cancel()
         super.onDestroy()
     }
@@ -273,7 +275,10 @@ class DriveSessionService : Service() {
                     // The first line is the state word the app shows; the second carries the numbers and,
                     // when the car is not confirmed, the same note the home card shows under them.
                     val text = buildString {
-                        append(formatDuration(session?.durationMillis ?: 0L))
+                        append(if (state.recorder.gpsState == com.easternkite.grrdrivelog.recording.GpsState.LIVE) "GPS 정상" else "GPS 대기")
+                        if (state.settings.obdTelemetryEnabled) {
+                            append(if (state.obd.isConnected) " · OBD 연결" else " · OBD 미연결")
+                        }
                         append(" · ")
                         append(formatDistance(session?.distanceMeters ?: 0.0))
                         append(" · ")
@@ -286,16 +291,24 @@ class DriveSessionService : Service() {
                     runCatching {
                         manager?.notify(
                             NOTIFICATION_ID,
-                            buildNotification(title = status.headline, text = text),
+                            buildNotification(
+                                title = if (state.recorder.lastSaveFailure != null) "저장 실패 · 재시도 중" else status.headline,
+                                text = text,
+                                startedAt = session?.startedAtMillis,
+                            ),
                         )
                     }
                 } else if (wasRecording) {
-                    postFinishedNotification(state.lastFinished)
+                    postFinishedNotification(state.recorder.finished)
                     wasRecording = false
                     DriveSessionAlarm.cancel(applicationContext)
                     wakeAlarmArmed = false
                     releaseWakeLock()
-                    if (!exhaustPlaying) stopSelf()
+                    if (!exhaustPlaying) {
+                        stopSelf()
+                        // Do not post a waiting notification while Android tears down the host.
+                        return@collect
+                    }
                 } else if (exhaustPlaying) {
                     // The exhaust started after the service did (the recording ended, or the user
                     // turned the sound on): re-announce the foreground with the mediaPlayback type so
@@ -355,6 +368,7 @@ class DriveSessionService : Service() {
     private fun buildNotification(
         title: String = "GRR 주행 기록",
         text: String = WAITING_DEFAULT_TEXT,
+        startedAt: Long? = null,
     ): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -373,6 +387,13 @@ class DriveSessionService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
+            .apply {
+                if (startedAt != null) {
+                    setWhen(startedAt)
+                    setUsesChronometer(true)
+                    setRequestPromotedOngoing(true)
+                }
+            }
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .addAction(0, "기록 정지", stop)
@@ -409,7 +430,7 @@ class DriveSessionService : Service() {
 
             finished.discardReason == DiscardReason.TOO_LITTLE_MOVEMENT -> "이동이 없어 저장하지 않았습니다"
             finished.discardReason == DiscardReason.TOO_SHORT -> "너무 짧아 저장하지 않았습니다"
-            else -> "저장하지 않았습니다"
+            else -> "주행 기록 저장 실패 · 저장 공간을 확인하세요"
         }
         val open = PendingIntent.getActivity(
             context,
