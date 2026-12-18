@@ -147,6 +147,36 @@ class DriveRecorderDurabilityTest {
     }
 
     @Test
+    fun checkpointsAndKeepsMotionWithoutAnyGpsFix() = runTest {
+        val store = ValidatingStore()
+        val clock = Clock()
+        val recorder = DriveRecorder(
+            gps = FakeGps(), store = store, scope = backgroundScope, time = clock,
+            settings = { RecorderSettings(checkpointIntervalMillis = 6_000L) },
+            sessionIdFactory = { "T060608-f6dc" },
+            obdTelemetry = { TimedObdTelemetry(telemetry = ObdTelemetry(rpm = 900.0), atMillis = clock.now) },
+        )
+        assertTrue(recorder.start(TriggerInfo(TriggerKind.CAR_BLUETOOTH, "GRANDEUR", "AA:BB")))
+        runCurrent()
+        clock.now += 6_100L
+        advanceTimeBy(6_100L)
+        assertTrue(store.written.first().motion.isNotEmpty())
+        assertTrue(recorder.stop()!!.saved)
+    }
+
+    @Test
+    fun recoversTransientFinalWriteAndClearsWarning() = runTest {
+        val gps = FakeGps()
+        val store = ValidatingStore(failures = 1)
+        val clock = Clock()
+        val recorder = recorder(backgroundScope, gps, store, clock)
+        startAndEmit(recorder, gps, clock, 0L)
+        assertTrue(recorder.stop()!!.saved)
+        assertEquals(null, recorder.snapshot.value.lastSaveFailure)
+        assertEquals(1, store.written.single().diag?.gps?.saveFailures)
+    }
+
+    @Test
     fun aFixWhoseClockStepsBackIsClampedAndTheDriveStillSaves() = runTest {
         val gps = FakeGps()
         val store = ValidatingStore()

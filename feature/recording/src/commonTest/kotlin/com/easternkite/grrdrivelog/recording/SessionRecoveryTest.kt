@@ -101,6 +101,20 @@ class SessionRecoveryTest {
     }
 
     @Test
+    fun recoversMotionOnlyAutomaticSession() = runTest {
+        val store = InMemoryDriveLogStore()
+        val end = startedAt + 9_000L
+        val motion = listOf(com.easternkite.grrdrivelog.core.MotionSample(100L, rpm = 900.0))
+        store.save(
+            log(trigger = TriggerKind.CAR_BLUETOOTH, heartbeatAtMillis = end, samples = emptyList())
+                .copy(motion = motion),
+        )
+        val markers = InMemorySessionMarkerStore(SessionMarker("session-1", startedAt, end))
+        assertTrue(assertNotNull(recovery(store, markers, Clock()).recover()).kept)
+        assertEquals(motion, store.read("session-1")?.motion)
+    }
+
+    @Test
     fun closesTheCheckpointAtTheLastHeartbeat() = runTest {
         val store = InMemoryDriveLogStore()
         val clock = Clock()

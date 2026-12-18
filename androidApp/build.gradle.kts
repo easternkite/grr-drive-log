@@ -56,6 +56,16 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+}
+
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.property("grrEndurance", providers.environmentVariable("GRR_ENDURANCE").orElse("0"))
+    if (providers.environmentVariable("GRR_ENDURANCE").orNull == "1") {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Measure actual disk writes") { true }
+    }
 }
